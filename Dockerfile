@@ -14,6 +14,7 @@ RUN --mount=type=cache,target=/root/.bun/install/cache \
 
 COPY jsconfig.json ./
 COPY scripts/build.mjs scripts/gen-provider-icon-manifest.mjs ./scripts/
+COPY cli/hooks/dataDir.js ./cli/hooks/
 COPY public ./public
 COPY open-sse ./open-sse
 COPY src ./src

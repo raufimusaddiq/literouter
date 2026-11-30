@@ -1,4 +1,5 @@
 # Allowlist. Only what scripts/build.mjs (and the SPA build it imports) reads.
+# cli/hooks/dataDir.js is the one CLI file the server imports; other cli/ edits are not copied.
 *
 !Dockerfile
 !.dockerignore
@@ -12,3 +13,8 @@
 scripts/*
 !scripts/build.mjs
 !scripts/gen-provider-icon-manifest.mjs
+!cli
+cli/*
+!cli/hooks
+cli/hooks/*
+!cli/hooks/dataDir.js
