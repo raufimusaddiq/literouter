@@ -9,9 +9,15 @@ WORKDIR /app
 ENV BUN_CONFIG_REGISTRY=https://registry.npmmirror.com
 
 COPY package.json bun.lock ./
-RUN bun install --frozen-lockfile
+RUN --mount=type=cache,target=/root/.bun/install/cache \
+  bun install --frozen-lockfile
 
-COPY . ./
+COPY jsconfig.json ./
+COPY scripts/build.mjs scripts/gen-provider-icon-manifest.mjs ./scripts/
+COPY public ./public
+COPY open-sse ./open-sse
+COPY src ./src
+
 RUN case "$TARGETARCH" in \
       amd64) target=bun-linux-x64-musl ;; \
       arm64) target=bun-linux-arm64-musl ;; \
@@ -34,13 +40,13 @@ ENV HOSTNAME=0.0.0.0
 ENV DATA_DIR=/app/data
 ENV LITEROUTER_SYSTEM_CA=1
 
-COPY --from=builder /out/literouter /app/literouter
-
 RUN mkdir -p /app/data /app/data-home && chown -R literouter:literouter /app && \
   ln -sf /app/data-home /root/.9router 2>/dev/null || true
 
 RUN printf '#!/bin/sh\nchown -R literouter:literouter /app/data /app/data-home 2>/dev/null\nexec su-exec literouter "$@"\n' > /entrypoint.sh && \
   chmod +x /entrypoint.sh
+
+COPY --chown=1000:1000 --from=builder /out/literouter /app/literouter
 
 EXPOSE 20128
 

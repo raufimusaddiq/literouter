@@ -41,3 +41,5 @@ jobs:
           platforms: linux/amd64,linux/arm64
           provenance: false
           sbom: false
+          cache-from: type=gha,scope=docker-publish
+          cache-to: type=gha,scope=docker-publish,mode=max
