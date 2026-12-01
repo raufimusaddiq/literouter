@@ -275,11 +275,7 @@ export default function ConnectionQuotaCard({
               Retry
             </Button>
           </div>
-        ) : quota?.message ? (
-          <div className="text-center py-5">
-            <p className="text-xs text-muted">{quota.message}</p>
-          </div>
-        ) : (
+        ) : !quota?.message || rawQuotas.length > 0 ? (
           <QuotaTable
             quotas={visibleQuotas}
             compact
@@ -289,9 +285,9 @@ export default function ConnectionQuotaCard({
             }
             onHideQuota={(quotaRow) => onHideQuota(conn.provider, quotaRow)}
           />
-        )}
+        ) : null}
         {quota?.message && !error && !isLoading && (
-          <p className="mt-2 px-1 text-[11px] leading-relaxed text-muted">
+          <p className={rawQuotas.length > 0 ? "mt-2 px-1 text-[11px] leading-relaxed text-muted" : "py-5 text-center text-xs text-muted"}>
             {quota.message}
           </p>
         )}
