@@ -6,21 +6,12 @@ import { NAV_GROUPS, NAV_ITEMS, isNavActive } from "@/shared/components/nav/navI
 import { getFocusable, nextTrapTarget } from "@/shared/utils/focusTrap";
 import { useEscapeLayer, useScrollLock } from "@/shared/hooks/useEscapeLayer";
 import { useMediaQuery } from "@/shared/hooks/useMediaQuery";
-import { LOCALE_COOKIE, normalizeLocale } from "@/i18n/config";
+import { getPreferredLocale } from "@/i18n/preference";
 import { LOCALE_FLAGS } from "@/shared/constants/locales";
 import LanguageSwitcher from "@/shared/components/LanguageSwitcher";
 import { cn } from "@/shared/utils/cn";
 
 const SWIPE_CLOSE_THRESHOLD = 64;
-
-function getLocaleFromCookie() {
-  if (typeof document === "undefined") return "en";
-  const cookie = document.cookie
-    .split(";")
-    .find((c) => c.trim().startsWith(`${LOCALE_COOKIE}=`));
-  const value = cookie ? decodeURIComponent(cookie.split("=")[1]) : "en";
-  return normalizeLocale(value);
-}
 
 async function defaultLogout() {
   try {
@@ -43,7 +34,7 @@ export default function NavSheet({ open, onClose, variant = "full", onLogout = d
   const [dragOffset, setDragOffset] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [langOpen, setLangOpen] = useState(false);
-  const [locale, setLocale] = useState(getLocaleFromCookie);
+  const [locale, setLocale] = useState(getPreferredLocale);
 
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)", false);
   const isTopLayer = useEscapeLayer(open, onClose);
