@@ -47,6 +47,23 @@ function writeAtomic(file, contents) {
   fs.renameSync(`${file}.tmp`, file);
 }
 
+export function toPricing(cost) {
+  if (!cost || typeof cost !== "object") return null;
+  const { input, output } = cost;
+  if (!(Number.isFinite(input) && Number.isFinite(output))) return null;
+  const rates = (c) => {
+    const r = { input: c.input, output: c.output, reasoning: c.reasoning ?? c.output };
+    if (Number.isFinite(c.cache_read)) r.cached = c.cache_read;
+    if (Number.isFinite(c.cache_write)) r.cache_creation = c.cache_write;
+    return r;
+  };
+  const pricing = rates(cost);
+  const tier = (cost.tiers || []).find((t) => t?.tier?.type === "context" && Number.isFinite(t.tier.size)
+    && Number.isFinite(t.input) && Number.isFinite(t.output));
+  if (tier) pricing.long_context = { threshold: tier.tier.size, ...rates(tier) };
+  return pricing;
+}
+
 export function build(catalog, entries) {
   const localIds = new Map();
   for (const { provider } of entries) {
@@ -60,6 +77,7 @@ export function build(catalog, entries) {
   const providers = {};
   const registryIds = new Set(entries.map(({ provider }) => provider));
   const models = {};
+  const prices = {};
   for (const [providerId, provider] of Object.entries(catalog)) {
     const locals = localIds.get(providerId) || [providerId];
     const modelsById = {};
@@ -77,6 +95,11 @@ export function build(catalog, entries) {
       }
       if (seen.has(id)) continue;
       seen.add(id);
+      const pricing = toPricing(model?.cost);
+      if (pricing) {
+        for (const local of locals) prices[`${local}:${id}`] = pricing;
+        if (!locals.includes(providerId)) prices[`${providerId}:${id}`] = pricing;
+      }
       const declared = {};
       for (const input of model?.modalities?.input || []) {
         const key = MODALITY_BY_INPUT[input];
@@ -109,7 +132,7 @@ export function build(catalog, entries) {
     if (Object.keys(delta).length) (providers[provider] || (providers[provider] = {}))[model] = delta;
   }
 
-  return { models, providers };
+  return { models, providers, prices };
 }
 
 async function collectEntries() {
@@ -150,8 +173,8 @@ export async function syncModelCatalog() {
       const catalog = await response.json();
       const etag = response.headers.get("etag") || null;
       const entries = await collectEntries();
-      const { models, providers } = build(catalog, entries);
-      const serialized = JSON.stringify({ v: CATALOG_VERSION, etag, syncedAt: Date.now(), models, providers });
+      const { models, providers, prices } = build(catalog, entries);
+      const serialized = JSON.stringify({ v: CATALOG_VERSION, etag, syncedAt: Date.now(), models, providers, prices });
 
       writeAtomic(CATALOG_FILE, serialized);
 
