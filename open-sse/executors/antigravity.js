@@ -311,6 +311,12 @@ export class AntigravityExecutor extends BaseExecutor {
           part.text = part.text.replaceAll(from, to);
         }
       }
+      // A rewrite can leave a part empty; Antigravity rejects empty system parts.
+      requestWithoutTools.systemInstruction.parts = requestWithoutTools.systemInstruction.parts
+        .filter(part => typeof part.text !== "string" || part.text.trim());
+      if (requestWithoutTools.systemInstruction.parts.length === 0) {
+        delete requestWithoutTools.systemInstruction;
+      }
     }
 
     const systemParts = requestWithoutTools.systemInstruction?.parts;
