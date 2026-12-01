@@ -57,6 +57,8 @@ export function build(catalog, entries) {
   }
 
   const byProvider = {};
+  const providers = {};
+  const registryIds = new Set(entries.map(({ provider }) => provider));
   const models = {};
   for (const [providerId, provider] of Object.entries(catalog)) {
     const locals = localIds.get(providerId) || [providerId];
@@ -65,6 +67,14 @@ export function build(catalog, entries) {
     for (const [modelId, model] of Object.entries(provider?.models || {})) {
       const id = baseId(modelId);
       modelsById[id] = model;
+      if (!registryIds.has(providerId)) {
+        const { context, output } = model?.limit || {};
+        const limits = {
+          ...(Number.isFinite(context) && context > 0 ? { contextWindow: context } : {}),
+          ...(Number.isFinite(output) && output > 0 ? { maxOutput: output } : {}),
+        };
+        if (Object.keys(limits).length) (providers[providerId] ||= {})[modelId] = limits;
+      }
       if (seen.has(id)) continue;
       seen.add(id);
       const declared = {};
@@ -80,7 +90,6 @@ export function build(catalog, entries) {
     byProvider[providerId] = modelsById;
   }
 
-  const providers = {};
   for (const { provider, model, contextLength, current } of entries) {
     const alias = PROVIDER_ALIASES[provider];
     const upstream = catalog[provider] ? provider : (alias && catalog[alias] ? alias : null);

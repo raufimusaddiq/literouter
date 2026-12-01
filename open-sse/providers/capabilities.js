@@ -644,16 +644,16 @@ function isCommandCodeTextOnly(model) {
   }
   return false;
 }
-export function getCapabilitiesForModel(providerInput, model) {
+export function getCapabilitiesForModel(providerInput, model, catalogProvider = providerInput) {
   if (!model) return { ...DEFAULT_CAPABILITIES };
 
   const provider = ALIAS_TO_PROVIDER_ID[providerInput] || providerInput;
-  const resolved = resolveFromTables(provider, model);
+  const resolved = resolveFromTables(provider, model, catalogProvider);
   const live = getProviderLiveData(provider, model);
   return live ? applyProviderLive(resolved, live) : resolved;
 }
 
-function resolveFromTables(provider, model) {
+function resolveFromTables(provider, model, catalogProvider = provider) {
 
   const baseModel = model.includes("/") ? model.split("/").pop() : model;
 
@@ -678,17 +678,18 @@ function resolveFromTables(provider, model) {
     if (own(providerCaps, baseModel)) return { ...DEFAULT_CAPABILITIES, ...providerCaps[baseModel] };
   }
 
-  if (own(MODEL_CAPABILITIES, baseModel)) return refine(MODEL_CAPABILITIES[baseModel], provider, model);
-  if (own(MODEL_CAPABILITIES, model)) return refine(MODEL_CAPABILITIES[model], provider, model);
-  if (own(MODEL_CAPABILITIES, model)) return refine(MODEL_CAPABILITIES[model], provider, model);
+  const normalizedModel = baseModel.replace(/^glm-(\d+)-(\d+)(?=-|$)/i, "glm-$1.$2");
+  if (own(MODEL_CAPABILITIES, baseModel)) return refine(MODEL_CAPABILITIES[baseModel], catalogProvider, model);
+  if (own(MODEL_CAPABILITIES, model)) return refine(MODEL_CAPABILITIES[model], catalogProvider, model);
+  if (own(MODEL_CAPABILITIES, normalizedModel)) return refine(MODEL_CAPABILITIES[normalizedModel], catalogProvider, model);
 
   for (const { pattern, caps } of PATTERN_CAPABILITIES) {
-    if (matchPattern(pattern, baseModel) || matchPattern(pattern, model)) {
-      return refine(caps, provider, model);
+    if (matchPattern(pattern, normalizedModel) || matchPattern(pattern, model)) {
+      return refine(caps, catalogProvider, model);
     }
   }
 
-  return refine(null, provider, model);
+  return refine(null, catalogProvider, model);
 }
 
 export function isGemini4Model(model) {

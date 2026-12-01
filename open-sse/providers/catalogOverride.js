@@ -4,7 +4,7 @@ import path from "node:path";
 import { DATA_DIR } from "@/lib/dataDir.js";
 
 export const CATALOG_FILE = path.join(DATA_DIR, "model-catalog.json");
-export const CATALOG_VERSION = 2;
+export const CATALOG_VERSION = 3;
 
 const EMPTY = { models: {}, providers: {} };
 let cache = EMPTY;
