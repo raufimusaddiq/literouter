@@ -10,13 +10,20 @@ const mocks = vi.hoisted(() => ({
   getCodexUsage: vi.fn(),
 }));
 
-vi.mock("@/lib/localDb", () => ({
+const dbMock = () => ({
   getProviderConnections: mocks.getProviderConnections,
   updateProviderConnection: mocks.updateProviderConnection,
   getSettings: mocks.getSettings,
   getProxyPools: vi.fn(),
   validateApiKey: vi.fn(),
-}));
+  getProviderConnectionById: vi.fn(),
+  getComboByName: vi.fn(),
+  getModelAliases: vi.fn(async () => ({})),
+  getProviderNodes: vi.fn(async () => []),
+  mutateProviderConnection: vi.fn(async (_id, fn) => fn({ backoffLevel: 0 })),
+});
+vi.mock("@/lib/localDb", dbMock);
+vi.mock("@/lib/db/index.js", dbMock);
 vi.mock("@/lib/network/connectionProxy", () => ({
   resolveConnectionProxyConfig: mocks.resolveConnectionProxyConfig,
   pickProxyPoolId: vi.fn(),
@@ -147,9 +154,9 @@ describe("Codex usage lock recovery", () => {
   it("retries account selection after clearing the stale lock", async () => {
     const locked = lockedConnection();
     mocks.getProviderConnections
-      .mockResolvedValueOnce([locked])            // first selection: all locked
-      .mockResolvedValueOnce([locked])            // recovery reads the lock
-      .mockResolvedValue([clearedConnection(locked)]); // second selection: unlocked
+      .mockResolvedValueOnce([locked])
+      .mockResolvedValueOnce([locked])
+      .mockResolvedValue([clearedConnection(locked)]);
     mocks.getCodexUsage.mockResolvedValue({ limitReached: false });
 
     const { getProviderCredentials } = await import("@/sse/services/auth.js");
