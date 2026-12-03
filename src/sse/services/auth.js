@@ -198,6 +198,7 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
         vercelRelayUrl: resolvedProxy.vercelRelayUrl || "",
       },
       connectionId: connection.id,
+      availableAccountCount: availableConnections.length,
       testStatus: connection.testStatus,
       lastError: connection.lastError,
       _connection: connection
