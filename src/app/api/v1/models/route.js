@@ -36,6 +36,7 @@ import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 import { toAnthropicModelList } from "open-sse/utils/anthropicModels.js";
 import { buildErrorBody, resolveErrorFormat } from "open-sse/utils/error.js";
 import { FORMATS } from "open-sse/translator/formats.js";
+import { MAX_COMBO_DEPTH } from "open-sse/config/runtimeConfig.js";
 import { nextUrl } from "@/server/http.js";
 
 const ALIAS_TO_PROVIDER_ID = {
@@ -58,12 +59,18 @@ function splitSeat(seat) {
 }
 
 function makeComboSeatResolver(nestedComboModels) {
+  let depth = 0;
   const comboSeatCapabilities = (seat) => {
     const parts = splitSeat(seat);
     if (!parts) {
       const nested = nestedComboModels?.get(seat);
-      if (!nested) return null;
-      return aggregateComboCapabilities(nested, nestedComboModels, comboSeatCapabilities);
+      if (!nested || depth >= MAX_COMBO_DEPTH) return null;
+      depth += 1;
+      try {
+        return aggregateComboCapabilities(nested, nestedComboModels, comboSeatCapabilities);
+      } finally {
+        depth -= 1;
+      }
     }
     return getCapabilitiesForModel(resolveProviderId(parts.alias), parts.model);
   };
