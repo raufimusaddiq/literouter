@@ -4,7 +4,7 @@ import { fanOutSeats } from "../../src/sse/services/comboSeats.js";
 const AVAILABLE = ["kn/hy4-flash", "ocg/hy4-flash", "oc/hy4-flash-free", "kn/glm-5-4"];
 
 describe("fanOutSeats", () => {
-  it("expands a bare model name to every provider serving it", () => {
+  it("expands a bare model name to every provider serving that exact id", () => {
     expect(fanOutSeats(["hy4-flash"], AVAILABLE)).toEqual(["kn/hy4-flash", "ocg/hy4-flash"]);
   });
 
@@ -22,9 +22,5 @@ describe("fanOutSeats", () => {
 
   it("drops duplicate seats produced by overlapping entries", () => {
     expect(fanOutSeats(["hy4-flash", "kn/hy4-flash"], AVAILABLE)).toEqual(["kn/hy4-flash", "ocg/hy4-flash"]);
-  });
-
-  it("does not match a model id that merely starts with the bare seat", () => {
-    expect(fanOutSeats(["hy4-flash"], AVAILABLE)).not.toContain("oc/hy4-flash-free");
   });
 });

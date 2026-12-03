@@ -42,5 +42,11 @@ export async function expandComboSeats(seats) {
     getModelAliases({ clone: false }),
     Promise.all(bare.map(async (seat) => (await getComboByName(seat, { clone: false }) ? seat : null))),
   ]);
-  return fanOutSeats(seats, await availableModelIds(), new Set(comboNames.filter(Boolean)), aliases || {});
+  let ids = [];
+  try {
+    ids = await availableModelIds();
+  } catch {
+    return [...seats];
+  }
+  return fanOutSeats(seats, ids, new Set(comboNames.filter(Boolean)), aliases || {});
 }

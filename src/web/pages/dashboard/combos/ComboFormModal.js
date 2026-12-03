@@ -17,7 +17,6 @@ function formatTokens(value) {
 
 function seatMeta(model, caps) {
   const parts = [];
-  if (!model.includes("/")) parts.push("all providers");
   if (caps) {
     const ctx = formatTokens(caps.contextWindow);
     const out = formatTokens(caps.maxOutput);
