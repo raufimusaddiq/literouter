@@ -48,17 +48,24 @@ const ALIAS_TO_PROVIDER_ID = {
   ...ALIAS_TO_ID,
 };
 
+function splitSeat(seat) {
+  const slash = seat.indexOf("/");
+  if (slash <= 0) return null;
+  return {
+    alias: seat.slice(0, slash),
+    model: seat.slice(slash + 1).replace(/\([^()]+\)\s*$/, "").trim(),
+  };
+}
+
 function makeComboSeatResolver(nestedComboModels) {
   const comboSeatCapabilities = (seat) => {
-    const slash = seat.indexOf("/");
-    if (slash <= 0) {
+    const parts = splitSeat(seat);
+    if (!parts) {
       const nested = nestedComboModels?.get(seat);
       if (!nested) return null;
       return aggregateComboCapabilities(nested, nestedComboModels, comboSeatCapabilities);
     }
-    const alias = seat.slice(0, slash);
-    const model = seat.slice(slash + 1).replace(/\([^()]+\)\s*$/, "").trim();
-    return getCapabilitiesForModel(resolveProviderId(alias), model);
+    return getCapabilitiesForModel(resolveProviderId(parts.alias), parts.model);
   };
   return comboSeatCapabilities;
 }
@@ -298,21 +305,41 @@ function comboMatchesKinds(combo, kindFilter) {
   return kindFilter.includes(kind);
 }
 
-function firstSeatMetadata(seat, combosByName, comboSeatNestedNames) {
-  const slash = seat.indexOf("/");
-  if (slash <= 0) {
-    const nested = comboSeatNestedNames.get(seat);
-    return {
-      caps: nested
-        ? aggregateComboCapabilities(nested, combosByName, makeComboSeatResolver(comboSeatNestedNames))
-        : getCapabilitiesForModel(null, seat),
-      thinkingLevels: null,
-    };
+function seatThinkingLevels(seat) {
+  const parts = splitSeat(seat);
+  if (!parts) return null;
+  return getThinkingLevels(resolveProviderId(parts.alias), parts.model);
+}
+
+function comboSeatLimits(seats, combosByName, comboSeatNestedNames, visiting = new Set()) {
+  let contextWindow = Infinity;
+  let maxOutput = Infinity;
+  for (const seat of seats) {
+    if (typeof seat !== "string") continue;
+    const nested = splitSeat(seat) ? null : combosByName.get(seat);
+    if (nested) {
+      if (visiting.has(seat)) continue;
+      visiting.add(seat);
+      const nestedLimits = comboSeatLimits(
+        Array.isArray(nested.models) ? nested.models : [],
+        combosByName,
+        comboSeatNestedNames,
+        visiting,
+      );
+      visiting.delete(seat);
+      if (Number.isFinite(nestedLimits.contextWindow)) contextWindow = Math.min(contextWindow, nestedLimits.contextWindow);
+      if (Number.isFinite(nestedLimits.maxOutput)) maxOutput = Math.min(maxOutput, nestedLimits.maxOutput);
+      continue;
+    }
+    const caps = aggregateComboCapabilities([seat], null, makeComboSeatResolver(comboSeatNestedNames));
+    if (Number.isFinite(caps?.contextWindow)) contextWindow = Math.min(contextWindow, caps.contextWindow);
+    if (Number.isFinite(caps?.maxOutput)) maxOutput = Math.min(maxOutput, caps.maxOutput);
   }
-  const alias = seat.slice(0, slash);
-  const model = seat.slice(slash + 1).replace(/\([^()]+\)\s*$/, "").trim();
-  const providerId = resolveProviderId(alias);
-  return { caps: getCapabilitiesForModel(providerId, model), thinkingLevels: getThinkingLevels(providerId, model) };
+
+  return {
+    contextWindow: Number.isFinite(contextWindow) ? contextWindow : undefined,
+    maxOutput: Number.isFinite(maxOutput) ? maxOutput : undefined,
+  };
 }
 
 export async function buildModelsList(kindFilter, options = {}) {
@@ -569,6 +596,7 @@ export async function buildModelsList(kindFilter, options = {}) {
   }
 
   const providerModelIds = models.map((m) => m.id);
+  const comboEntries = [];
 
   for (const combo of combos) {
     if (!comboMatchesKinds(combo, kindFilter)) continue;
@@ -580,21 +608,21 @@ export async function buildModelsList(kindFilter, options = {}) {
     if (combo.kind === "webSearch" || combo.kind === "webFetch") {
       entry.kind = combo.kind;
     } else {
-      const [firstSeat] = fanOutSeats(Array.isArray(combo.models) ? combo.models : [], providerModelIds, comboNames);
-      if (firstSeat) {
-        const { caps, thinkingLevels } = firstSeatMetadata(firstSeat, combosByName, comboSeatNestedNames);
-        if (caps) entry.capabilities = caps;
-        if (Number.isFinite(caps?.contextWindow)) entry.context_length = caps.contextWindow;
-        if (Number.isFinite(caps?.maxOutput)) entry.max_completion_tokens = caps.maxOutput;
-        if (Array.isArray(thinkingLevels) && thinkingLevels.length > 0) entry.thinking_levels = thinkingLevels;
-      }
+      const seats = fanOutSeats(Array.isArray(combo.models) ? combo.models : [], providerModelIds, comboNames, modelAliases);
+      const caps = aggregateComboCapabilities(seats, combosByName, makeComboSeatResolver(comboSeatNestedNames));
+      if (caps) entry.capabilities = caps;
+      const { contextWindow, maxOutput } = comboSeatLimits(seats, combosByName, comboSeatNestedNames);
+      if (Number.isFinite(contextWindow)) entry.context_length = contextWindow;
+      if (Number.isFinite(maxOutput)) entry.max_completion_tokens = maxOutput;
+      const thinkingLevels = seats.length ? seatThinkingLevels(seats[0]) : null;
+      if (Array.isArray(thinkingLevels) && thinkingLevels.length > 0) entry.thinking_levels = thinkingLevels;
     }
-    models.push(entry);
+    comboEntries.push(entry);
   }
 
   const dedupedModels = [];
   const seenModelIds = new Set();
-  for (const model of models) {
+  for (const model of [...comboEntries, ...models]) {
     if (!model?.id || seenModelIds.has(model.id)) continue;
     seenModelIds.add(model.id);
     dedupedModels.push(model);

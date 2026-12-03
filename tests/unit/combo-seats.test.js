@@ -16,6 +16,10 @@ describe("fanOutSeats", () => {
     expect(fanOutSeats(["grok-build"], AVAILABLE)).toEqual(["grok-build"]);
   });
 
+  it("keeps a bare seat that is a model alias", () => {
+    expect(fanOutSeats(["hy4-flash"], AVAILABLE, new Set(), { "hy4-flash": "kn/hy4-flash" })).toEqual(["hy4-flash"]);
+  });
+
   it("drops duplicate seats produced by overlapping entries", () => {
     expect(fanOutSeats(["hy4-flash", "kn/hy4-flash"], AVAILABLE)).toEqual(["kn/hy4-flash", "ocg/hy4-flash", "oc/hy4-flash-free"]);
   });
