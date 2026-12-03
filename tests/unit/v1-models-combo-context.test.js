@@ -104,6 +104,27 @@ describe("/v1/models combo limits", () => {
       capabilities: { contextWindow: 200000 },
     });
   });
+
+  it("aggregates across seats: seat 2 keeps vision and the smaller context wins", async () => {
+    const combo = { name: "two-seat-combo", models: ["ocg/mimo-v2.5", "anthropic/claude-sonnet-5-5"] };
+    const models = await modelsWithCombo("opencode-go", "mimo-v2.5", [combo]);
+
+    expect(models.find((model) => model.id === combo.name)).toMatchObject({
+      context_length: 180000,
+      max_completion_tokens: 16000,
+      capabilities: { vision: true, contextWindow: 180000 },
+    });
+  });
+
+  it("fans a bare seat out to the provider serving it", async () => {
+    const combo = { name: "bare-combo", models: ["mimo-v2.5"] };
+    const models = await modelsWithCombo("opencode-go", "mimo-v2.5", [combo]);
+
+    expect(models.find((model) => model.id === combo.name)).toMatchObject({
+      context_length: 180000,
+      max_completion_tokens: 16000,
+    });
+  });
 });
 
 describe("/v1/models no-auth providers", () => {

@@ -6,10 +6,30 @@ import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, v
 import { CSS } from "@dnd-kit/utilities";
 import { restrictToVerticalAxis, restrictToParentElement } from "@dnd-kit/modifiers";
 import { Button, Modal, Input, ModelSelectModal } from "@/shared/components";
+import { useModelCaps } from "@/shared/hooks/useModelCaps";
 
 const VALID_NAME_REGEX = /^[a-zA-Z0-9_.\-]+$/;
 
-function ModelItem({ id, index, model, isFirst, isLast, onEdit, onMoveUp, onMoveDown, onRemove }) {
+function formatTokens(value) {
+  if (!Number.isFinite(value)) return null;
+  return value >= 1000 ? `${Math.round(value / 1000)}k` : String(value);
+}
+
+function seatMeta(model, caps) {
+  const parts = [];
+  if (caps) {
+    const ctx = formatTokens(caps.contextWindow);
+    const out = formatTokens(caps.maxOutput);
+    if (ctx) parts.push(`${ctx} ctx`);
+    if (out) parts.push(`${out} out`);
+    if (caps.vision) parts.push("vision");
+    if (caps.reasoning) parts.push("reasoning");
+    if (caps.search) parts.push("search");
+  }
+  return parts.join(" · ");
+}
+
+function ModelItem({ id, index, model, caps, isFirst, isLast, onEdit, onMoveUp, onMoveDown, onRemove }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useSortable({ id });
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -18,6 +38,7 @@ function ModelItem({ id, index, model, isFirst, isLast, onEdit, onMoveUp, onMove
   };
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(model);
+  const meta = seatMeta(model, caps);
   const commit = () => {
     const trimmed = draft.trim();
     if (trimmed && trimmed !== model) onEdit(trimmed);
@@ -62,12 +83,15 @@ function ModelItem({ id, index, model, isFirst, isLast, onEdit, onMoveUp, onMove
           className="min-w-0 flex-1 rounded border border-mark-line bg-bg px-1.5 py-0.5 font-mono text-xs text-ink outline-none"
         />
       ) : (
-        <div
-          className="min-w-0 flex-1 cursor-text truncate rounded px-1.5 py-0.5 font-mono text-xs text-ink transition-colors hover:bg-line/60"
-          onClick={() => setEditing(true)}
-          title="Click to edit"
-        >
-          {model}
+        <div className="min-w-0 flex-1">
+          <div
+            className="min-w-0 cursor-text truncate rounded px-1.5 py-0.5 font-mono text-xs text-ink transition-colors hover:bg-line/60"
+            onClick={() => setEditing(true)}
+            title="Click to edit"
+          >
+            {model}
+          </div>
+          {meta && <p className="truncate px-1.5 text-[10px] text-faint">{meta}</p>}
         </div>
       )}
 
@@ -111,13 +135,14 @@ export default function ComboFormModal({ isOpen, combo, onClose, onSave, activeP
   const [saving, setSaving] = useState(false);
   const [nameError, setNameError] = useState("");
   const [modelAliases, setModelAliases] = useState({});
+  const { getCaps } = useModelCaps();
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   );
 
-  const modelItems = models.map((model, i) => ({ uid: `item-${i}`, model }));
+  const modelItems = models.map((model, i) => ({ uid: `item-${i}`, model, caps: getCaps(model) }));
 
   const handleDragEnd = (event) => {
     const { active, over } = event;
@@ -235,12 +260,13 @@ export default function ComboFormModal({ isOpen, combo, onClose, onSave, activeP
             <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd} modifiers={[restrictToVerticalAxis, restrictToParentElement]}>
               <SortableContext items={modelItems.map((m) => m.uid)} strategy={verticalListSortingStrategy}>
                 <div className="flex max-h-[55vh] min-w-0 flex-col gap-1 overflow-y-auto sm:max-h-[350px]">
-                  {modelItems.map(({ uid, model }, index) => (
+                  {modelItems.map(({ uid, model, caps }, index) => (
                     <ModelItem
                       key={uid}
                       id={uid}
                       index={index}
                       model={model}
+                      caps={caps}
                       isFirst={index === 0}
                       isLast={index === modelItems.length - 1}
                       onEdit={(newVal) => {
