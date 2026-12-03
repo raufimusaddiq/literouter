@@ -12,6 +12,7 @@ import {
 import { getProviderConnections, getCombos, getCustomModels, getModelAliases } from "@/lib/localDb";
 import { getDisabledModels } from "@/lib/disabledModelsDb";
 import { getKeyAccessContext, filterModelsListForKey } from "@/sse/services/keyAccess.js";
+import { fanOutSeats } from "@/sse/services/comboSeats.js";
 import { resolveKiroModels } from "open-sse/services/kiroModels.js";
 import { resolveKimchiModels } from "open-sse/services/kimchiModels.js";
 import { resolveQoderModels, routableQoderModels } from "open-sse/services/qoderModels.js";
@@ -297,40 +298,21 @@ function comboMatchesKinds(combo, kindFilter) {
   return kindFilter.includes(kind);
 }
 
-function comboSeatLimits(combo, combosByName, comboSeatNestedNames, visiting = new Set()) {
-  const name = typeof combo?.name === "string" ? combo.name : null;
-  if (name) {
-    if (visiting.has(name)) return { contextWindow: undefined, maxOutput: undefined };
-    visiting.add(name);
+function firstSeatMetadata(seat, combosByName, comboSeatNestedNames) {
+  const slash = seat.indexOf("/");
+  if (slash <= 0) {
+    const nested = comboSeatNestedNames.get(seat);
+    return {
+      caps: nested
+        ? aggregateComboCapabilities(nested, combosByName, makeComboSeatResolver(comboSeatNestedNames))
+        : getCapabilitiesForModel(null, seat),
+      thinkingLevels: null,
+    };
   }
-
-  let contextWindow = Infinity;
-  let maxOutput = Infinity;
-  try {
-    for (const seat of Array.isArray(combo?.models) ? combo.models : []) {
-      if (typeof seat !== "string") continue;
-      const slash = seat.indexOf("/");
-      if (slash <= 0) {
-        const nested = combosByName.get(seat);
-        if (nested) {
-          const nestedLimits = comboSeatLimits(nested, combosByName, comboSeatNestedNames, visiting);
-          if (Number.isFinite(nestedLimits.contextWindow)) contextWindow = Math.min(contextWindow, nestedLimits.contextWindow);
-          if (Number.isFinite(nestedLimits.maxOutput)) maxOutput = Math.min(maxOutput, nestedLimits.maxOutput);
-          continue;
-        }
-      }
-      const caps = aggregateComboCapabilities([seat], null, makeComboSeatResolver(comboSeatNestedNames));
-      if (Number.isFinite(caps?.contextWindow)) contextWindow = Math.min(contextWindow, caps.contextWindow);
-      if (Number.isFinite(caps?.maxOutput)) maxOutput = Math.min(maxOutput, caps.maxOutput);
-    }
-  } finally {
-    if (name) visiting.delete(name);
-  }
-
-  return {
-    contextWindow: Number.isFinite(contextWindow) ? contextWindow : undefined,
-    maxOutput: Number.isFinite(maxOutput) ? maxOutput : undefined,
-  };
+  const alias = seat.slice(0, slash);
+  const model = seat.slice(slash + 1).replace(/\([^()]+\)\s*$/, "").trim();
+  const providerId = resolveProviderId(alias);
+  return { caps: getCapabilitiesForModel(providerId, model), thinkingLevels: getThinkingLevels(providerId, model) };
 }
 
 export async function buildModelsList(kindFilter, options = {}) {
@@ -399,24 +381,7 @@ export async function buildModelsList(kindFilter, options = {}) {
       .map(([name, combo]) => [name, combo.models]),
   );
 
-  for (const combo of combos) {
-    if (!comboMatchesKinds(combo, kindFilter)) continue;
-    const entry = {
-      id: combo.name,
-      object: "model",
-      owned_by: "combo",
-    };
-    if (combo.kind === "webSearch" || combo.kind === "webFetch") {
-      entry.kind = combo.kind;
-    } else {
-      const comboCaps = aggregateComboCapabilities(combo.models, combosByName, makeComboSeatResolver(comboSeatNestedNames));
-      if (comboCaps) entry.capabilities = comboCaps;
-      const { contextWindow, maxOutput } = comboSeatLimits(combo, combosByName, comboSeatNestedNames);
-      if (Number.isFinite(contextWindow)) entry.context_length = contextWindow;
-      if (Number.isFinite(maxOutput)) entry.max_completion_tokens = maxOutput;
-    }
-    models.push(entry);
-  }
+  const comboNames = new Set(combosByName.keys());
 
   if (connections.length === 0) {
     for (const [alias, providerModels] of Object.entries(PROVIDER_MODELS)) {
@@ -601,6 +566,30 @@ export async function buildModelsList(kindFilter, options = {}) {
       }
 
     }
+  }
+
+  const providerModelIds = models.map((m) => m.id);
+
+  for (const combo of combos) {
+    if (!comboMatchesKinds(combo, kindFilter)) continue;
+    const entry = {
+      id: combo.name,
+      object: "model",
+      owned_by: "combo",
+    };
+    if (combo.kind === "webSearch" || combo.kind === "webFetch") {
+      entry.kind = combo.kind;
+    } else {
+      const [firstSeat] = fanOutSeats(Array.isArray(combo.models) ? combo.models : [], providerModelIds, comboNames);
+      if (firstSeat) {
+        const { caps, thinkingLevels } = firstSeatMetadata(firstSeat, combosByName, comboSeatNestedNames);
+        if (caps) entry.capabilities = caps;
+        if (Number.isFinite(caps?.contextWindow)) entry.context_length = caps.contextWindow;
+        if (Number.isFinite(caps?.maxOutput)) entry.max_completion_tokens = caps.maxOutput;
+        if (Array.isArray(thinkingLevels) && thinkingLevels.length > 0) entry.thinking_levels = thinkingLevels;
+      }
+    }
+    models.push(entry);
   }
 
   const dedupedModels = [];

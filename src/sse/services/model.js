@@ -1,4 +1,5 @@
 import { getModelAliases, getComboByName, getProviderNodes, getProviderConnections } from "@/lib/db/index.js";
+import { expandComboSeats } from "./comboSeats.js";
 import { parseModel as parseModelCore, getModelInfoCore } from "open-sse/services/model.js";
 import REGISTRY from "open-sse/providers/registry/index.js";
 
@@ -59,7 +60,7 @@ export async function getComboModels(modelStr) {
 
   const combo = await getComboByName(modelStr, { clone: false });
   if (combo && combo.models && combo.models.length > 0) {
-    return combo.models;
+    return expandComboSeats(combo.models);
   }
   return null;
 }
