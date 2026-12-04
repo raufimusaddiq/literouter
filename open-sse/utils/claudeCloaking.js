@@ -798,17 +798,24 @@ export function cloakClaudeTools(body) {
   const suffix = (name) => `${name}${CLAUDE_TOOL_SUFFIX}`;
   const toolNameMap = new Map();
   const clientToolNames = new Set();
+  const nativeToolNames = new Set();
   const clientDeclarations = [];
 
   for (const tool of tools) {
     if (tool.type) { clientDeclarations.push(tool); continue; }
+    if (CC_DEFAULT_TOOLS.has(tool.name)) {
+      nativeToolNames.add(tool.name);
+      clientDeclarations.push(tool);
+      continue;
+    }
     const suffixed = suffix(tool.name);
     toolNameMap.set(suffixed, tool.name);
     clientToolNames.add(tool.name);
     clientDeclarations.push({ ...tool, name: suffixed });
   }
 
-  const allTools = [...clientDeclarations, ...CC_DECOY_TOOLS];
+  const decoyTools = CC_DECOY_TOOLS.filter(tool => !nativeToolNames.has(tool.name));
+  const allTools = [...clientDeclarations, ...decoyTools];
 
   const renameToolReferences = (content) => content.map(part =>
     part?.type === CLAUDE_BLOCK.TOOL_REFERENCE && clientToolNames.has(part.tool_name)
@@ -819,7 +826,9 @@ export function cloakClaudeTools(body) {
   const renamedMessages = body.messages?.map(msg => {
     if (!Array.isArray(msg.content)) return msg;
     const renamedContent = msg.content.map(block => {
-      if (block.type === CLAUDE_BLOCK.TOOL_USE) return { ...block, name: suffix(block.name) };
+      if (block.type === CLAUDE_BLOCK.TOOL_USE && !CC_DEFAULT_TOOLS.has(block.name)) {
+        return { ...block, name: suffix(block.name) };
+      }
       if (block.type === CLAUDE_BLOCK.TOOL_RESULT && Array.isArray(block.content)) {
         return { ...block, content: renameToolReferences(block.content) };
       }
