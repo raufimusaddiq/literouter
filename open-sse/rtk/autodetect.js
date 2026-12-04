@@ -11,6 +11,8 @@ import { tree } from "./filters/tree.js";
 import { smartTruncate } from "./filters/smartTruncate.js";
 import { readNumbered, READ_NUMBERED_LINE_RE } from "./filters/readNumbered.js";
 import { searchList, SEARCH_LIST_HEADER_RE } from "./filters/searchList.js";
+import { pytest } from "./filters/pytest.js";
+import { goTest, isGoTestJson } from "./filters/goTest.js";
 
 const RE_GIT_DIFF = /^diff --git /m;
 const RE_GIT_DIFF_HUNK = /^@@ /m;
@@ -21,6 +23,7 @@ const RE_BUILD_OUTPUT = /^(npm (warn|error|ERR!)|yarn (warn|error)|\s*Compiling\
 const RE_TREE_GLYPH = /[├└]──|│  /;
 const RE_LS_ROW = /^[-dlbcps][rwx-]{9}/m;
 const RE_LS_TOTAL = /^total \d+$/m;
+const RE_PYTEST = /=== test session starts/;
 
 export function autoDetectFilter(text) {
   const fn = detectFilter(text);
@@ -33,6 +36,9 @@ export function detectFilter(text) {
   if (RE_GIT_LOG.test(head)) return gitLog;
   if (RE_GIT_DIFF.test(head) || RE_GIT_DIFF_HUNK.test(head)) return gitDiff;
   if (RE_GIT_STATUS.test(head)) return gitStatus;
+
+  if (RE_PYTEST.test(head)) return pytest;
+  if (isGoTestJson(head)) return goTest;
 
   if (RE_BUILD_OUTPUT.test(head)) return buildOutput;
 
