@@ -17,6 +17,7 @@ import {
 } from "../../open-sse/executors/antigravity.js";
 import { parseUpstreamError } from "../../open-sse/utils/error.js";
 import { checkFallbackError, shouldRotateAccount } from "../../open-sse/services/accountFallback.js";
+import { resetAntigravity429GuardForTests } from "../../open-sse/services/antigravity429Guard.js";
 
 const BARE = JSON.stringify({ error: { code: 429, message: "Resource has been exhausted (e.g. check quota).", status: "RESOURCE_EXHAUSTED" } });
 const WITH_RETRY_INFO = JSON.stringify({ error: { code: 429, message: "Resource has been exhausted (e.g. check quota).", status: "RESOURCE_EXHAUSTED",
@@ -62,7 +63,10 @@ const run = ({ model = "gemini-4-hydrogen", system = true, generationConfig = {}
 });
 const sentSystemTexts = (call) => (sentBody(call).request.systemInstruction?.parts || []).map((p) => p.text);
 
-beforeEach(() => fetchMock.mockReset());
+beforeEach(() => {
+  fetchMock.mockReset();
+  resetAntigravity429GuardForTests();
+});
 
 describe("isAntigravityPromptRejection", () => {
   it.each([
