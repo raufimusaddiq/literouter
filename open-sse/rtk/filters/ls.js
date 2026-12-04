@@ -38,7 +38,10 @@ export function ls(input) {
     if (!parsed) continue;
     if (parsed.name === "." || parsed.name === "..") continue;
 
-    if (LS_NOISE_DIRS.includes(parsed.name)) continue;
+    if (LS_NOISE_DIRS.includes(parsed.name)) {
+      dirs.push(parsed.name);
+      continue;
+    }
 
     if (parsed.fileType === "d") {
       dirs.push(parsed.name);

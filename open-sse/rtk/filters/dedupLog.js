@@ -1,5 +1,3 @@
-import { DEDUP_LINE_MAX } from "../constants.js";
-
 export function dedupLog(input) {
   const lines = input.split("\n");
   const out = [];
@@ -31,10 +29,6 @@ export function dedupLog(input) {
     out.push(line);
     prev = line;
     runCount = 1;
-    if (out.length >= DEDUP_LINE_MAX) {
-      out.push(`... (truncated at ${DEDUP_LINE_MAX} lines)`);
-      return out.join("\n");
-    }
   }
   flushRun();
   return out.join("\n");

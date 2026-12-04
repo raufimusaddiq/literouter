@@ -3,14 +3,10 @@ export const MIN_COMPRESS_SIZE = 500;
 export const DETECT_WINDOW = 1024;
 export const GIT_DIFF_HUNK_MAX_LINES = 100;
 export const GIT_LOG_MAX_LINES = 200;
-export const DEDUP_LINE_MAX = 2000;
 
 export const GREP_PER_FILE_MAX = 10;
 export const FIND_PER_DIR_MAX = 10;
 export const FIND_TOTAL_DIR_MAX = 20;
-
-export const STATUS_MAX_FILES = 10;
-export const STATUS_MAX_UNTRACKED = 10;
 
 export const LS_EXT_SUMMARY_TOP = 5;
 export const LS_NOISE_DIRS = [
@@ -23,8 +19,6 @@ export const LS_NOISE_DIRS = [
   ".idea", ".vscode", ".vs", "*.egg-info", ".eggs"
 ];
 
-export const TREE_MAX_LINES = 200;
-
 export const SEARCH_LIST_PER_DIR_MAX = 10;
 export const SEARCH_LIST_TOTAL_DIR_MAX = 20;
 
@@ -33,3 +27,26 @@ export const SMART_TRUNCATE_TAIL = 60;
 export const SMART_TRUNCATE_MIN_LINES = 250;
 
 export const READ_NUMBERED_MIN_HIT_RATIO = 0.7;
+
+export const FILTERS = {
+  GIT_DIFF: "git-diff",
+  GIT_STATUS: "git-status",
+  GIT_LOG: "git-log",
+  GREP: "grep",
+  FIND: "find",
+  LS: "ls",
+  TREE: "tree",
+  DEDUP_LOG: "dedup-log",
+  SMART_TRUNCATE: "smart-truncate",
+  READ_NUMBERED: "read-numbered",
+  SEARCH_LIST: "search-list",
+  BUILD_OUTPUT: "build-output"
+};
+
+export const DISABLED_FILTERS = new Set([
+  FILTERS.GIT_LOG,
+  FILTERS.GIT_DIFF,
+  FILTERS.GREP,
+  FILTERS.READ_NUMBERED,
+  FILTERS.SMART_TRUNCATE
+]);
