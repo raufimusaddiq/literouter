@@ -14,6 +14,7 @@ const STRIP_RULES = [
   { provider: "cerebras", dropMessageFields: ["reasoning_content", "reasoning", "reasoning_details"], dropToolFields: ["is_error"] },
   {
     provider: "nvidia",
+    coerceToolSchemaNumbers: true,
     drop: [
       "client_metadata",
       "prompt_cache_key",
@@ -25,6 +26,7 @@ const STRIP_RULES = [
     ],
     renameMessageFields: { reasoning: "reasoning_content" },
   },
+  { provider: "nvidia", match: /minimax/i, drop: ["thinking"] },
   { provider: "opencode-go", match: /^deepseek/i, drop: ["response_format"] },
   { provider: "openai", renameParams: { max_tokens: "max_completion_tokens" } },
 ];
@@ -39,6 +41,17 @@ function clampNumber(body, key, ceiling) {
     body[key] = ceiling;
   }
 }
+
+const NUMERIC_SCHEMA_KEYWORDS = /^(min|max)(imum|Length|Items|Properties)$|^multipleOf$/;
+const coerceSchemaNumbers = (node) => {
+  if (Array.isArray(node)) return void node.forEach(coerceSchemaNumbers);
+  if (!node || typeof node !== "object") return;
+  for (const key of Object.keys(node)) {
+    const value = node[key];
+    if (typeof value === "string" && value.trim() && NUMERIC_SCHEMA_KEYWORDS.test(key) && Number.isFinite(+value)) node[key] = Number(value);
+    coerceSchemaNumbers(value);
+  }
+};
 
 export function stripUnsupportedParams(provider, model, body) {
   if (!model || !body || typeof body !== "object") return body;
@@ -102,6 +115,7 @@ export function stripUnsupportedParams(provider, model, body) {
         clampNumber(body, "max_output_tokens", ceiling);
       }
     }
+    if (rule.coerceToolSchemaNumbers && Array.isArray(body.tools)) coerceSchemaNumbers(body.tools);
   }
   return body;
 }
