@@ -1,5 +1,6 @@
 export const RAW_CAP = 10 * 1024 * 1024;
 export const MIN_COMPRESS_SIZE = 500;
+export const NORMALIZE_MIN_CHARS = 400;
 export const DETECT_WINDOW = 1024;
 export const GIT_DIFF_HUNK_MAX_LINES = 100;
 export const GIT_LOG_MAX_LINES = 200;
