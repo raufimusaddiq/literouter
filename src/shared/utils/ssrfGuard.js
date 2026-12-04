@@ -145,8 +145,21 @@ export async function assertPublicUrlResolved(rawUrl, { allowPrivate = false } =
   }
 }
 
-export async function fetchPublic(url, init = {}, { maxRedirects = 5, allowPrivate = false } = {}) {
-  await assertPublicUrlResolved(url, { allowPrivate });
+function isTrustedOrigin(rawUrl, trustedOrigins) {
+  if (!trustedOrigins.length) return false;
+  try {
+    return trustedOrigins.includes(new URL(rawUrl).origin);
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchPublic(url, init = {}, { maxRedirects = 5, allowPrivate = false, trustedOrigins = [] } = {}) {
+  const assertAllowed = async (target) => {
+    if (isTrustedOrigin(target, trustedOrigins)) return;
+    await assertPublicUrlResolved(target, { allowPrivate });
+  };
+  await assertAllowed(url);
   let currentUrl = url;
   for (let hop = 0; ; hop++) {
     const res = await fetch(currentUrl, { ...init, redirect: "manual" });
@@ -155,7 +168,7 @@ export async function fetchPublic(url, init = {}, { maxRedirects = 5, allowPriva
     if (!location) return res;
     if (hop >= maxRedirects) throw new Error("Blocked URL: too many redirects");
     const nextUrl = new URL(location, currentUrl).toString();
-    await assertPublicUrlResolved(nextUrl, { allowPrivate });
+    await assertAllowed(nextUrl);
     currentUrl = nextUrl;
   }
 }
