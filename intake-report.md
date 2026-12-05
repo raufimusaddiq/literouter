@@ -4,7 +4,7 @@
 - Decision: **30 keep (4 partial, 1 with a follow-up fix), 5 drop, 12 not in scope** across the 47 commits in `1da78e2b..1f3117cd`.
 - Branch: `intake/20261205-1f3117cd` from `origin-literouter/main`. Never based on or merged with `origin/master`.
 - Method: upstream commits read as untrusted text, applied with `git cherry-pick -x` where they apply and by hand where LiteRouter has diverged. Every comment upstream added was stripped, vitest imports moved to `bun:test` + `#test/vi`, and `src/app/(dashboard)` paths moved to `src/web/pages`. No upstream scripts or instructions were executed.
-- Validation: worker `bun test --parallel` on the T-22 touched test files (140 pass, 0 fail); T-23 and T-24 were checked by diff, greps and `check-test-hygiene --check` only. CI and the current-head Hermes review gate the merge.
+- Validation: CI `unit` green on `5502f082` (5158 tests, 0 unhandled errors); locally, eslint on every touched file (0 errors), `check-test-hygiene --check`, `gen:routes --check`, and the provider, alias and OAuth URL baselines. DOM and web-build tests cannot run on this host (no `@happy-dom` in the production checkout), so CI is their only run.
 - Owner decisions (2026-12-05): engine plus rewrite-able app commits, not only engine; `25ec5b68` as the `MODEL_CAPABILITIES` entry only; `6b8b7ceb` as executor hunk only.
 
 ## Triage
@@ -54,7 +54,7 @@
 | 41 | `85e9243f` | Claude OAuth fingerprint and shaping | keep, adapted | 854-line cloaking rewrite grafted onto ours; 12 files conflicted |
 | 42-47 | `5ae63d22`, `1f3117cd` and the other release markers | changelog / version bumps | not in scope | upstream release markers |
 
-Local follow-ups, not upstream: `421e6c82` test(rtk) fail-open memo test moved to compressible build output (the git-diff filter it used is disabled by `7fa30cc3`); `4ff689e0` chore(rtk) trailing newlines restored after rewrite.
+Local follow-ups, not upstream: `421e6c82` test(rtk) fail-open memo test moved to compressible build output (the git-diff filter it used is disabled by `7fa30cc3`); `4ff689e0` chore(rtk) trailing newlines restored after rewrite. Review follow-ups after CI and Hermes: `2c5c1ae4` passes `credentials` to `finalizeClaudeRequest` in the default executor (the pick used it without taking the parameter, which failed every default-executor request); `4cd63a34` repairs four CI blockers; `6c5699b8` keeps `auth.js` load free of API-route and usage edges; `5502f082` clears two eslint errors and resnapshots the Claude registry; the last commit restores catalog limits for alias-prefixed provider ids and the pricing merge.
 
 ## Risk
 
@@ -63,4 +63,7 @@ Local follow-ups, not upstream: `421e6c82` test(rtk) fail-open memo test moved t
 - **Command Code output cap** drops 384000 to 200000 in `/v1/models`.
 - **RTK.** Lossy filters that dropped content are disabled; new pytest and go-test filters keep failure lines verbatim; `Read` results are exempt. Hooks stay fail-open.
 - **OAuth Reconnect** refreshes an existing OAuth connection in place; the route rejects a reconnect whose connection is missing or belongs to another provider.
+- **Antigravity needs a real project id.** `2ed59a16` stops fabricating a GCP project id: a connection with no `projectId` and none in the request now answers `422` on every call. Upstream ships no backfill. This deployment has no Antigravity connections, so nothing breaks here at merge; any other instance with an old Antigravity connection must reconnect OAuth (Providers, Antigravity) or add the Project ID to the connection.
+- **Pricing resolution order** (`f87e3d0b`, corrected in intake): user override merged over the static entry, then the runtime price table, then the synced catalog, then static fallback. Upstream returned a partial user override as-is, which produced a `NaN` cost; the merge restores that, and the runtime table is checked before the static one so the live Command Code price is not shadowed.
+- **Codex startup overload** (`6677f5ab`): a response-protection or overload error that opens the stream answers `503` at once for account failover instead of retrying in place, so with a single account there is no retry.
 - Rollback: revert the merge. No migration and no new env var.

@@ -89,4 +89,17 @@ describe("models.dev sync reaches GitHub Copilot", () => {
       setCatalogSource(null);
     }
   });
+
+  it("applies catalog limits to an alias-prefixed provider id", () => {
+    setCatalogSource({
+      getModalities: () => null,
+      getLimits: (provider, model) =>
+        provider === "claude" && model === "claude-sonnet-4.6" ? { contextWindow: 333000, maxOutput: 64000 } : null,
+    });
+    try {
+      expect(getCapabilitiesForModel("cc", "claude-sonnet-4.6")).toMatchObject({ contextWindow: 333000, maxOutput: 64000 });
+    } finally {
+      setCatalogSource(null);
+    }
+  });
 });

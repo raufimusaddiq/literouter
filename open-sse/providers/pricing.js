@@ -822,11 +822,16 @@ export function matchPattern(pattern, model) {
   return regex.test(model);
 }
 
+export function getRuntimePricingForModel(provider, model) {
+  const overlay = runtimePricing.get(provider);
+  return overlay && Object.hasOwn(overlay, model) ? overlay[model] : null;
+}
+
 export function getPricingForModel(provider, model) {
   if (!model) return null;
 
-  const overlay = runtimePricing.get(provider);
-  if (overlay && Object.hasOwn(overlay, model)) return overlay[model];
+  const overlay = getRuntimePricingForModel(provider, model);
+  if (overlay) return overlay;
 
   if (provider && Object.hasOwn(PROVIDER_PRICING, provider)) {
     const providerTable = PROVIDER_PRICING[provider];

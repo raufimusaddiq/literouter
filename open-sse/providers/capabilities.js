@@ -645,10 +645,11 @@ function isCommandCodeTextOnly(model) {
   }
   return false;
 }
-export function getCapabilitiesForModel(providerInput, model, catalogProvider = providerInput) {
+export function getCapabilitiesForModel(providerInput, model, catalogProvider) {
   if (!model) return { ...DEFAULT_CAPABILITIES };
 
   const provider = ALIAS_TO_PROVIDER_ID[providerInput] || providerInput;
+  catalogProvider = catalogProvider || provider;
   const resolved = resolveFromTables(provider, model, catalogProvider);
   const live = getProviderLiveData(provider, model);
   return live ? applyProviderLive(resolved, live) : resolved;

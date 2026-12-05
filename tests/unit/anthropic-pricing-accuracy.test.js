@@ -125,4 +125,25 @@ describe("prices synced from models.dev", () => {
     const pricing = await repoPricing("anthropic", "claude-haiku-5-5");
     expect(pricing.long_context).toMatchObject({ threshold: 100000, input: 0.5 });
   });
+
+  it("keeps the static fields a partial user override leaves out", async () => {
+    const { getPricingForModel: repoPricing, updatePricing, resetPricing } = await import("../../src/lib/db/repos/pricingRepo.js");
+    await updatePricing({ typesafe: { "jev-latest": { prompt_tokens: 9 } } });
+    try {
+      expect(await repoPricing("typesafe", "jev-latest")).toMatchObject({ input: 0.042, output: 0, prompt_tokens: 9 });
+    } finally {
+      await resetPricing("typesafe");
+    }
+  });
+
+  it("lets the runtime price table win over the static table", async () => {
+    const { setRuntimePricing, clearRuntimePricing } = await import("../../open-sse/providers/pricing.js");
+    const { getPricingForModel: repoPricing } = await import("../../src/lib/db/repos/pricingRepo.js");
+    setRuntimePricing("typesafe", { "jev-latest": { input: 1.5, output: 3 } });
+    try {
+      expect(await repoPricing("typesafe", "jev-latest")).toEqual({ input: 1.5, output: 3 });
+    } finally {
+      clearRuntimePricing("typesafe");
+    }
+  });
 });
