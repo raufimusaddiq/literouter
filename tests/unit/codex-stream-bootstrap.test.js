@@ -167,7 +167,7 @@ describe("Codex SSE bootstrap buffering", () => {
       type: "error",
       error: { type: "service_unavailable_error", code: "server_is_overloaded", message: "Overloaded" },
     }, "\r\n")}`;
-    const crIndex = full.indexOf("\r") + 1; // split the CRLF pair across chunks
+    const crIndex = full.indexOf("\r") + 1;
     mockUpstream(sseResponse(full.slice(0, crIndex), full.slice(crIndex, crIndex + 32), full.slice(crIndex + 32)));
 
     const { response } = await executor.execute(ARGS);

@@ -14,7 +14,6 @@ import {
   parseQuotaData,
   getQuotaVisibilityKey,
   getConnectionLabel,
-  getConnectionQuotaRemaining,
   getEarliestQuotaResetTime,
   getQuotaAvailability,
   sortVisibleConnections,
