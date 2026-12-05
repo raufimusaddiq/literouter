@@ -16,6 +16,7 @@ import { DEFAULT_HEADROOM_URL } from "@/lib/headroom/detect";
 import { getTransform as getPxpipeTransform } from "@/lib/pxpipe/loader.js";
 import { appendPxpipeEvent } from "@/lib/pxpipe/events.js";
 import { errorResponse, unavailableResponse, reshapeErrorResponse, resolveErrorFormat } from "open-sse/utils/error.js";
+import { classifyClaudeError } from "open-sse/utils/claudeCloaking.js";
 import { upstreamResponseHeaders } from "open-sse/utils/upstreamHeaders.js";
 import { handleComboChat, handleFusionChat, detectRequiredCapabilities } from "open-sse/services/combo.js";
 import { augmentModelsWithCapacityAdapter, withCapacityAdapterStripping, getActiveAdapterStrategy } from "open-sse/services/capacityAdapter.js";
@@ -353,8 +354,13 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       return result.response;
     }
 
+    const claudeError = provider === "claude"
+      ? classifyClaudeError(result.status, result.error, result.response?.headers)
+      : null;
+    if (claudeError?.requestScoped) return result.response;
+
     let quotaResetMs = null;
-    let resetsAtMs = result.resetsAtMs;
+    let resetsAtMs = result.resetsAtMs || claudeError?.resetsAtMs;
     if (provider === "antigravity" && (result.status === 409 || result.status === 429)) {
       quotaResetMs = await handleAntigravityQuotaError(
         credentials.connectionId, result.status, model,

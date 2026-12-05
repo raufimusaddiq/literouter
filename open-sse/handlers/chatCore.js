@@ -188,7 +188,7 @@ async function handleChatCoreInner({ body, modelInfo, credentials, log, onCreden
         delete translatedBody.reasoning_effort;
       }
     }
-    if (clientTool === "claude") normalizeClaudePassthrough(translatedBody, translatedBody.model);
+    if (clientTool === "claude") normalizeClaudePassthrough(translatedBody, translatedBody.model, provider);
   } else {
     try {
       translatedBody = translateRequest(sourceFormat, targetFormat, upstreamModel, body, stream, credentials, provider, reqLogger, stripList, connectionId, clientTool);

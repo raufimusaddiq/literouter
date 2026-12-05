@@ -222,7 +222,7 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
       newBackoffLevel = 0;
     } else if (resetsAtMs && resetsAtMs > Date.now()) {
       shouldFallback = true;
-      cooldownMs = resolveProviderId(provider) === "antigravity"
+      cooldownMs = ["antigravity", "claude"].includes(resolveProviderId(provider))
         ? resetsAtMs - Date.now()
         : Math.min(resetsAtMs - Date.now(), MAX_RATE_LIMIT_COOLDOWN_MS);
       newBackoffLevel = 0;

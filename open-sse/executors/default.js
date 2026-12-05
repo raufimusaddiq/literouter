@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { BaseExecutor } from "./base.js";
 import { PROVIDERS, PROVIDER_OAUTH } from "../config/providers.js";
-import { ANTHROPIC_API_VERSION, OPENAI_COMPAT_BASE, ANTHROPIC_COMPAT_BASE, selectAnthropicBeta, mergeAnthropicBeta } from "../providers/shared.js";
+import { ANTHROPIC_API_VERSION, OPENAI_COMPAT_BASE, ANTHROPIC_COMPAT_BASE, mergeAnthropicBeta } from "../providers/shared.js";
 import { resolveOpenAICompatibleApiType } from "../services/provider.js";
 import { OAUTH_ENDPOINTS, buildKimiHeaders } from "../config/appConstants.js";
 import { buildClineHeaders } from "../shared/clineAuth.js";
@@ -10,7 +10,7 @@ import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import { refreshSignal } from "../utils/requestTimeouts.js";
 import { injectReasoningContent } from "../utils/reasoningContentInjector.js";
 import { stripUnsupportedParams } from "../translator/concerns/paramSupport.js";
-import { extractClaudeSessionIdFromUserId } from "../utils/claudeCloaking.js";
+import { extractClaudeSessionIdFromUserId, finalizeClaudeRequest, applyClaudeRequestHeaders, isOfficialAnthropicBase, needsClaudeIdentity, ensureClaudeAccountIdentity } from "../utils/claudeCloaking.js";
 import { wantsGeminiLongDecode, withGeminiLongDecode } from "../utils/geminiLongDecode.js";
 
 const BEARER = { combined: true, header: "Authorization", scheme: "bearer" };
@@ -96,6 +96,9 @@ export class DefaultExecutor extends BaseExecutor {
   }
 
   async execute(args) {
+    if (needsClaudeIdentity(this.provider, this.config.format, args.credentials)) {
+      await ensureClaudeAccountIdentity(args.credentials, args.proxyOptions, args.log);
+    }
     const result = await super.execute(args);
     if (this.config.format !== "gemini" || !result?.response?.ok) return result;
     if (!wantsGeminiLongDecode(this.provider, args.model, result.transformedBody?.generationConfig)) return result;
@@ -123,7 +126,12 @@ export class DefaultExecutor extends BaseExecutor {
       stripUnsupportedParams(this.provider, model, transformed);
     }
 
-    return injectReasoningContent({ provider: this.provider, model, body: transformed });
+    return finalizeClaudeRequest(
+      injectReasoningContent({ provider: this.provider, model, body: transformed }),
+      this.provider,
+      this.config.format,
+      credentials
+    );
   }
 
   applyJsonSchemaFallback(body) {
@@ -193,13 +201,11 @@ export class DefaultExecutor extends BaseExecutor {
     for (const hook of desc.hooks || []) HEADER_HOOKS[hook]?.(headers, credentials);
     applyAuth(headers, desc, credentials);
 
-    const isClaudeModel = typeof model === "string" && /^claude-/.test(model);
     const clientBeta = credentials?.rawHeaders?.["anthropic-beta"];
-    if (model && (this.provider === "claude"
-      || (this.provider?.startsWith?.("anthropic-compatible-") && isClaudeModel))) {
-      headers["Anthropic-Beta"] = mergeAnthropicBeta(selectAnthropicBeta(model, body), clientBeta);
-    } else if (this.provider === "anthropic" && clientBeta) {
+    if (this.provider === "anthropic" && clientBeta) {
       headers["Anthropic-Beta"] = mergeAnthropicBeta(headers["Anthropic-Beta"], clientBeta);
+    } else {
+      applyClaudeRequestHeaders(headers, this.provider, model, body, credentials);
     }
 
     if (this.provider === "claude" && !headers["x-claude-code-session-id"]) {
@@ -211,8 +217,8 @@ export class DefaultExecutor extends BaseExecutor {
     }
 
     if (this.provider?.startsWith?.("anthropic-compatible-")) {
-      const baseUrl = credentials?.providerSpecificData?.baseUrl || "";
-      const isOfficialAnthropic = baseUrl === "" || baseUrl.includes("api.anthropic.com");
+      const baseUrl = credentials?.runtimeTransport?.baseUrl || credentials?.providerSpecificData?.baseUrl || "";
+      const isOfficialAnthropic = isOfficialAnthropicBase(baseUrl);
       if (!isOfficialAnthropic) {
         if (credentials.apiKey && !headers["Authorization"]) {
           headers["Authorization"] = `Bearer ${credentials.apiKey}`;
@@ -238,7 +244,7 @@ export class DefaultExecutor extends BaseExecutor {
       }
     }
 
-    if (stream) headers["Accept"] = "text/event-stream";
+    if (stream && !headers["Accept"]) headers["Accept"] = "text/event-stream";
     return headers;
   }
 

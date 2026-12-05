@@ -165,7 +165,23 @@ function hasForeignServerToolUseId(block) {
     && !CLAUDE_SERVER_TOOL_USE_ID.test(String(block.id ?? ""));
 }
 
-export function normalizeClaudePassthrough(body, model = "") {
+const MID_CONVERSATION_SYSTEM_MODEL = /^claude-(opus|fable|sonnet-5-5|haiku-5-5)/;
+
+export function shouldUseMidConversationSystem(body, model = "") {
+  const hasSystem = typeof body?.system === "string"
+    ? body.system.trim().length > 0
+    : Array.isArray(body?.system) && body.system.length > 0;
+  const hasTools = Array.isArray(body?.tools) && body.tools.length > 0;
+  const messages = Array.isArray(body?.messages) ? body.messages : [];
+  const firstSystem = messages.findIndex((message) => message?.role === ROLE.SYSTEM);
+  const hasUserBefore = firstSystem > 0 && messages
+    .slice(0, firstSystem)
+    .some((message) => message?.role === ROLE.USER);
+  return hasSystem && hasTools && hasUserBefore && MID_CONVERSATION_SYSTEM_MODEL.test(String(model));
+}
+
+export function normalizeClaudePassthrough(body, model = "", provider = null) {
+  const keepSystemRole = provider === "claude" && shouldUseMidConversationSystem(body, model);
   if (!body || typeof body !== "object") return body;
 
   if (body.thinking?.type === "adaptive" && isAdaptiveThinkingUnsupported(model)) {
@@ -183,7 +199,7 @@ export function normalizeClaudePassthrough(body, model = "") {
     for (const msg of body.messages) normalizeMessageContent(msg);
   }
 
-  if (Array.isArray(body.messages)) {
+  if (Array.isArray(body.messages) && !keepSystemRole) {
     const messages = [];
     for (const msg of body.messages) {
       if (msg.role !== ROLE.SYSTEM) {
