@@ -9,7 +9,7 @@ import {
 
 const KENARI_MODELS_URL = "https://kenari.id/v1/models";
 const FETCH_TIMEOUT_MS = 30000;
-const SYNC_INTERVAL_MS = 24 * 60 * 60 * 1000;
+const SYNC_INTERVAL_MS = 60 * 60 * 1000;
 const STARTUP_DELAY_MS = 60 * 1000;
 const RETRY_DELAY_MS = 30 * 60 * 1000;
 

@@ -89,6 +89,7 @@ export const MODEL_CAPABILITIES = {
 
   "vision-model":      { vision: true, reasoning: true, thinkingFormat: "qwen", contextWindow: 1000000 },
   "coder-model":       { reasoning: true, thinkingFormat: "qwen", contextWindow: 1000000 },
+  "qwen4-35b-a3b-uncensored": { vision: true, videoInput: true, reasoning: true, thinkingFormat: "qwen", contextWindow: 1048576, maxOutput: 131072 },
 
   "kimi-k3":           { vision: true, videoInput: true, reasoning: true, thinkingFormat: "kimi", thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 131072 },
   "k3":                { vision: true, videoInput: true, reasoning: true, thinkingFormat: "kimi", thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 131072 },
