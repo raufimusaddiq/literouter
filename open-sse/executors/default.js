@@ -106,7 +106,7 @@ export class DefaultExecutor extends BaseExecutor {
     return withGeminiLongDecode(result, { stream: args.stream, nextHop, signal: args.signal, log: args.log });
   }
 
-  transformRequest(model, body, stream) {
+  transformRequest(model, body, stream, credentials) {
     let transformed = this.applyJsonSchemaFallback(body);
 
     if (stream !== true && transformed && typeof transformed === "object"
