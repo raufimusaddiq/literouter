@@ -12,7 +12,13 @@ export function mockBootCollaborators() {
   };
   vi.mock("@/lib/auth/apiKeySecretWarning", () => ({ warnIfWeakApiKeySecret: (...a) => calls.warn(...a) }));
   vi.mock("@/lib/consoleLogBuffer", () => ({ initConsoleLogCapture: (...a) => calls.consoleCapture(...a) }));
-  vi.mock("open-sse/providers/catalogOverride.js", () => ({ installCatalogSource: (...a) => calls.catalog(...a) }));
+  vi.mock("open-sse/providers/catalogOverride.js", () => ({
+    installCatalogSource: (...a) => calls.catalog(...a),
+    getCatalogPricing: () => null,
+    getCatalogLimits: () => null,
+    getCatalogModalities: () => null,
+    invalidateCatalog: vi.fn(),
+  }));
   vi.mock("@/lib/modelCatalog/sync.js", () => ({ startModelCatalogSync: (...a) => calls.modelSync(...a) }));
   vi.mock("@/lib/modelCatalog/kenariSync.js", () => ({ startKenariCatalogSync: (...a) => calls.kenariSync(...a) }));
   vi.mock("@/shared/services/bootstrap.js", () => {

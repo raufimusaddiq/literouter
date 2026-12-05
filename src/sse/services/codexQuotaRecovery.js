@@ -1,9 +1,7 @@
 
-import { getProviderConnections, updateProviderConnection } from "@/lib/localDb";
+import { getProviderConnections, updateProviderConnection } from "@/lib/db/index.js";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { isModelLockActive, buildClearModelLocksUpdate } from "open-sse/services/accountFallback.js";
-import { getCodexUsage } from "open-sse/services/usage.js";
-import { refreshAndUpdateCredentials } from "@/app/api/usage/[connectionId]/route.js";
 import * as log from "../utils/logger.js";
 
 const PROBE_TTL_MS = 60_000;
@@ -26,6 +24,7 @@ async function probeConnection(conn) {
     const proxyOptions = buildProxyOptions(proxyConfig);
 
     try {
+      const { refreshAndUpdateCredentials } = await import("@/app/api/usage/[connectionId]/route.js");
       const refreshed = await refreshAndUpdateCredentials(connection, false, proxyOptions);
       connection = refreshed.connection || connection;
     } catch (refreshError) {
@@ -33,6 +32,7 @@ async function probeConnection(conn) {
     }
     if (!connection.accessToken) return false;
 
+    const { getCodexUsage } = await import("open-sse/services/usage.js");
     const usage = await getCodexUsage(connection.accessToken, proxyOptions);
     if (usage?.limitReached !== false) return false;
 

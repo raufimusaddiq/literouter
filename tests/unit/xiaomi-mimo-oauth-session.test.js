@@ -19,6 +19,8 @@ vi.mock("@/lib/oauth/providers", () => ({
 
 vi.mock("@/models", () => ({
   createProviderConnection: vi.fn(async (d) => ({ id: "conn-1", ...d })),
+  getProviderConnectionById: vi.fn(),
+  updateProviderConnection: vi.fn(),
 }));
 
 vi.mock("open-sse/shared/mimoAccount.js", () => ({
