@@ -349,6 +349,13 @@ function comboSeatLimits(seats, combosByName, comboSeatNestedNames, visiting = n
   };
 }
 
+function buildModelLimit(contextWindow, maxOutput) {
+  const limit = {};
+  if (Number.isFinite(contextWindow)) limit.context = contextWindow;
+  if (Number.isFinite(maxOutput)) limit.output = maxOutput;
+  return Object.keys(limit).length > 0 ? limit : null;
+}
+
 export async function buildModelsList(kindFilter, options = {}) {
   const skipDynamicFetch = options.skipDynamicFetch === true;
   let connections = [];
@@ -593,6 +600,8 @@ export async function buildModelsList(kindFilter, options = {}) {
           }
           if (Number.isFinite(contextWindow)) model.context_length = contextWindow;
           if (Number.isFinite(maxOutput)) model.max_completion_tokens = maxOutput;
+          const limit = buildModelLimit(contextWindow, maxOutput);
+          if (limit) model.limit = limit;
           const thinkingLevels = getThinkingLevels(providerId, modelId);
           if (Array.isArray(thinkingLevels) && thinkingLevels.length > 0) model.thinking_levels = thinkingLevels;
         }
@@ -621,6 +630,8 @@ export async function buildModelsList(kindFilter, options = {}) {
       const { contextWindow, maxOutput } = comboSeatLimits(seats, combosByName, comboSeatNestedNames);
       if (Number.isFinite(contextWindow)) entry.context_length = contextWindow;
       if (Number.isFinite(maxOutput)) entry.max_completion_tokens = maxOutput;
+      const comboLimit = buildModelLimit(contextWindow, maxOutput);
+      if (comboLimit) entry.limit = comboLimit;
       const thinkingLevels = seats.length ? seatThinkingLevels(seats[0]) : null;
       if (Array.isArray(thinkingLevels) && thinkingLevels.length > 0) entry.thinking_levels = thinkingLevels;
     }

@@ -66,8 +66,16 @@ describe("/v1/models combo limits", () => {
     expect(published).toMatchObject({
       context_length: 180000,
       max_completion_tokens: 16000,
+      limit: { context: 180000, output: 16000 },
       capabilities: { contextWindow: 180000, maxOutput: 16000 },
     });
+  });
+
+  it("publishes limit.{context,output} on a direct provider model", async () => {
+    const models = await modelsWithCombo("opencode-go", "mimo-v2.5", []);
+    const direct = models.find((model) => model.id === "ocg/mimo-v2.5");
+
+    expect(direct).toMatchObject({ limit: { context: 180000, output: 16000 } });
   });
 
   it("ignores a trailing thinking-level override on a combo seat", async () => {
@@ -89,6 +97,7 @@ describe("/v1/models combo limits", () => {
     expect(outer).toMatchObject({
       context_length: 180000,
       max_completion_tokens: 16000,
+      limit: { context: 180000, output: 16000 },
       capabilities: { contextWindow: 180000, maxOutput: 16000 },
     });
   });
