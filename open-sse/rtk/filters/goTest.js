@@ -1,7 +1,6 @@
 const TEST_ACTIONS = new Set(["run", "pause", "cont", "pass", "bench", "fail", "output", "skip", "start", "build-output", "build-fail"]);
 
 function parseEvent(line) {
-  // test2json may prefix the first record with a UTF-8 BOM.
   const trimmed = line.trim().replace(/^﻿/, "");
   if (!trimmed.startsWith("{")) return null;
   try {

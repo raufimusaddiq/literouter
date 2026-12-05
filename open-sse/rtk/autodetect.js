@@ -89,6 +89,8 @@ function isPathLike(line) {
 function isMostlyPorcelain(head) {
   const lines = head.split("\n").filter(l => l.trim());
   if (lines.length < 3) return false;
+  const numHits = lines.filter(l => READ_NUMBERED_LINE_RE.test(l)).length;
+  if (numHits / lines.length >= 0.6) return false;
   const hits = lines.filter(l => RE_PORCELAIN.test(l)).length;
   return hits / lines.length >= 0.6;
 }
