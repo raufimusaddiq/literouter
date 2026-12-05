@@ -38,6 +38,7 @@ import { buildErrorBody, resolveErrorFormat } from "open-sse/utils/error.js";
 import { FORMATS } from "open-sse/translator/formats.js";
 import { MAX_COMBO_DEPTH } from "open-sse/config/runtimeConfig.js";
 import { nextUrl } from "@/server/http.js";
+import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
 
 const ALIAS_TO_PROVIDER_ID = {
   ...Object.fromEntries(
@@ -463,7 +464,12 @@ export async function buildModelsList(kindFilter, options = {}) {
         || staticAlias
       ).trim();
       const providerModels = PROVIDER_MODELS[staticAlias] || [];
-      const enabledModels = conn?.providerSpecificData?.enabledModels;
+      let enabledModels = conn?.providerSpecificData?.enabledModels;
+      if (providerId === "azure") {
+        const pooledModels = connections.filter((connection) => connection.provider === providerId)
+          .flatMap((connection) => getAzureDeploymentPool(connection.providerSpecificData));
+        enabledModels = [...(Array.isArray(enabledModels) ? enabledModels : []), ...pooledModels];
+      }
       const hasExplicitEnabledModels =
         Array.isArray(enabledModels) && enabledModels.length > 0;
       const isCompatibleProvider =

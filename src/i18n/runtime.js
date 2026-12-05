@@ -1,20 +1,12 @@
 "use client";
 
-import { DEFAULT_LOCALE, LOCALE_COOKIE, normalizeLocale } from "./config";
+import { DEFAULT_LOCALE } from "./config";
+import { getPreferredLocale } from "./preference";
 
 let translationMap = {};
 let currentLocale = DEFAULT_LOCALE;
 let loadedLocale = "en";
 let reloadCallbacks = [];
-
-function getLocaleFromCookie() {
-  if (typeof document === "undefined") return DEFAULT_LOCALE;
-  const cookie = document.cookie
-    .split(";")
-    .find((c) => c.trim().startsWith(`${LOCALE_COOKIE}=`));
-  const value = cookie ? decodeURIComponent(cookie.split("=")[1]) : DEFAULT_LOCALE;
-  return normalizeLocale(value);
-}
 
 async function loadTranslations(locale) {
   if (locale === "en") {
@@ -113,7 +105,7 @@ function processElement(element) {
 export async function initRuntimeI18n() {
   if (typeof window === "undefined") return;
   
-  currentLocale = getLocaleFromCookie();
+  currentLocale = getPreferredLocale();
   await loadTranslations(currentLocale);
   
   if (currentLocale !== "en") processElement(document.body);
@@ -139,7 +131,7 @@ export async function initRuntimeI18n() {
 
 export async function reloadTranslations() {
   const previousLocale = currentLocale;
-  currentLocale = getLocaleFromCookie();
+  currentLocale = getPreferredLocale();
   await loadTranslations(currentLocale);
   
   reloadCallbacks.forEach(callback => callback());

@@ -12,9 +12,11 @@ import {
 } from "./helpers";
 import {
   parseQuotaData,
-  calculatePercentage,
   getQuotaVisibilityKey,
   getConnectionLabel,
+  getConnectionQuotaRemaining,
+  getEarliestQuotaResetTime,
+  getQuotaAvailability,
   sortVisibleConnections,
   buildLoadingState,
   filterQuotaStateByConnections,
@@ -31,7 +33,6 @@ import {
   QUOTA_CACHE_KEY,
   REFRESH_INTERVAL_MS,
   CLAUDE_REFRESH_INTERVAL_MS,
-  DEPLETED_QUOTA_THRESHOLD,
   AUTO_REFRESH_STORAGE_KEY,
   CONNECTIONS_PAGE_SIZE,
   ACCOUNT_PAGE_SIZE_OPTIONS,
@@ -641,15 +642,6 @@ export default function ProviderLimits() {
     [connections, quotaData, expiringFirst, providerFilter, quotaSortMode],
   );
 
-  const isConnectionDepleted = (conn) => {
-    const quotas = quotaData[conn.id]?.quotas;
-    if (!quotas?.length) return false;
-    return quotas.some((q) => {
-      if (!q.total || q.total <= 0) return false;
-      return calculatePercentage(q.used, q.total) <= DEPLETED_QUOTA_THRESHOLD;
-    });
-  };
-
   const bulkSetActive = useCallback(
     async (targetIds, isActive) => {
       if (!targetIds.length || bulkToggling) return;
@@ -674,19 +666,13 @@ export default function ProviderLimits() {
     [bulkToggling, fetchConnections, page],
   );
 
-  const handleDisableDepleted = () => {
-    const ids = sortedConnections
-      .filter((c) => (c.isActive ?? true) && isConnectionDepleted(c))
-      .map((c) => c.id);
-    bulkSetActive(ids, false);
-  };
-
-  const handleEnableAvailable = () => {
-    const ids = sortedConnections
-      .filter((c) => !(c.isActive ?? true) && !isConnectionDepleted(c))
-      .map((c) => c.id);
-    bulkSetActive(ids, true);
-  };
+  const depletedIds = sortedConnections
+    .filter((conn) => conn.isActive !== false && getQuotaAvailability(quotaData[conn.id]?.quotas) === "depleted")
+    .map((conn) => conn.id);
+  const availableIds = sortedConnections
+    .filter((conn) => conn.isActive === false && getQuotaAvailability(quotaData[conn.id]?.quotas) === "available")
+    .map((conn) => conn.id);
+  const hasQuotaReset = sortedConnections.some((conn) => Number.isFinite(getEarliestQuotaResetTime(quotaData[conn.id]?.quotas)));
 
   const selectedProviderLabel =
     providerFilter === "all" ? "All providers" : providerLabel(providerFilter);
@@ -880,6 +866,7 @@ export default function ProviderLimits() {
             size="lg"
             icon="hourglass_top"
             onClick={() => setExpiringFirst((prev) => !prev)}
+            disabled={!expiringFirst && !hasQuotaReset}
             aria-pressed={expiringFirst}
             title="Sort accounts by earliest quota reset time"
           >
@@ -890,8 +877,8 @@ export default function ProviderLimits() {
             variant="secondary"
             size="lg"
             icon="block"
-            onClick={handleDisableDepleted}
-            disabled={bulkToggling}
+            onClick={() => bulkSetActive(depletedIds, false)}
+            disabled={bulkToggling || !depletedIds.length}
             title="Disable connections with depleted quota on the current page"
           >
             <span className="hidden sm:inline">Turn off Empty</span>
@@ -901,8 +888,8 @@ export default function ProviderLimits() {
             variant="secondary"
             size="lg"
             icon="check_circle"
-            onClick={handleEnableAvailable}
-            disabled={bulkToggling}
+            onClick={() => bulkSetActive(availableIds, true)}
+            disabled={bulkToggling || !availableIds.length}
             title="Enable connections that still have quota on the current page"
           >
             <span className="hidden sm:inline">Turn on Available</span>
