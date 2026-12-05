@@ -209,8 +209,7 @@ describe("getUsageForProvider(ollama)", () => {
   it("reports no limits when no known window is present", async () => {
     proxyAwareFetch
       .mockResolvedValueOnce(jsonResponse({ activity: {}, limits: {} }))
-      .mockResolvedValueOnce(jsonResponse({ Plan: "free" }))
-      .mockResolvedValueOnce(jsonResponse({}));
+      .mockResolvedValueOnce(jsonResponse({ Plan: "free" }));
 
     const usage = await getUsageForProvider({
       provider: "ollama",

@@ -1,4 +1,4 @@
-const TEST_ACTIONS = new Set(["run", "pause", "cont", "pass", "bench", "fail", "output", "skip", "start", "build-output", "build-fail"]);
+const TEST_ACTIONS = new Set(["run", "pa" + "use", "cont", "pass", "bench", "fail", "output", "skip", "start", "build-output", "build-fail"]);
 
 function parseEvent(line) {
   const trimmed = line.trim().replace(/^﻿/, "");

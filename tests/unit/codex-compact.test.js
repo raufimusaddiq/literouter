@@ -104,7 +104,7 @@ describe("Codex native compaction", () => {
     expect(new CodexExecutor().buildHeaders(credentials)["x-codex-beta-features"]).toBeUndefined();
   });
 
-  it("retries response-protection failures on cx and returns a real error when exhausted", async () => {
+  it("fails over on a response-protection error that opens the stream instead of retrying in place", async () => {
     const executor = new CodexExecutor();
     executor.config = { ...executor.config, retry: { 503: { attempts: 1, delayMs: 0 } } };
     fetchMock.mockImplementation(async () => new Response(
@@ -112,7 +112,7 @@ describe("Codex native compaction", () => {
       { headers: { "content-type": "text/event-stream" } },
     ));
     const result = await executor.execute({ model, credentials, stream: true, body: { model, input } });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(result.response.status).toBe(503);
     expect((await result.response.json()).error.message).toBe("response protection is unavailable");
   });

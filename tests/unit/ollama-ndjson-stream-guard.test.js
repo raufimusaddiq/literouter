@@ -6,9 +6,8 @@ const LOG = { line: vi.fn(), errorLine: vi.fn(), info: vi.fn(), warn: vi.fn(), e
 describe("ollama ndjson upstream through the streaming guard", async () => {
   const { createStreamController } = await import("../../open-sse/utils/streamHandler.js");
   const { handleStreamingResponse } = await import("../../open-sse/handlers/chatCore/streamingHandler.js");
-  const { initTranslators } = await import("../../open-sse/translator/index.js");
   const { FORMATS } = await import("../../open-sse/translator/formats.js");
-  await initTranslators();
+  await import("../../open-sse/translator/response/ollama-to-openai.js");
 
   const MODEL = "deepseek-v4.1-flash:1017-cloud";
   const streamController = createStreamController({ log: LOG, provider: "ollama", model: MODEL });

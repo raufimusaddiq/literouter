@@ -214,9 +214,9 @@ function codexOverloadPattern(errorBody) {
 function classifyCodexBootstrapFrame(frame) {
   const lines = frame.split("\n");
   const dataLines = lines.filter((line) => line.startsWith("data:"));
-  if (dataLines.length === 0) return { kind: "comment" };
+  if (dataLines.length === 0) return { kind: "sse_comment" };
   const data = dataLines.map((line) => line.slice(5).trimStart()).join("\n");
-  if (!data.trim()) return { kind: "comment" };
+  if (!data.trim()) return { kind: "sse_comment" };
   let payload;
   try {
     payload = JSON.parse(data);
@@ -230,7 +230,7 @@ function classifyCodexBootstrapFrame(frame) {
     if (matched) return { kind: "overload", matched, message: extractSseErrorMessage(frame, matched) };
     return { kind: "terminal" };
   }
-  if (CODEX_SSE_HANDSHAKE_EVENT_TYPES.has(eventType)) return { kind: "handshake" };
+  if (CODEX_SSE_HANDSHAKE_EVENT_TYPES.has(eventType)) return { kind: "sse_handshake" };
   return { kind: "output" };
 }
 
@@ -420,11 +420,11 @@ export class CodexExecutor extends BaseExecutor {
               break;
             }
             if (!bootstrap) {
-              if (classified.kind === "comment") continue;
+              if (classified.kind === "sse_comment") continue;
               release = true;
               break;
             }
-            if (classified.kind === "comment" || classified.kind === "handshake") {
+            if (classified.kind === "sse_comment" || classified.kind === "sse_handshake") {
               if (++bufferedHandshakes > CODEX_SSE_BOOTSTRAP_MAX_EVENTS) {
                 release = true;
                 break;
