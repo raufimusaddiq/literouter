@@ -99,6 +99,14 @@ export function buildModelLockUpdate(model, cooldownMs) {
   return { [key]: new Date(Date.now() + cooldownMs).toISOString() };
 }
 
+export function buildClearModelLocksUpdate(connection) {
+  const cleared = {};
+  for (const key of Object.keys(connection)) {
+    if (key.startsWith(MODEL_LOCK_PREFIX)) cleared[key] = null;
+  }
+  return cleared;
+}
+
 export function filterAvailableAccounts(accounts, excludeId = null) {
   const now = Date.now();
   return accounts.filter(acc => {

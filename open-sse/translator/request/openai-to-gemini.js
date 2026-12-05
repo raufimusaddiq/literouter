@@ -321,7 +321,7 @@ export function openaiToGeminiCLIRequest(model, body, stream, credentials = null
 }
 
 function wrapInCloudCodeEnvelope(model, geminiCLI, credentials = null, isAntigravity = false) {
-  const projectId = credentials?.projectId || generateProjectId();
+  const projectId = credentials?.projectId || (isAntigravity ? "" : generateProjectId());
 
   const envelope = {
     project: projectId,
@@ -354,7 +354,7 @@ function wrapInCloudCodeEnvelope(model, geminiCLI, credentials = null, isAntigra
 }
 
 function wrapInCloudCodeEnvelopeForClaude(model, claudeRequest, credentials = null, signature = DEFAULT_THINKING_AG_SIGNATURE) {
-  const projectId = credentials?.projectId || generateProjectId();
+  const projectId = credentials?.projectId || "";
 
   const envelope = {
     project: projectId,
