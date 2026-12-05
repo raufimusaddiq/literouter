@@ -17,6 +17,17 @@ describe("getCapabilitiesForModel", () => {
     });
     expect(getCapabilitiesForModel("opencode-go", "deepseek-v4-flash").vision).toBe(false);
   });
+  it("keeps a Kenari qwen4 35B uncensored model at its 1M window when the live catalog is cold", () => {
+    expect(getCapabilitiesForModel("kenari", "qwen4-35b-a3b-uncensored")).toMatchObject({
+      vision: true,
+      videoInput: true,
+      reasoning: true,
+      thinkingFormat: "qwen",
+      contextWindow: 1048576,
+      maxOutput: 131072,
+    });
+  });
+
   const claudeSonnet5Expected = {
     contextWindow: 1000000,
     maxOutput: 128000,
