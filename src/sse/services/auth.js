@@ -2,9 +2,11 @@ import { getProviderConnections, getProviderConnectionById, validateApiKey, upda
 import { resolveConnectionProxyConfig, pickProxyPoolId } from "@/lib/network/connectionProxy";
 import { formatRetryAfter, checkFallbackError, shouldRotateAccount, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil } from "open-sse/services/accountFallback.js";
 import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
+import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
 import { getAntigravityQuotaCache } from "./antigravityQuota.js";
 import { extractClientApiKey } from "./keyAccess.js";
+import { recoverCodexRateLimitLocks } from "./codexQuotaRecovery.js";
 import * as log from "../utils/logger.js";
 
 const selectionState = globalThis.__liteRouterSelectionState ??= new Map();
@@ -60,6 +62,15 @@ function githubMonthlyResetMs(status, errorText, provider) {
 }
 
 export async function getProviderCredentials(provider, excludeConnectionIds = null, model = null, options = {}) {
+  const credentials = await selectProviderCredentials(provider, excludeConnectionIds, model, options);
+  const providerId = resolveProviderId(provider);
+  if (!credentials?.allRateLimited || providerId !== "codex") return credentials;
+
+  if (!await recoverCodexRateLimitLocks(providerId, model)) return credentials;
+  return selectProviderCredentials(provider, excludeConnectionIds, model, options);
+}
+
+async function selectProviderCredentials(provider, excludeConnectionIds = null, model = null, options = {}) {
   const excludeSet = excludeConnectionIds instanceof Set
     ? excludeConnectionIds
     : (excludeConnectionIds ? new Set([excludeConnectionIds]) : new Set());
@@ -105,10 +116,18 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
 
     const isAntigravity = providerId === "antigravity";
     const antigravityQuotaCache = isAntigravity && model ? getAntigravityQuotaCache() : null;
+    const isAzureDeployment = providerId === "azure" && model;
+    const azurePoolOwnsModel = isAzureDeployment && connections.some((conn) =>
+      getAzureDeploymentPool(conn.providerSpecificData).includes(model));
 
     const availableConnections = connections.filter(c => {
       if (excludeSet.has(c.id)) return false;
       if (isModelLockActive(c, model)) return false;
+      if (isAzureDeployment) {
+        const data = c.providerSpecificData;
+        if (data?.deploymentMode === "pool" && !getAzureDeploymentPool(data).includes(model)) return false;
+        if (data?.deploymentMode !== "pool" && azurePoolOwnsModel && data?.deployment !== model) return false;
+      }
       if (isAntigravity && model && antigravityQuotaCache) {
         const quota = antigravityQuotaCache.get(c.id)?.[model];
         if (quota && quota.remainingPercentage <= 0 && quota.resetAt && new Date(quota.resetAt).getTime() > Date.now()) {
@@ -198,6 +217,7 @@ export async function getProviderCredentials(provider, excludeConnectionIds = nu
         vercelRelayUrl: resolvedProxy.vercelRelayUrl || "",
       },
       connectionId: connection.id,
+      availableAccountCount: availableConnections.length,
       testStatus: connection.testStatus,
       lastError: connection.lastError,
       _connection: connection
@@ -222,7 +242,7 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
       newBackoffLevel = 0;
     } else if (resetsAtMs && resetsAtMs > Date.now()) {
       shouldFallback = true;
-      cooldownMs = resolveProviderId(provider) === "antigravity"
+      cooldownMs = ["antigravity", "claude"].includes(resolveProviderId(provider))
         ? resetsAtMs - Date.now()
         : Math.min(resetsAtMs - Date.now(), MAX_RATE_LIMIT_COOLDOWN_MS);
       newBackoffLevel = 0;

@@ -89,4 +89,13 @@ describe("nvidia NIM hardening", () => {
     expect(getCapabilitiesForModel("nvidia", "meta/llama-3.3-70b-instruct").tools).toBe(true);
     expect(getCapabilitiesForModel("nvidia", "minimaxai/minimax-m3").tools).toBe(false);
   });
+
+  it("gives minimax-m3.1-flash openai reasoning, vision and tools", () => {
+    const caps = getCapabilitiesForModel("nvidia", "minimaxai/minimax-m3.1-flash");
+    expect(caps.thinkingFormat).toBe("openai");
+    expect(caps.tools).toBe(true);
+    expect(caps.vision).toBe(true);
+    expect(caps.contextWindow).toBe(262144);
+    expect(nvidiaConfig.models.some((m) => m.id === "minimaxai/minimax-m3.1-flash")).toBe(true);
+  });
 });

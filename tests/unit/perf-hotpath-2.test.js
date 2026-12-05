@@ -60,9 +60,10 @@ describe("RTK memo", () => {
     vi.mock("node:crypto", () => ({ ...realCrypto, default: { ...realCrypto }, createHash: () => { throw new Error("nope"); } }));
     try {
       const rtk = await import("../../open-sse/rtk/index.js");
-      const body = mkBody(bigDiff());
+      const npmNoise = "npm warn deprecated inflight@1.0.6\n".repeat(60);
+      const body = mkBody(npmNoise);
       expect(() => rtk.compressMessages(body, true)).not.toThrow();
-      expect(body.messages[0].content.length).toBeLessThan(bigDiff().length);
+      expect(body.messages[0].content.length).toBeLessThan(npmNoise.length);
     } finally { vi.mock("node:crypto", () => ({ ...realCrypto, default: realCrypto })); vi.resetModules(); }
   });
 });

@@ -2,18 +2,10 @@
 
 import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { LOCALES, LOCALE_COOKIE, normalizeLocale } from "@/i18n/config";
+import { LOCALES } from "@/i18n/config";
+import { getPreferredLocale, savePreferredLocale } from "@/i18n/preference";
 import { reloadTranslations } from "@/i18n/runtime";
 import { useEscapeLayer } from "@/shared/hooks/useEscapeLayer";
-
-function getLocaleFromCookie() {
-  if (typeof document === "undefined") return "en";
-  const cookie = document.cookie
-    .split(";")
-    .find((c) => c.trim().startsWith(`${LOCALE_COOKIE}=`));
-  const value = cookie ? decodeURIComponent(cookie.split("=")[1]) : "en";
-  return normalizeLocale(value);
-}
 
 const getLocaleInfo = (locale) => {
   const locales = {
@@ -75,7 +67,7 @@ export default function LanguageSwitcher({ className = "", isOpen: controlledOpe
   useEscapeLayer(isOpen, () => setIsOpen(false));
 
   useEffect(() => {
-    setLocale(getLocaleFromCookie());
+    setLocale(getPreferredLocale());
   }, []);
 
   useEffect(() => {
@@ -95,11 +87,7 @@ export default function LanguageSwitcher({ className = "", isOpen: controlledOpe
 
     setIsPending(true);
     try {
-      await fetch("/api/locale", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ locale: nextLocale }),
-      });
+      await savePreferredLocale(nextLocale);
       
       await reloadTranslations();
       setLocale(nextLocale);

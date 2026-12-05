@@ -3,14 +3,24 @@ import { BaseExecutor, discardResponse } from "./base.js";
 import { PROVIDERS } from "../config/providers.js";
 import { OAUTH_ENDPOINTS, ANTIGRAVITY_HEADERS, AG_DEFAULT_TOOLS, AG_TOOL_SUFFIX, ANTIGRAVITY_PROMPT_REWRITES, ANTIGRAVITY_DEFAULT_SYSTEM } from "../config/appConstants.js";
 import { GEMINI_ROLE } from "../translator/schema/roles.js";
-import { HTTP_STATUS } from "../config/runtimeConfig.js";
+import { HTTP_STATUS, STREAM_FIRST_CHUNK_TIMEOUT_MS } from "../config/runtimeConfig.js";
 import { resolveSessionId, toNumericSessionId } from "../utils/sessionManager.js";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import { refreshSignal } from "../utils/requestTimeouts.js";
 import { cleanJSONSchemaForAntigravity, normalizeGeminiContents } from "../translator/formats/gemini.js";
-import { DEFAULT_THINKING_AG_SIGNATURE } from "../config/defaultThinkingSignature.js";
-import { getGeminiThoughtSignatureSync } from "../services/thoughtSignatureStore.js";
+import { DEFAULT_THINKING_AG_SIGNATURE, DEFAULT_THINKING_GEMINI_CLI_SIGNATURE } from "../config/defaultThinkingSignature.js";
+import { getGeminiThoughtSignature, getGeminiThoughtSignatureSync } from "../services/thoughtSignatureStore.js";
 import { GEMINI_LONG_DECODE_MAX_OUTPUT, supportsGeminiLongDecode, wantsGeminiLongDecode, withGeminiLongDecode } from "../utils/geminiLongDecode.js";
+import { isGemini4Model } from "../providers/capabilities.js";
+import { errorResponse } from "../utils/error.js";
+import {
+  buildAntigravityRefusalReplayResponse,
+  fingerprintAntigravityRequest,
+  getActiveAntigravityRefusal,
+  getAntigravity429RequestBudget,
+  isAntigravityRefusalReplay,
+  rememberAntigravity429Refusal,
+} from "../services/antigravity429Guard.js";
 
 function sanitizeFunctionName(name) {
   if (!name) return "_unknown";
@@ -23,6 +33,7 @@ const MAX_RETRY_AFTER_MS = 10000;
 const ANTIGRAVITY_TRANSIENT_RETRY_MAX_MS = 15000;
 const MAX_ANTIGRAVITY_OUTPUT_TOKENS = 64000;
 const ANTIGRAVITY_IDE_REQUEST_ID_RE = /^agent\/[^/]+\/\d+\/[^/]+\/\d+$/;
+const TOTAL_TOKENS_BLOCK_RE = /^<total_tokens>[\s\S]*<\/total_tokens>$/;
 
 const ANTIGRAVITY_TRANSIENT_ERROR_PATTERNS = [
   /high\s+traffic/i,
@@ -72,6 +83,28 @@ export function readBodyOnce(response) {
     response.json = async () => JSON.parse(await pending);
   }
   return pending;
+}
+
+function normalizeClaudeToolResultTurns(contents) {
+  return contents.map((content) => {
+    if (!content || content.role !== GEMINI_ROLE.USER || !Array.isArray(content.parts)) return content;
+    const hasFunctionResponse = content.parts.some((p) => p && typeof p === "object" && p.functionResponse);
+    if (!hasFunctionResponse) return content;
+    if (content.parts.some((p) => p && typeof p === "object" && p.functionCall)) return content;
+
+    const parts = content.parts.filter((p) => !(typeof p?.text === "string" && TOTAL_TOKENS_BLOCK_RE.test(p.text.trim())));
+    const responses = parts.filter((p) => p && typeof p === "object" && p.functionResponse);
+    const others = parts.filter((p) => !(p && typeof p === "object" && p.functionResponse));
+    return { ...content, parts: [...responses, ...others] };
+  });
+}
+
+function stripGemini4SamplingParams(generationConfig, model) {
+  if (!generationConfig || !isGemini4Model(model)) return generationConfig;
+  delete generationConfig.temperature;
+  delete generationConfig.topP;
+  delete generationConfig.topK;
+  return generationConfig;
 }
 
 const ANTIGRAVITY_TRANSIENT_STATUSES = new Set([
@@ -131,9 +164,25 @@ function uuidFromSeed(seed) {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-function buildIdeRequestId({ body, request, credentials, model, requestType }) {
-  if (ANTIGRAVITY_IDE_REQUEST_ID_RE.test(body?.requestId || "")) {
-    return body.requestId;
+function buildIdentityLabels(trajectoryId, step, isClaude) {
+  const usedClaude = String(Boolean(isClaude));
+  return {
+    last_step_index: String(Math.max(0, step - 1)),
+    trajectory_id: trajectoryId,
+    used_claude: usedClaude,
+    used_claude_conservative: usedClaude,
+  };
+}
+
+function buildIdeIdentity({ body, request, credentials, model, requestType }) {
+  const incoming = body?.requestId;
+  if (ANTIGRAVITY_IDE_REQUEST_ID_RE.test(incoming || "")) {
+    const parts = incoming.split("/");
+    const step = Number.parseInt(parts[4], 10);
+    return {
+      requestId: incoming,
+      labels: buildIdentityLabels(parts[3], Number.isFinite(step) ? step : 1, /claude/i.test(model || "")),
+    };
   }
 
   const sessionId = request?.sessionId || body?.request?.sessionId || credentials?._clientSessionId || credentials?.connectionId || credentials?.email || "anonymous";
@@ -141,7 +190,72 @@ function buildIdeRequestId({ body, request, credentials, model, requestType }) {
   const trajectoryId = uuidFromSeed(`antigravity:trajectory:${sessionId}:${model}:${requestType}`);
   const contentCount = Array.isArray(request?.contents) ? request.contents.length : 1;
   const step = Math.max(1, contentCount * 2 - 1);
-  return `agent/${conversationId}/${Date.now()}/${trajectoryId}/${step}`;
+  return {
+    requestId: `agent/${conversationId}/${Date.now()}/${trajectoryId}/${step}`,
+    labels: buildIdentityLabels(trajectoryId, step, /claude/i.test(model || "")),
+  };
+}
+
+const ANTIGRAVITY_STREAM_READINESS_TIMEOUT_MS =
+  Number(process.env.ANTIGRAVITY_STREAM_READINESS_TIMEOUT_MS) || STREAM_FIRST_CHUNK_TIMEOUT_MS;
+
+async function peekFirstSseEvent(response, timeoutMs) {
+  const body = response?.body;
+  if (!body || typeof body.getReader !== "function") return { response, timedOut: false };
+
+  const reader = body.getReader();
+  let timer = null;
+  let first;
+  try {
+    first = await Promise.race([
+      reader.read(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error("stream-readiness-timeout")), timeoutMs);
+      }),
+    ]);
+  } catch (error) {
+    clearTimeout(timer);
+    try { await reader.cancel(); } catch {}
+    if (error?.name === "AbortError") throw error;
+    return {
+      response,
+      timedOut: error?.message === "stream-readiness-timeout",
+      failed: true,
+    };
+  }
+  clearTimeout(timer);
+
+  if (first.done) {
+    try { await reader.cancel(); } catch {}
+    return { response, timedOut: false, failed: true };
+  }
+
+  const stream = new ReadableStream({
+    start(controller) {
+      if (first.done) controller.close();
+      else controller.enqueue(first.value);
+    },
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) controller.close();
+        else controller.enqueue(value);
+      } catch (error) {
+        controller.error(error);
+      }
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
+  return {
+    response: new Response(stream, {
+      status: response.status,
+      statusText: response.statusText,
+      headers: response.headers,
+    }),
+    timedOut: false,
+  };
 }
 
 export class AntigravityExecutor extends BaseExecutor {
@@ -150,18 +264,66 @@ export class AntigravityExecutor extends BaseExecutor {
   }
 
   async execute(args) {
+    const contents = args.body?.request?.contents;
+    if (Array.isArray(contents) && !isImageModel(args.model)) {
+      const sessionId = args.credentials?._clientSessionId || args.body.request.sessionId;
+      const model = args.body.model || args.model;
+      const lookups = new Map();
+      const restored = await Promise.all(contents.map(async (content) => ({
+        ...content,
+        parts: await Promise.all((content.parts || []).map(async (part) => {
+          const id = part.functionCall?.id;
+          const signature = part.thoughtSignature;
+          if (!id || (signature && signature !== DEFAULT_THINKING_AG_SIGNATURE && signature !== DEFAULT_THINKING_GEMINI_CLI_SIGNATURE)) return part;
+          if (!lookups.has(id)) lookups.set(id, getGeminiThoughtSignature(id, sessionId, model));
+          const saved = await lookups.get(id);
+          return saved ? { ...part, thoughtSignature: saved } : part;
+        })),
+      })));
+      args = { ...args, body: { ...args.body, request: { ...args.body.request, contents: restored } } };
+    }
     let result = await super.execute(args);
     if (result?.response?.status === HTTP_STATUS.RATE_LIMITED && !isImageModel(args.model)) {
-      const moved = moveSystemInstructionToContents(args.body);
-      if (moved && isAntigravityPromptRejection(result.response.status, await readBodyOnce(result.response))) {
-        args.log?.warn?.("ANTIGRAVITY", "System prompt rejected (fingerprinted third-party text not in ANTIGRAVITY_PROMPT_REWRITES); retrying with it in the first user turn");
-        discardResponse(result.response);
-        result.dispose?.();
-        args = { ...args, body: moved };
-        result = await super.execute(args);
+      const rejected = isAntigravityPromptRejection(result.response.status, await readBodyOnce(result.response));
+      if (rejected) {
+        this.rememberRefusal(result.transformedBody, args.credentials, result.response);
+        const moved = moveSystemInstructionToContents(args.body);
+        if (moved) {
+          args.log?.warn?.("ANTIGRAVITY", "System prompt rejected (fingerprinted third-party text not in ANTIGRAVITY_PROMPT_REWRITES); retrying with it in the first user turn");
+          const spent = getAntigravity429RequestBudget(args.body);
+          discardResponse(result.response);
+          result.dispose?.();
+          args = { ...args, body: moved };
+          const carried = getAntigravity429RequestBudget(moved);
+          carried.count = spent.count;
+          result = await super.execute(args);
+          if (result?.response?.status === HTTP_STATUS.RATE_LIMITED && isAntigravityPromptRejection(result.response.status, await readBodyOnce(result.response))) {
+            this.rememberRefusal(result.transformedBody, args.credentials, result.response);
+          }
+        }
       }
     }
     if (!result?.response?.ok) return result;
+
+    if (args.stream) {
+      const readiness = await peekFirstSseEvent(result.response, ANTIGRAVITY_STREAM_READINESS_TIMEOUT_MS);
+      if (readiness.timedOut) {
+        args.log?.warn?.("ANTIGRAVITY", `Upstream accepted the request but sent no SSE event within ${ANTIGRAVITY_STREAM_READINESS_TIMEOUT_MS}ms`);
+        return {
+          ...result,
+          response: errorResponse(504, "Antigravity accepted the request but returned no stream data before the readiness timeout."),
+        };
+      }
+      if (readiness.failed) {
+        args.log?.warn?.("ANTIGRAVITY", "Upstream stream ended before its first event");
+        return {
+          ...result,
+          response: errorResponse(502, "Antigravity closed the stream before sending any data."),
+        };
+      }
+      result = { ...result, response: readiness.response };
+    }
+
     const finalBody = result.transformedBody;
     if (!wantsGeminiLongDecode(this.provider, finalBody?.model || args.model, finalBody?.request?.generationConfig)) return result;
     const nextHop = (continuationToken) =>
@@ -169,9 +331,46 @@ export class AntigravityExecutor extends BaseExecutor {
     return withGeminiLongDecode(result, { stream: args.stream, nextHop, signal: args.signal, log: args.log });
   }
 
+  beforeUpstreamFetch(transformedBody, { credentials }) {
+    if (!transformedBody?.project) {
+      return errorResponse(
+        422,
+        "Missing Google projectId for this Antigravity account: none was found on the connection or in the request. "
+        + "Reconnect OAuth in Providers → Antigravity, or add the Project ID to the connection (the Google account "
+        + "may also need onboarding, or may be required to bring its own GCP project)."
+      );
+    }
+    const active = getActiveAntigravityRefusal(this.refusalKey(transformedBody, credentials));
+    return active ? buildAntigravityRefusalReplayResponse(active) : null;
+  }
+
+  beforeUpstreamRetry(response, { body }) {
+    if (response.status !== HTTP_STATUS.RATE_LIMITED) return true;
+    const budget = getAntigravity429RequestBudget(body);
+    budget.count += 1;
+    return budget.count < budget.max;
+  }
+
+  rememberRefusal(transformedBody, credentials, response) {
+    rememberAntigravity429Refusal(
+      this.refusalKey(transformedBody, credentials),
+      this.parseRetryHeaders(response?.headers),
+    );
+  }
+
+  refusalKey(transformedBody, credentials) {
+    const accountId = credentials?.connectionId || credentials?.email || "unknown";
+    return fingerprintAntigravityRequest(accountId, transformedBody);
+  }
+
   parseError(response, bodyText) {
     if (isAntigravityPromptRejection(response.status, bodyText)) {
       return { status: HTTP_STATUS.BAD_REQUEST, message: ANTIGRAVITY_PROMPT_REJECTED_MESSAGE };
+    }
+    if (isAntigravityRefusalReplay(response.status, bodyText)) {
+      let message = bodyText;
+      try { message = JSON.parse(bodyText)?.error?.message || bodyText; } catch {}
+      return { status: HTTP_STATUS.BAD_REQUEST, message };
     }
     return super.parseError(response, bodyText);
   }
@@ -195,7 +394,9 @@ export class AntigravityExecutor extends BaseExecutor {
   }
 
   transformRequest(model, body, stream, credentials) {
-    const projectId = credentials?.projectId || this.generateProjectId();
+    const credentialsProjectId = typeof credentials?.projectId === "string" ? credentials.projectId.trim() : "";
+    const bodyProjectId = typeof body?.project === "string" ? body.project.trim() : "";
+    const projectId = credentialsProjectId || bodyProjectId;
 
     if (stream !== true) delete body.stream_options;
 
@@ -219,16 +420,18 @@ export class AntigravityExecutor extends BaseExecutor {
         scope: "antigravity",
       });
 
+      const identity = buildIdeIdentity({ body, request: { contents, sessionId }, credentials, model: cleanModel, requestType: "image_gen" });
       const request = {
         contents,
-        generationConfig: {
+        generationConfig: stripGemini4SamplingParams({
           temperature: 1.0,
           topP: 0.95,
           topK: 40,
           maxOutputTokens: 8192,
           imageConfig,
-        },
+        }, cleanModel),
         sessionId,
+        labels: identity.labels,
       };
 
       return {
@@ -236,7 +439,7 @@ export class AntigravityExecutor extends BaseExecutor {
         model: cleanModel,
         userAgent: "antigravity",
         requestType: "image_gen",
-        requestId: buildIdeRequestId({ body, request, credentials, model: cleanModel, requestType: "image_gen" }),
+        requestId: identity.requestId,
         request,
       };
     }
@@ -278,6 +481,9 @@ export class AntigravityExecutor extends BaseExecutor {
       };
     });
     const contents = normalizeGeminiContents(rawContents, model);
+    const finalContents = /claude/i.test(body.model || model)
+      ? normalizeClaudeToolResultTurns(contents)
+      : contents;
 
     let tools = body.request?.tools;
 
@@ -311,6 +517,11 @@ export class AntigravityExecutor extends BaseExecutor {
           part.text = part.text.replaceAll(from, to);
         }
       }
+      requestWithoutTools.systemInstruction.parts = requestWithoutTools.systemInstruction.parts
+        .filter(part => part && Object.keys(part).length > 0 && (typeof part.text !== "string" || part.text.trim()));
+      if (requestWithoutTools.systemInstruction.parts.length === 0) {
+        delete requestWithoutTools.systemInstruction;
+      }
     }
 
     const systemParts = requestWithoutTools.systemInstruction?.parts;
@@ -325,6 +536,7 @@ export class AntigravityExecutor extends BaseExecutor {
     }
 
     const generationConfig = { ...(requestWithoutTools.generationConfig || {}) };
+    stripGemini4SamplingParams(generationConfig, body.model || model);
     const outputCap = supportsGeminiLongDecode(this.provider, body.model || model)
       ? GEMINI_LONG_DECODE_MAX_OUTPUT
       : MAX_ANTIGRAVITY_OUTPUT_TOKENS;
@@ -335,7 +547,7 @@ export class AntigravityExecutor extends BaseExecutor {
     const transformedRequest = {
       ...requestWithoutTools,
       generationConfig,
-      ...(contents && { contents }),
+      ...(finalContents && { contents: finalContents }),
       ...(tools && { tools }),
       sessionId,
       safetySettings: undefined,
@@ -346,12 +558,24 @@ export class AntigravityExecutor extends BaseExecutor {
 
     delete body.requestType;
 
+    const identity = buildIdeIdentity({
+      body,
+      request: transformedRequest,
+      credentials,
+      model: body.model || model,
+      requestType: "agent",
+    });
+    const callerLabels = requestWithoutTools.labels && typeof requestWithoutTools.labels === "object"
+      ? requestWithoutTools.labels
+      : {};
+    transformedRequest.labels = { ...callerLabels, ...identity.labels };
+
     return {
       ...body,
       project: projectId,
       model: body.model || model,
       userAgent: "antigravity",
-      requestId: buildIdeRequestId({ body, request: transformedRequest, credentials, model, requestType: "agent" }),
+      requestId: identity.requestId,
       request: transformedRequest
     };
   }
@@ -387,12 +611,6 @@ export class AntigravityExecutor extends BaseExecutor {
       log?.error?.("TOKEN", `Antigravity refresh error: ${error.message}`);
       return null;
     }
-  }
-
-  generateProjectId() {
-    const adj = ["useful", "bright", "swift", "calm", "bold"][Math.floor(Math.random() * 5)];
-    const noun = ["fuze", "wave", "spark", "flow", "core"][Math.floor(Math.random() * 5)];
-    return `${adj}-${noun}-${crypto.randomUUID().slice(0, 5)}`;
   }
 
   generateSessionId() {

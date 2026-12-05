@@ -7,7 +7,7 @@ import {
   requestDeviceCode,
   pollForToken
 } from "@/lib/oauth/providers";
-import { createProviderConnection } from "@/models";
+import { createProviderConnection, getProviderConnectionById, updateProviderConnection } from "@/models";
 import { parseGitLabBaseUrl } from "@/shared/utils/gitlabBaseUrl";
 import { readDesktopPassToken } from "open-sse/shared/mimoAccount.js";
 import {
@@ -73,6 +73,24 @@ async function completeXaiManualCode(code, state) {
   }
 }
 
+async function saveOAuthConnection(provider, data, reconnectConnectionId) {
+  if (!reconnectConnectionId) return createProviderConnection(data);
+  const existing = await getProviderConnectionById(String(reconnectConnectionId));
+  if (!existing || existing.provider !== provider) {
+    const err = new Error("Connection to reconnect not found for this provider");
+    err.code = "RECONNECT_NOT_FOUND";
+    throw err;
+  }
+  const { name, priority, isActive, providerSpecificData, expiresAt, ...tokenFields } = data;
+  const fresh = Object.fromEntries(Object.entries(tokenFields).filter(([, v]) => v != null));
+  return updateProviderConnection(existing.id, {
+    ...fresh,
+    expiresAt,
+    ...(providerSpecificData
+      ? { providerSpecificData: { ...(existing.providerSpecificData || {}), ...providerSpecificData } }
+      : {}),
+  });
+}
 
 export async function GET(request, { params }) {
   try {
@@ -256,7 +274,7 @@ export async function POST(request, { params }) {
     }
 
     if (action === "exchange") {
-      const { code, redirectUri, codeVerifier, state, meta, systemId } = body;
+      const { code, redirectUri, codeVerifier, state, meta, systemId, reconnectConnectionId } = body;
 
       if (provider === "xiaomi-mimo") {
         if (!state) {
@@ -363,7 +381,7 @@ export async function POST(request, { params }) {
         ...(systemId ? { systemId } : {}),
       });
 
-      const connection = await createProviderConnection({
+      const connection = await saveOAuthConnection(provider, {
         provider,
         authType: "oauth",
         ...tokenData,
@@ -371,7 +389,7 @@ export async function POST(request, { params }) {
           ? new Date(Date.now() + tokenData.expiresIn * 1000).toISOString() 
           : null,
         testStatus: "active",
-      });
+      }, reconnectConnectionId);
 
       return json({ 
         success: true, 
@@ -385,7 +403,7 @@ export async function POST(request, { params }) {
     }
 
     if (action === "poll") {
-      const { deviceCode, codeVerifier, extraData } = body;
+      const { deviceCode, codeVerifier, extraData, reconnectConnectionId } = body;
 
       if (!deviceCode) {
         return json({ error: "Missing device code" }, { status: 400 });
@@ -411,7 +429,7 @@ export async function POST(request, { params }) {
 
       if (result.success) {
         const providerId = provider === "kimi-coding" ? "kimi" : provider;
-        const connection = await createProviderConnection({
+        const connection = await saveOAuthConnection(providerId, {
           provider: providerId,
           authType: "oauth",
           ...result.tokens,
@@ -419,7 +437,7 @@ export async function POST(request, { params }) {
             ? new Date(Date.now() + result.tokens.expiresIn * 1000).toISOString() 
             : null,
           testStatus: "active",
-        });
+        }, reconnectConnectionId);
 
         return json({ 
           success: true, 
@@ -452,6 +470,6 @@ export async function POST(request, { params }) {
     return json({ error: "Unknown action" }, { status: 400 });
   } catch (error) {
     console.log("OAuth POST error:", error);
-    return json({ error: error.message }, { status: 500 });
+    return json({ error: error.message }, { status: error.code === "RECONNECT_NOT_FOUND" ? 404 : 500 });
   }
 }

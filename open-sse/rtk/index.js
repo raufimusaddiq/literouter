@@ -1,4 +1,4 @@
-import { RAW_CAP, MIN_COMPRESS_SIZE } from "./constants.js";
+import { RAW_CAP, MIN_COMPRESS_SIZE, NORMALIZE_MIN_CHARS } from "./constants.js";
 import { autoDetectFilter } from "./autodetect.js";
 import { safeApply } from "./applyFilter.js";
 import { createHash } from "node:crypto";
@@ -11,8 +11,8 @@ export const rtkMemoStats = { hits: 0, misses: 0 };
 
 export function clearRtkMemo() { memo.clear(); memoBytes = 0; rtkMemoStats.hits = 0; rtkMemoStats.misses = 0; }
 
-function memoKey(text) {
-  return text.length + ":" + createHash("sha1").update(text).digest("base64");
+function memoKey(text, toolName) {
+  return text.length + ":" + (toolName ? "1" : "0") + ":" + createHash("sha1").update(text).digest("base64");
 }
 
 function memoGet(key) {
@@ -37,6 +37,53 @@ function memoSet(key, entry) {
   }
 }
 
+const RE_ANSI_CSI = /\x1b\[[0-?]*[ -/]*[@-~]/g;
+const RE_ANSI_OSC = /\x1b\][\s\S]*?(?:\x07|\x1b\\)/g;
+
+const READ_TOOL_NAMES = new Set(["read", "read_file", "readfile", "read_file_v2", "view", "view_file"]);
+
+function isReadTool(name) {
+  return typeof name === "string" && READ_TOOL_NAMES.has(name.toLowerCase());
+}
+
+export function normalizeToolResult(text) {
+  if (typeof text !== "string" || text.length < NORMALIZE_MIN_CHARS) return text;
+
+  let out = text;
+  if (out.includes("\x1b")) {
+    out = out.replace(RE_ANSI_OSC, "").replace(RE_ANSI_CSI, "");
+  }
+  out = out.split("\n").map(normalizeLine).join("\n");
+
+  return out.length < text.length ? out : text;
+}
+
+function normalizeLine(line) {
+  let l = line.endsWith("\r") ? line.slice(0, -1) : line;
+  const lastCr = l.lastIndexOf("\r");
+  if (lastCr !== -1) l = l.slice(lastCr + 1);
+  return l.trimEnd();
+}
+
+function buildToolNameMap(items) {
+  const map = new Map();
+  for (const msg of items) {
+    if (!msg) continue;
+    if (Array.isArray(msg.content)) {
+      for (const block of msg.content) {
+        if (block?.type === "tool_use" && block.id && block.name) map.set(block.id, block.name);
+      }
+    }
+    if (Array.isArray(msg.tool_calls)) {
+      for (const tc of msg.tool_calls) {
+        if (tc?.id && tc?.function?.name) map.set(tc.id, tc.function.name);
+      }
+    }
+    if (msg.type === "function_call" && msg.call_id && msg.name) map.set(msg.call_id, msg.name);
+  }
+  return map;
+}
+
 export function compressMessages(body, enabled) {
   if (!enabled) return null;
   if (!body) return null;
@@ -50,6 +97,7 @@ export function compressMessages(body, enabled) {
     : null;
   if (!items) return null;
 
+  const toolNames = buildToolNameMap(items);
   const stats = { bytesBefore: 0, bytesAfter: 0, hits: [] };
   try {
     for (let i = 0; i < items.length; i++) {
@@ -57,13 +105,14 @@ export function compressMessages(body, enabled) {
       if (!msg) continue;
 
       if (msg.type === "function_call_output") {
+        const toolName = toolNames.get(msg.call_id);
         if (typeof msg.output === "string") {
-          msg.output = compressText(msg.output, stats, "openai-responses-string");
+          msg.output = compressText(msg.output, stats, "openai-responses-string", toolName);
         } else if (Array.isArray(msg.output)) {
           for (let k = 0; k < msg.output.length; k++) {
             const part = msg.output[k];
             if (part && part.type === "input_text" && typeof part.text === "string") {
-              part.text = compressText(part.text, stats, "openai-responses-array");
+              part.text = compressText(part.text, stats, "openai-responses-array", toolName);
             }
           }
         }
@@ -71,17 +120,18 @@ export function compressMessages(body, enabled) {
       }
 
       if (msg.role === "tool" && typeof msg.content === "string") {
-        msg.content = compressText(msg.content, stats, "openai-tool");
+        msg.content = compressText(msg.content, stats, "openai-tool", toolNames.get(msg.tool_call_id));
         continue;
       }
 
       if (!Array.isArray(msg.content)) continue;
 
       if (msg.role === "tool") {
+        const toolName = toolNames.get(msg.tool_call_id);
         for (let k = 0; k < msg.content.length; k++) {
           const part = msg.content[k];
           if (part && part.type === "text" && typeof part.text === "string") {
-            part.text = compressText(part.text, stats, "openai-tool-array");
+            part.text = compressText(part.text, stats, "openai-tool-array", toolName);
           }
         }
         continue;
@@ -92,13 +142,14 @@ export function compressMessages(body, enabled) {
         if (!block || block.type !== "tool_result") continue;
         if (block.is_error === true) continue;
 
+        const toolName = toolNames.get(block.tool_use_id);
         if (typeof block.content === "string") {
-          block.content = compressText(block.content, stats, "claude-string");
+          block.content = compressText(block.content, stats, "claude-string", toolName);
         } else if (Array.isArray(block.content)) {
           for (let k = 0; k < block.content.length; k++) {
             const part = block.content[k];
             if (part && part.type === "text" && typeof part.text === "string") {
-              part.text = compressText(part.text, stats, "claude-array");
+              part.text = compressText(part.text, stats, "claude-array", toolName);
             }
           }
         }
@@ -118,6 +169,7 @@ function compressKiroFormat(body, enabled) {
     const allMessages = [...(Array.isArray(state?.history) ? state.history : [])];
     if (state?.currentMessage) allMessages.push(state.currentMessage);
 
+    const toolNames = buildKiroToolNameMap(allMessages);
     for (const msg of allMessages) {
       const toolResults = msg?.userInputMessage?.userInputMessageContext?.toolResults;
       if (!Array.isArray(toolResults)) continue;
@@ -126,9 +178,10 @@ function compressKiroFormat(body, enabled) {
         if (tr.status === "error") continue;
         if (!Array.isArray(tr.content)) continue;
 
+        const toolName = toolNames.get(tr.toolUseId);
         for (const part of tr.content) {
           if (part && typeof part.text === "string") {
-            part.text = compressText(part.text, stats, "kiro-tool-result");
+            part.text = compressText(part.text, stats, "kiro-tool-result", toolName);
           }
         }
       }
@@ -140,7 +193,19 @@ function compressKiroFormat(body, enabled) {
   return stats;
 }
 
-function compressText(text, stats, shape) {
+function buildKiroToolNameMap(messages) {
+  const map = new Map();
+  for (const msg of messages) {
+    const uses = msg?.assistantResponseMessage?.toolUses;
+    if (!Array.isArray(uses)) continue;
+    for (const use of uses) {
+      if (use?.toolUseId && use?.name) map.set(use.toolUseId, use.name);
+    }
+  }
+  return map;
+}
+
+function compressText(text, stats, shape, toolName) {
   const bytesIn = text.length;
   stats.bytesBefore += bytesIn;
 
@@ -149,10 +214,15 @@ function compressText(text, stats, shape) {
     return text;
   }
 
+  if (isReadTool(toolName)) {
+    stats.bytesAfter += bytesIn;
+    return text;
+  }
+
   let key = null;
   let entry;
   try {
-    key = memoKey(text);
+    key = memoKey(text, toolName);
     entry = memoGet(key);
   } catch {}
 
@@ -160,10 +230,14 @@ function compressText(text, stats, shape) {
     rtkMemoStats.hits++;
   } else {
     rtkMemoStats.misses++;
-    const fn = autoDetectFilter(text);
-    const out = fn ? safeApply(fn, text) : null;
-    const usable = !!fn && !!out && out.length > 0 && out.length < bytesIn;
-    entry = usable ? { out, filter: fn.filterName || fn.name } : { out: null, filter: null };
+    const base = toolName ? normalizeToolResult(text) : text;
+    const fn = autoDetectFilter(base);
+    let out = fn ? safeApply(fn, base) : base;
+    if (!out || out.length === 0 || out.length >= bytesIn) out = base;
+    const usable = !!out && out.length > 0 && out.length < bytesIn;
+    entry = usable
+      ? { out, filter: fn && out !== base ? fn.filterName || fn.name : "normalize" }
+      : { out: null, filter: null };
     if (key) { try { memoSet(key, entry); } catch {} }
   }
 

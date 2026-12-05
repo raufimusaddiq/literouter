@@ -198,7 +198,7 @@ describe("catalog model pricing rows", () => {
     ["commandcode", "google/gemini-4-carbon", { output: 20 }],
     ["claude", "claude-fable-5-2", { input: 8, output: 40, cached: 0.2, cache_creation: 10 }],
     ["claude", "claude-haiku-5-5", { input: 0.1, output: 0.5, cached: 0.01, cache_creation: 0.125 }],
-    ["claude", "claude-fable-5-1", { input: 10, output: 50, cached: 1, cache_creation: 12.5 }],
+    ["claude", "claude-fable-5-1", { input: 10, output: 50, cached: 0.25, cache_creation: 12.5 }],
   ])("prices %s %s at its real rate", (provider, model, expected) => {
     expect(getPricingForModel(provider, model)).toMatchObject(expected);
   });

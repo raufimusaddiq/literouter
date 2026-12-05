@@ -32,13 +32,13 @@ afterEach(() => {
 });
 
 describe("claudeCliVersion", () => {
-  it("pins the floor at 2.1.295, matching the static fingerprint", () => {
-    expect(FLOOR).toBe("2.1.295");
-    expect(getClaudeCliVersion()).toBe("2.1.295");
+  it("pins the floor at the static fingerprint version", () => {
+    expect(FLOOR).toBe(CLAUDE_CLI_VERSION);
+    expect(getClaudeCliVersion()).toBe(CLAUDE_CLI_VERSION);
   });
 
   it("never advertises below the floor even if npm returns an older version", async () => {
-    setClaudeCliFallback("2.1.295");
+    setClaudeCliFallback("1.0.0");
     await ensureClaudeCliVersion(fakeFetch("1.0.0"));
     expect(getClaudeCliVersion()).toBe(FLOOR);
   });
