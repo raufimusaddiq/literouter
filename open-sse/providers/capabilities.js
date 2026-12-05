@@ -91,6 +91,7 @@ export const MODEL_CAPABILITIES = {
   "coder-model":       { reasoning: true, thinkingFormat: "qwen", contextWindow: 1000000 },
   "qwen4-35b-a3b-uncensored": { vision: true, videoInput: true, reasoning: true, thinkingFormat: "qwen", contextWindow: 1048576, maxOutput: 131072 },
 
+  "glm-5.4":           { reasoning: true, thinkingFormat: "zai", thinkingEffortSupported: true, thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 131072 },
   "kimi-k3":           { vision: true, videoInput: true, reasoning: true, thinkingFormat: "kimi", thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 131072 },
   "k3":                { vision: true, videoInput: true, reasoning: true, thinkingFormat: "kimi", thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 131072 },
   "kimi-k3.1-pro":     { vision: true, videoInput: true, reasoning: true, thinkingFormat: "kimi", thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 131072 },
@@ -149,6 +150,7 @@ export const PROVIDER_CAPABILITIES = {
     "nvidia/riva-translate-4b-instruct-v2": { tools: false, contextWindow: 128000, maxOutput: 4096 },
     "meta/llama-3.3-70b-instruct": { tools: true, contextWindow: 128000, maxOutput: 4096 },
     "minimaxai/minimax-m2.7": { tools: false, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 200000, maxOutput: 131072 },
+    "minimaxai/minimax-m3.1-flash": { tools: true, vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 262144, maxOutput: 131072 },
     "minimaxai/minimax-m3": { tools: false, vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 512000, maxOutput: 131072 },
     "z-ai/glm-5.2": { tools: false, reasoning: true, thinkingFormat: "openai", contextWindow: 200000, maxOutput: 128000 },
     "deepseek-ai/deepseek-v4-pro": { tools: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1000000, maxOutput: 65536 },
@@ -643,16 +645,16 @@ function isCommandCodeTextOnly(model) {
   }
   return false;
 }
-export function getCapabilitiesForModel(providerInput, model) {
+export function getCapabilitiesForModel(providerInput, model, catalogProvider = providerInput) {
   if (!model) return { ...DEFAULT_CAPABILITIES };
 
   const provider = ALIAS_TO_PROVIDER_ID[providerInput] || providerInput;
-  const resolved = resolveFromTables(provider, model);
+  const resolved = resolveFromTables(provider, model, catalogProvider);
   const live = getProviderLiveData(provider, model);
   return live ? applyProviderLive(resolved, live) : resolved;
 }
 
-function resolveFromTables(provider, model) {
+function resolveFromTables(provider, model, catalogProvider = provider) {
 
   const baseModel = model.includes("/") ? model.split("/").pop() : model;
 
@@ -667,7 +669,7 @@ function resolveFromTables(provider, model) {
       thinkingEffortSupported: true,
       vision: !isCommandCodeTextOnly(model),
       contextWindow: 1000000,
-      maxOutput: 384000,
+      maxOutput: 200000,
     };
   }
 
@@ -677,17 +679,18 @@ function resolveFromTables(provider, model) {
     if (own(providerCaps, baseModel)) return { ...DEFAULT_CAPABILITIES, ...providerCaps[baseModel] };
   }
 
-  if (own(MODEL_CAPABILITIES, baseModel)) return refine(MODEL_CAPABILITIES[baseModel], provider, model);
-  if (own(MODEL_CAPABILITIES, model)) return refine(MODEL_CAPABILITIES[model], provider, model);
-  if (own(MODEL_CAPABILITIES, model)) return refine(MODEL_CAPABILITIES[model], provider, model);
+  const normalizedModel = baseModel.replace(/^glm-(\d+)-(\d+)(?=-|$)/i, "glm-$1.$2");
+  if (own(MODEL_CAPABILITIES, baseModel)) return refine(MODEL_CAPABILITIES[baseModel], catalogProvider, model);
+  if (own(MODEL_CAPABILITIES, model)) return refine(MODEL_CAPABILITIES[model], catalogProvider, model);
+  if (own(MODEL_CAPABILITIES, normalizedModel)) return refine(MODEL_CAPABILITIES[normalizedModel], catalogProvider, model);
 
   for (const { pattern, caps } of PATTERN_CAPABILITIES) {
-    if (matchPattern(pattern, baseModel) || matchPattern(pattern, model)) {
-      return refine(caps, provider, model);
+    if (matchPattern(pattern, normalizedModel) || matchPattern(pattern, model)) {
+      return refine(caps, catalogProvider, model);
     }
   }
 
-  return refine(null, provider, model);
+  return refine(null, catalogProvider, model);
 }
 
 export function isGemini4Model(model) {
