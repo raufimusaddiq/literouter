@@ -9,6 +9,7 @@ export function mockBootCollaborators() {
     kenariSync: vi.fn(),
     bootstrap: vi.fn(),
     outboundProxy: vi.fn(),
+    claudeAgent: vi.fn(),
   };
   vi.mock("@/lib/auth/apiKeySecretWarning", () => ({ warnIfWeakApiKeySecret: (...a) => calls.warn(...a) }));
   vi.mock("@/lib/consoleLogBuffer", () => ({ initConsoleLogCapture: (...a) => calls.consoleCapture(...a) }));
@@ -29,5 +30,19 @@ export function mockBootCollaborators() {
     calls.outboundProxy();
     return { default: () => {}, ensureOutboundProxyInitialized: () => {} };
   });
+  vi.mock("@/lib/claudeAgent/install.js", () => ({
+    CLAUDE_AGENT_DIR: "",
+    CLAUDE_AGENT_PACKAGE: "@anthropic-ai/claude-agent-sdk",
+    CLAUDE_AGENT_VERSION: "0.3.337",
+    packageRoot: () => "",
+    findClaudeBinary: () => null,
+    getInstallInfo: () => ({ installed: false, sdkVersion: null, claudePath: null, claudeVersion: null }),
+    installClaudeAgent: () => Promise.resolve(null),
+    isClaudeOAuthConnection: (conn) =>
+      conn?.provider === "claude" && conn?.authType === "oauth" && typeof conn?.accessToken === "string" && conn.accessToken.includes("sk-ant-oat"),
+    ensureClaudeAgentInstalled: () => Promise.resolve(null),
+    ensureClaudeAgentInstalledForConnections: (...a) => calls.claudeAgent(...a),
+    getInstallLogTail: () => "",
+  }));
   return calls;
 }

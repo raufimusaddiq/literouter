@@ -1,5 +1,6 @@
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
+import { ensureClaudeAgentInstalled, isClaudeOAuthConnection } from "@/lib/claudeAgent/install.js";
 
 const OPTIONAL_FIELDS = [
   "displayName", "email", "globalPriority", "defaultModel",
@@ -344,6 +345,7 @@ export async function createProviderConnection(data) {
   });
 
   if (result) await invalidateConnectionCacheEverywhere();
+  if (result && isClaudeOAuthConnection(result)) ensureClaudeAgentInstalled();
   return result;
 }
 
@@ -353,11 +355,13 @@ export async function updateProviderConnection(id, data) {
   else optimisticPatchCachedConnection(id, data);
   const db = await getAdapter();
   let result;
+  let previous;
   try {
     db.transaction(() => {
       const row = db.get(`SELECT * FROM providerConnections WHERE id = ?`, [id]);
       if (!row) { result = null; return; }
       const existing = rowToConn(row);
+      previous = { accessToken: existing.accessToken, authType: existing.authType };
       const normalized = resetHealthStateOnActivation(existing, data);
       const merged = pruneClearedLocks({ ...existing, ...normalized, updatedAt: new Date().toISOString() });
       upsert(db, merged);
@@ -371,6 +375,8 @@ export async function updateProviderConnection(id, data) {
   }
   if (!result) invalidateConnectionCache();
   if (result) await invalidateConnectionCacheEverywhere({ localDone: !reorders });
+  const authChanged = (data.accessToken !== undefined && data.accessToken !== previous?.accessToken) || (data.authType !== undefined && data.authType !== previous?.authType);
+  if (result && authChanged && isClaudeOAuthConnection(result)) ensureClaudeAgentInstalled();
   return result;
 }
 

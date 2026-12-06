@@ -5,6 +5,10 @@ const STEPS = [
   ["model catalog sync", async () => (await import("@/lib/modelCatalog/sync.js")).startModelCatalogSync()],
   ["kenari catalog sync", async () => (await import("@/lib/modelCatalog/kenariSync.js")).startKenariCatalogSync()],
   ["outbound proxy", async () => import("@/lib/network/initOutboundProxy")],
+  ["claude agent install", async () => {
+    const mod = await import("@/lib/claudeAgent/install.js");
+    void mod.ensureClaudeAgentInstalledForConnections();
+  }],
   ["bootstrap services", async () => import("@/shared/services/bootstrap.js")],
 ];
 

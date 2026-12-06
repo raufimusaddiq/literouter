@@ -8,6 +8,7 @@ const LONG_LIVED_EXACT = new Set([
   "/api/usage/stream",
   "/api/pxpipe/install",
   "/api/pxpipe/start",
+  "/api/claude-agent/install",
 ]);
 const METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 
