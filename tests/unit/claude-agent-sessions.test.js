@@ -301,6 +301,7 @@ describe("claude agent sessions", () => {
 
     await executorModule.__test__.stopAllSessions();
     expect(sdk.state.deletes).toEqual([firstId, forked.options.sessionId]);
+    expect(process.env.CLAUDE_CONFIG_DIR).toBeUndefined();
   });
 
   it("forks when the client undoes turns and asks again", async () => {

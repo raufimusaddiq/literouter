@@ -233,9 +233,13 @@ function finishProcess(entry, process) {
     const ids = entry.transcripts.splice(0);
     const env = globalThis.process.env;
     const previous = env.CLAUDE_CONFIG_DIR;
-    env.CLAUDE_CONFIG_DIR = process.profile.profileDir(process.connectionId);
-    for (const id of ids) process.sdk.deleteSession(id).catch(() => {});
-    env.CLAUDE_CONFIG_DIR = previous;
+    try {
+      env.CLAUDE_CONFIG_DIR = process.profile.profileDir(process.connectionId);
+      for (const id of ids) process.sdk.deleteSession(id).catch(() => {});
+    } finally {
+      if (previous === undefined) delete env.CLAUDE_CONFIG_DIR;
+      else env.CLAUDE_CONFIG_DIR = previous;
+    }
   }
   fs.rmSync(process.cwd, { recursive: true, force: true });
   process.profile.syncProfileCredentials(process.credentials).catch(() => {});
