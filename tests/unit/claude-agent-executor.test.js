@@ -298,7 +298,7 @@ describe("claude agent executor", () => {
     expect(sdkState.sdk.state.interrupts).toBe(1);
   });
 
-  it("caps concurrent Claude Code runs per connection", async () => {
+  it("caps concurrent Claude Code runs per connection and releases every slot", async () => {
     let releaseGate;
     const gate = new Promise((resolve) => { releaseGate = resolve; });
     const state = { queries: [] };
@@ -335,13 +335,16 @@ describe("claude agent executor", () => {
       credentials: oauthCredentials(),
       signal: requestSignal,
     });
-    const runs = Array.from({ length: 5 }, run);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    const runs = Array.from({ length: 12 }, run);
+    for (let i = 0; i < 200 && state.queries.length < 4; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
     expect(state.queries).toHaveLength(4);
     releaseGate();
     const results = await Promise.all(runs);
-    expect(state.queries).toHaveLength(5);
+    expect(state.queries).toHaveLength(12);
     for (const result of results) await result.response.text();
+    expect(executorModule.__test__.runningCounts()).toEqual({ total: 0, perConnection: {}, queued: 0 });
   });
 
   it("routes API-key claude connections to the direct executor", async () => {

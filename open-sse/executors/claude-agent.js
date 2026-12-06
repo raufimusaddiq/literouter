@@ -69,7 +69,7 @@ function endRun(connectionId) {
     const [waiter] = runWaiters.splice(index, 1);
     waiter.detach();
     beginRun(waiter.connectionId);
-    waiter.resolve();
+    waiter.resolve(() => endRun(waiter.connectionId));
   }
 }
 
@@ -527,14 +527,27 @@ export class ClaudeAgentExecutor extends BaseExecutor {
   }
 }
 
-export class ClaudeDispatchExecutor {
+export class ClaudeDispatchExecutor extends BaseExecutor {
   constructor() {
+    super("claude", PROVIDERS.claude);
     this.agent = new ClaudeAgentExecutor();
     this.direct = new DefaultExecutor("claude");
   }
 
-  get noAuth() {
-    return this.direct.noAuth;
+  getProvider() {
+    return this.direct.getProvider();
+  }
+
+  getBaseUrls() {
+    return this.direct.getBaseUrls();
+  }
+
+  buildUrl(...args) {
+    return this.direct.buildUrl(...args);
+  }
+
+  buildHeaders(...args) {
+    return this.direct.buildHeaders(...args);
   }
 
   async execute(args) {
@@ -564,5 +577,6 @@ export const __test__ = {
   runningCounts: () => ({
     total: totalRunning,
     perConnection: Object.fromEntries(runningByConnection),
+    queued: runWaiters.length,
   }),
 };
