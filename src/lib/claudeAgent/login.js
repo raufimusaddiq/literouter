@@ -3,10 +3,11 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { CLAUDE_AGENT_DIR, getInstallInfo, ensureClaudeAgentInstalled, isInstalling } from "@/lib/claudeAgent/install.js";
 import { profileDir, ensureClaudeProfile, syncProfileCredentials } from "@/lib/claudeAgent/profile.js";
-import { createProviderConnection, getProviderConnectionById, updateProviderConnection } from "@/lib/db/index.js";
+import { createProviderConnection, deleteProviderConnection, getProviderConnectionById, updateProviderConnection } from "@/lib/db/index.js";
 import { resolveProxyUrl, proxyIntended, normalizeString } from "open-sse/utils/proxyFetch.js";
 
 export const LOGIN_TIMEOUT_MS = 10 * 60 * 1000;
+export const SETTLED_GRACE_MS = 5 * 60 * 1000;
 const OUTPUT_LIMIT_CHARS = 32 * 1024;
 const VIEW_TAIL_CHARS = 4000;
 const CODE = /^[A-Za-z0-9._~+\/=#-]{1,4096}$/;
@@ -20,6 +21,15 @@ export const LOGIN_MODES = {
 };
 
 const jobs = new Map();
+
+function scheduleEviction(job) {
+  const timer = setTimeout(() => {
+    for (const [key, current] of jobs) {
+      if (current === job) jobs.delete(key);
+    }
+  }, SETTLED_GRACE_MS);
+  timer.unref?.();
+}
 
 function maskedTail(buffer) {
   return buffer.replace(TOKEN, "[token]").slice(-VIEW_TAIL_CHARS);
@@ -79,7 +89,9 @@ class LoginJob {
     }, LOGIN_TIMEOUT_MS);
     this.timer.unref?.();
     this.pumping = Promise.all([this.pump(this.proc.stdout), this.pump(this.proc.stderr)]);
-    this.exited = this.proc.exited.then((code) => this.settle(code), () => this.settle(-1));
+    this.exited = this.proc.exited
+      .then((code) => this.settle(code), () => this.settle(-1))
+      .catch(() => {});
   }
 
   isOver() {
@@ -118,47 +130,57 @@ class LoginJob {
 
   async settle(code) {
     clearTimeout(this.timer);
-    await this.pumping;
-    this.exitCode = code;
-    if (this.stopped) {
-      this.cleanupTemp();
-      return;
-    }
-    if (this.timedOut) {
-      this.error = `Timed out after ${LOGIN_TIMEOUT_MS / 60000} minutes`;
-      this.cleanupTemp();
-      return;
-    }
-    if (code !== 0) {
-      this.error = `claude exited with code ${code}`;
-      this.cleanupTemp();
-      return;
-    }
-    let status;
     try {
-      status = Bun.spawnSync([this.claudePath, "auth", "status"], {
-        cwd: this.dir,
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "pipe",
-        env: this.env,
-        windowsHide: true,
-      });
-    } catch {
-      status = { exitCode: 1 };
+      await this.pumping;
+      this.exitCode = code;
+      if (this.stopped) {
+        this.cleanupTemp();
+        return;
+      }
+      if (this.timedOut) {
+        this.error = `Timed out after ${LOGIN_TIMEOUT_MS / 60000} minutes`;
+        this.cleanupTemp();
+        return;
+      }
+      if (code !== 0) {
+        this.error = `claude exited with code ${code}`;
+        this.cleanupTemp();
+        return;
+      }
+      let status;
+      try {
+        status = Bun.spawnSync([this.claudePath, "auth", "status"], {
+          cwd: this.dir,
+          stdin: "ignore",
+          stdout: "pipe",
+          stderr: "pipe",
+          env: this.env,
+          windowsHide: true,
+        });
+      } catch {
+        status = { exitCode: 1 };
+      }
+      if (status.exitCode !== 0) {
+        this.error = "claude auth status says the profile is not signed in";
+        this.cleanupTemp();
+        return;
+      }
+      if (this.mode === "setup-token" && !this.token) {
+        this.error = "claude printed no setup token";
+        this.cleanupTemp();
+        return;
+      }
+      try {
+        await this.persist();
+        this.signedIn = true;
+      } catch (error) {
+        this.error = error?.message || "The sign-in could not be saved";
+        this.cleanupTemp();
+        if (this.createdRowId) await deleteProviderConnection(this.createdRowId).catch(() => {});
+      }
+    } finally {
+      scheduleEviction(this);
     }
-    if (status.exitCode !== 0) {
-      this.error = "claude auth status says the profile is not signed in";
-      this.cleanupTemp();
-      return;
-    }
-    if (this.mode === "setup-token" && !this.token) {
-      this.error = "claude printed no setup token";
-      this.cleanupTemp();
-      return;
-    }
-    this.signedIn = true;
-    await this.persist();
   }
 
   async persist() {
@@ -168,6 +190,8 @@ class LoginJob {
       id = created.id;
       fs.renameSync(this.dir, profileDir(id));
       this.connection = created;
+      this.createdRowId = id;
+      jobs.set(id, this);
     }
     const stored = await getProviderConnectionById(id);
     const conn = stored || this.connection || {};

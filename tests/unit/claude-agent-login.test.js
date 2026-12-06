@@ -306,6 +306,50 @@ describe("claude agent login", () => {
     expect((await db.getProviderConnections({})).length).toBe(before);
   });
 
+  it("reports a persist failure instead of a phantom sign-in", async () => {
+    const fake = fakeProc({ stdout: ["signed in\n"] });
+    stubSpawn(fake);
+    Bun.spawnSync = () => ({ exitCode: 0 });
+    const before = (await db.getProviderConnections({})).length;
+    const view = await login.startClaudeLogin({});
+    const tempDir = path.join(install.CLAUDE_AGENT_DIR, "profiles", view.connectionId);
+    const realRename = fs.renameSync;
+    fs.renameSync = () => { throw new Error("rename failed"); };
+    try {
+      fake.finish(0);
+      await login.__test__.jobs.get(view.connectionId).exited;
+    } finally {
+      fs.renameSync = realRename;
+    }
+    const failed = login.getClaudeLogin(view.connectionId);
+    expect(failed.signedIn).toBe(false);
+    expect(failed.error).toContain("rename failed");
+    expect(fs.existsSync(tempDir)).toBe(false);
+    expect((await db.getProviderConnections({})).length).toBe(before);
+  });
+
+  it("re-keys a settled job to the connection id and evicts it after the grace", async () => {
+    vi.useFakeTimers();
+    const fake = fakeProc({ stdout: ["signed in\n"] });
+    stubSpawn(fake);
+    Bun.spawnSync = () => ({ exitCode: 0 });
+    const before = (await db.getProviderConnections({})).length;
+    const view = await login.startClaudeLogin({});
+    const pendingKey = view.connectionId;
+    writeCredentials(pendingKey, { accessToken: "a-new", refreshToken: "r-new", expiresAt: Date.now() + 3_600_000 });
+    fake.finish(0);
+    await login.__test__.jobs.get(pendingKey).exited;
+
+    const after = await db.getProviderConnections({});
+    const created = after.find((c) => !before.some((b) => b.id === c.id));
+    expect(login.getClaudeLogin(created.id)?.signedIn).toBe(true);
+    expect(login.getClaudeLogin(pendingKey)?.signedIn).toBe(true);
+
+    await vi.advanceTimersByTimeAsync(login.SETTLED_GRACE_MS + 1000);
+    expect(login.getClaudeLogin(created.id)).toBeNull();
+    expect(login.getClaudeLogin(pendingKey)).toBeNull();
+  });
+
   it("keeps one job per connection and replaces a running one", async () => {
     const conn = await makeConnection("one-job");
     const first = fakeProc();

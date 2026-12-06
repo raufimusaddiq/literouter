@@ -39,6 +39,19 @@ describe("resolveSessionId", () => {
     expect(a).toBe(b);
   });
 
+  it("assistant-text session ids: two connections with identical text stay separate", () => {
+    const body = { messages: [{ role: "assistant", content: longAssistant }] };
+    const a = resolveSessionId({ body, connectionId: "conn-text-a", scope: "claude-agent" });
+    const b = resolveSessionId({ body, connectionId: "conn-text-b", scope: "claude-agent" });
+    expect(a).not.toBe(b);
+  });
+
+  it("assistant-text session ids: the same connection is stable across calls", () => {
+    const body = { messages: [{ role: "assistant", content: longAssistant }] };
+    const opts = { body, connectionId: "conn-text-stable", scope: "claude-agent" };
+    expect(resolveSessionId(opts)).toBe(resolveSessionId(opts));
+  });
+
   it("fallback: empty body+no header+no workspaceId -> deriveSessionId(connectionId)", () => {
     const got = resolveSessionId({ body: {}, connectionId: "connFallback" });
     expect(got).toBe(deriveSessionId("connFallback"));

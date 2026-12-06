@@ -50,3 +50,7 @@ Rules that look like over-engineering until someone removes them. Each bullet: r
 - **Remote media bounds:** `MAX_IMAGE_BYTES` 10 MB, `MAX_REMOTE_IMAGES_PER_REQUEST` 20 (400, not silent drop), `BLOCKED_HOSTS` loopback and metadata. Where: `open-sse/config/mediaConfig.js`.
 - **Allowlist values interpolated into upstream URLs:** Kiro region via `AWS_REGION_PATTERN` (GHSA-6mwv-4mrm-5p3m); Gemini `v1beta` model ids use the Gemini charset (path traversal); every registry provider id/alias is reserved as a provider-node prefix. Where: `src/lib/oauth/constants/oauth.js`, `src/app/api/v1beta/models/[...path]/route.js`.
 - **Never reflect upstream bodies to the client** (stack traces); the Kiro api-key route returns no upstream body. Vertex sends API keys in `x-goog-api-key`, never the URL. Where: `open-sse/executors/vertex.js`.
+
+## Sessions
+
+- **Session-id hashes never mix in connection data.** The assistant-text session id hashes only the assistant text; the connection and scope namespace the store key instead of the digest input, so credentials and tokens never reach the hash (CodeQL `js/insufficient-password-hash`), and two connections with identical assistant text still get separate ids. Where: `open-sse/utils/sessionManager.js` `assistantTextSessionId`.
