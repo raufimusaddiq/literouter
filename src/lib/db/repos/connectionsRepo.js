@@ -345,7 +345,12 @@ export async function createProviderConnection(data) {
   });
 
   if (result) await invalidateConnectionCacheEverywhere();
-  if (result && isClaudeOAuthConnection(result)) ensureClaudeAgentInstalled();
+  if (result && isClaudeOAuthConnection(result)) {
+    ensureClaudeAgentInstalled()
+      .then(() => import("open-sse/executors/claudeAgent/probe.js"))
+      .then(({ probeClaudeModels }) => probeClaudeModels(result))
+      .catch(() => {});
+  }
   return result;
 }
 
