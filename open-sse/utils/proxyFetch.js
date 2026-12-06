@@ -214,6 +214,23 @@ function resolveConnectionProxyUrl(targetUrl, proxyOptions) {
   return normalizeProxyUrl(proxyUrlRaw);
 }
 
+export function resolveProxyUrl(targetUrl, proxyOptions) {
+  const connectionProxyUrl = resolveConnectionProxyUrl(targetUrl, proxyOptions);
+  const envProxyUrl = connectionProxyUrl ? null : normalizeProxyUrl(getEnvProxyUrl(targetUrl));
+  return connectionProxyUrl || envProxyUrl;
+}
+
+export function proxyIntended(proxyOptions) {
+  return Boolean(
+    proxyOptions?.proxyPoolId
+    || proxyOptions?.enabled === true
+    || proxyOptions?.connectionProxyEnabled === true
+    || normalizeString(proxyOptions?.url ?? proxyOptions?.connectionProxyUrl),
+  );
+}
+
+export { normalizeString };
+
 let nodeProxyWarned = false;
 
 function guardProxyRuntime(proxyOptions) {
@@ -248,9 +265,7 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
     return originalFetch(vercelRelayUrl, { ...options, headers: relayHeaders });
   }
 
-  const connectionProxyUrl = resolveConnectionProxyUrl(targetUrl, proxyOptions);
-  const envProxyUrl = connectionProxyUrl ? null : normalizeProxyUrl(getEnvProxyUrl(targetUrl));
-  const proxyUrl = connectionProxyUrl || envProxyUrl;
+  const proxyUrl = resolveProxyUrl(targetUrl, proxyOptions);
 
   if (proxyUrl) {
     guardProxyRuntime(proxyOptions);
@@ -265,11 +280,7 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
     }
   }
 
-  const proxyIntended = proxyOptions?.proxyPoolId
-    || proxyOptions?.enabled === true
-    || proxyOptions?.connectionProxyEnabled === true
-    || !!normalizeString(proxyOptions?.url ?? proxyOptions?.connectionProxyUrl);
-  if (proxyOptions?.strictProxy === true && proxyIntended) {
+  if (proxyOptions?.strictProxy === true && proxyIntended(proxyOptions)) {
     throw new Error("[ProxyFetch] Proxy required but none resolved (strictProxy=true)");
   }
 

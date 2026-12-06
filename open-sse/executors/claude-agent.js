@@ -10,6 +10,7 @@ import { HTTP_STATUS } from "../config/runtimeConfig.js";
 import { throwIfAborted } from "../utils/requestTimeouts.js";
 import { CLAUDE_AGENT_DIR, getInstallInfo, ensureClaudeAgentInstalled, isClaudeOAuthConnection } from "@/lib/claudeAgent/install.js";
 import { loadClaudeAgentSdk } from "@/lib/claudeAgent/loader.js";
+import { resolveProxyUrl, proxyIntended, normalizeString } from "../utils/proxyFetch.js";
 
 const MCP_SERVER_NAME = "literouter";
 const TOOL_PREFIX = "mcp__literouter__";
@@ -226,9 +227,15 @@ function buildSystemPrompt(body, toolCount) {
     : { type: "preset", preset: "claude_code" };
 }
 
-function buildOptions({ info, profileDir, body, model, toolServer, cwd, signal }) {
+function buildOptions({ info, profileDir, body, model, toolServer, cwd, signal, proxyOptions, proxyUrl }) {
   const env = { ...process.env, CLAUDE_CONFIG_DIR: profileDir, ...ISOLATION_ENV };
   for (const name of UNSET_ENV) env[name] = undefined;
+  if (proxyUrl) {
+    env.HTTPS_PROXY = proxyUrl;
+    env.HTTP_PROXY = proxyUrl;
+    const noProxy = normalizeString(proxyOptions?.noProxy ?? proxyOptions?.connectionNoProxy);
+    if (noProxy) env.NO_PROXY = noProxy;
+  }
   if (body.max_tokens) env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(body.max_tokens);
   const options = {
     pathToClaudeCodeExecutable: info.claudePath,
@@ -304,6 +311,16 @@ function notInstalledResponse() {
   return errorResponse(HTTP_STATUS.SERVICE_UNAVAILABLE, NOT_INSTALLED_MESSAGE, null, FORMATS.CLAUDE);
 }
 
+function maskProxyUrl(proxyUrl) {
+  try {
+    const parsed = new URL(proxyUrl);
+    const port = parsed.port ? `:${parsed.port}` : "";
+    return `${parsed.protocol}//${parsed.hostname}${port}`;
+  } catch {
+    return proxyUrl;
+  }
+}
+
 function sseFrame(event) {
   return `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
 }
@@ -349,7 +366,7 @@ export class ClaudeAgentExecutor extends BaseExecutor {
     super("claude", PROVIDERS.claude);
   }
 
-  async execute({ model, body, stream, credentials, signal }) {
+  async execute({ model, body, stream, credentials, signal, log, proxyOptions }) {
     const info = getInstallInfo();
     if (!info.installed) {
       ensureClaudeAgentInstalled();
@@ -364,6 +381,16 @@ export class ClaudeAgentExecutor extends BaseExecutor {
         return { response: notInstalledResponse() };
       }
       throw error;
+    }
+    if (normalizeString(proxyOptions?.vercelRelayUrl)) {
+      return { response: errorResponse(HTTP_STATUS.BAD_GATEWAY, "vercel relay is not supported for Claude Code OAuth connections", null, FORMATS.CLAUDE) };
+    }
+    const proxyUrl = resolveProxyUrl(this.config.baseUrl, proxyOptions);
+    if (!proxyUrl && proxyOptions?.strictProxy === true && proxyIntended(proxyOptions)) {
+      return { response: errorResponse(HTTP_STATUS.BAD_GATEWAY, "Proxy required but none resolved (strictProxy=true)", null, FORMATS.CLAUDE) };
+    }
+    if (proxyUrl) {
+      log?.info?.("PROXY", `CLAUDE-AGENT | ${model} | url=${maskProxyUrl(proxyUrl)}`);
     }
     const { ensureClaudeProfile, syncProfileCredentials, markClaudeProfileBusy } = await import("@/lib/claudeAgent/profile.js");
     const profileDir = await ensureClaudeProfile(credentials);
@@ -395,7 +422,7 @@ export class ClaudeAgentExecutor extends BaseExecutor {
       const tools = Array.isArray(body.tools) ? body.tools : [];
       const toolServer = tools.length > 0 ? buildToolServer(sdk, tools) : null;
       const nameMap = toolServer?.nameMap ?? new Map();
-      const options = buildOptions({ info, profileDir, body, model, toolServer, cwd, signal });
+      const options = buildOptions({ info, profileDir, body, model, toolServer, cwd, signal, proxyOptions, proxyUrl });
       session = sdk.query({ prompt: promptFor(body), options });
       const iterator = session[Symbol.asyncIterator]();
 

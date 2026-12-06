@@ -79,7 +79,7 @@ const requestSignal = new AbortController().signal;
 
 const myTool = { name: "my_tool", description: "d", input_schema: { type: "object", properties: { a: { type: "number" } } } };
 
-async function runAgent(messages, body = {}, { stream = true, hangAtEnd = false } = {}) {
+async function runAgent(messages, body = {}, { stream = true, hangAtEnd = false, proxyOptions, log } = {}) {
   sdkState.sdk = fakeSdk(messages, { hangAtEnd });
   const executor = new executorModule.ClaudeAgentExecutor();
   return executor.execute({
@@ -88,6 +88,8 @@ async function runAgent(messages, body = {}, { stream = true, hangAtEnd = false 
     stream,
     credentials: oauthCredentials(),
     signal: requestSignal,
+    log,
+    proxyOptions,
   });
 }
 
@@ -375,6 +377,68 @@ describe("claude agent executor", () => {
     expect(result.response.status).toBe(200);
     expect(sdkState.sdk.state.queries).toHaveLength(1);
     await result.response.text();
+  });
+
+  it("passes the connection proxy to the Claude Code child env", async () => {
+    const result = await runAgent(textStream("msg_p"), {}, {
+      proxyOptions: {
+        connectionProxyEnabled: true,
+        connectionProxyUrl: "http://user:pass@proxy.internal:8080",
+        connectionNoProxy: "localhost",
+      },
+    });
+    await result.response.text();
+    const env = sdkState.sdk.state.queries[0].options.env;
+    expect(env.HTTPS_PROXY).toBe("http://user:pass@proxy.internal:8080");
+    expect(env.HTTP_PROXY).toBe("http://user:pass@proxy.internal:8080");
+    expect(env.NO_PROXY).toBe("localhost");
+  });
+
+  it("fails closed when strictProxy resolves no proxy", async () => {
+    vi.stubEnv("HTTPS_PROXY", undefined);
+    vi.stubEnv("ALL_PROXY", undefined);
+    try {
+      const result = await runAgent(textStream("msg_s"), {}, { proxyOptions: { strictProxy: true, proxyPoolId: "pool-1" } });
+      expect(result.response.status).toBe(502);
+      expect(sdkState.sdk.state.queries).toHaveLength(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("refuses the vercel relay for Claude Code connections", async () => {
+    const result = await runAgent(textStream("msg_r"), {}, { proxyOptions: { vercelRelayUrl: "https://relay.example/proxy" } });
+    expect(result.response.status).toBe(502);
+    expect(await result.response.text()).toContain("vercel relay is not supported");
+    expect(sdkState.sdk.state.queries).toHaveLength(0);
+  });
+
+  it("leaves the proxy env untouched when nothing resolves", async () => {
+    vi.stubEnv("HTTPS_PROXY", undefined);
+    vi.stubEnv("HTTP_PROXY", undefined);
+    vi.stubEnv("ALL_PROXY", undefined);
+    vi.stubEnv("NO_PROXY", undefined);
+    try {
+      const result = await runAgent(textStream("msg_n"), {});
+      await result.response.text();
+      const env = sdkState.sdk.state.queries[0].options.env;
+      expect(env.HTTPS_PROXY).toBeUndefined();
+      expect(env.HTTP_PROXY).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("logs the proxy url masked", async () => {
+    const info = vi.fn();
+    const result = await runAgent(textStream("msg_m"), {}, {
+      proxyOptions: { connectionProxyEnabled: true, connectionProxyUrl: "http://user:pass@proxy.internal:8080" },
+      log: { info, debug() {}, warn() {}, error() {} },
+    });
+    await result.response.text();
+    const logged = JSON.stringify(info.mock.calls);
+    expect(logged).toContain("proxy.internal:8080");
+    expect(logged).not.toContain("user:pass");
   });
 
   it("serves the OAuth request without the billing header or decoy tools", async () => {
