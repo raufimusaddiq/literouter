@@ -323,6 +323,7 @@ function createState() {
 }
 
 function collectAssistant(process, ctx, state, message) {
+  process.contentSeen = true;
   state.assistantHashes.push({ hash: messageFingerprint(rewriteAssistantMessage(message.message, ctx.nameMap)), uuid: message.uuid });
   const content = Array.isArray(message.message?.content) ? message.message.content : [];
   for (const block of content) {
@@ -501,6 +502,8 @@ async function startProcess(entry, ctx, fork = null) {
       profile: ctx.profile,
       launch: ctx.launch,
       seen: [],
+      forked: fork !== null,
+      contentSeen: false,
       keepTranscripts: false,
       markedBusy: true,
       releaseSlot,
@@ -519,6 +522,7 @@ async function startProcess(entry, ctx, fork = null) {
         for (;;) {
           const { value, done } = await iterator.next();
           if (done) break;
+          if (value?.type === "user" && value.uuid) captureToolResultUuid(process, value);
           if (process.turn) {
             process.turn.messages.push(value);
             process.turn.wake?.();
@@ -539,8 +543,31 @@ async function startProcess(entry, ctx, fork = null) {
   }
 }
 
-function appendSeen(process, deltaHashes, uuid) {
-  for (const hash of deltaHashes) process.seen.push({ hash, uuid: uuid ?? process.seen.at(-1)?.uuid ?? null });
+function captureToolResultUuid(process, message) {
+  const content = message.message?.content;
+  if (!Array.isArray(content)) return;
+  for (const block of content) {
+    if (block?.type !== "tool_result" || typeof block.tool_use_id !== "string") continue;
+    for (const entry of process.seen) {
+      if (entry.uuid == null && entry.toolUseIds?.includes(block.tool_use_id)) entry.uuid = message.uuid;
+    }
+  }
+}
+
+function appendSeen(process, messages, hashes, uuid) {
+  for (let index = 0; index < messages.length; index++) {
+    if (uuid != null) {
+      process.seen.push({ hash: hashes[index], uuid });
+      continue;
+    }
+    const content = messages[index]?.content;
+    const blocks = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
+    const toolUseIds = [];
+    for (const block of blocks) {
+      if (block?.type === "tool_result" && typeof block.tool_use_id === "string") toolUseIds.push(block.tool_use_id);
+    }
+    process.seen.push(toolUseIds.length ? { hash: hashes[index], uuid: null, toolUseIds } : { hash: hashes[index], uuid: null });
+  }
 }
 
 export async function runConversation(ctx) {
@@ -575,19 +602,18 @@ export async function runConversation(ctx) {
           await stopProcess(entry, process);
           process = undefined;
         } else {
-          appendSeen(process, hashes.slice(matched), feed.userContent.length > 0 ? pushUser(process, feed.userContent) : null);
+          appendSeen(process, messages.slice(matched), hashes.slice(matched), feed.userContent.length > 0 ? pushUser(process, feed.userContent) : null);
         }
       } else if (matched > 0 && hashes.length > matched && process.seen[matched - 1].uuid) {
-        const uuids = process.seen.slice(0, matched).map((seen) => seen.uuid);
-        const fork = { resume: process.sessionId, resumeSessionAt: uuids[matched - 1] };
+        const fork = { resume: process.sessionId, resumeSessionAt: process.seen[matched - 1].uuid };
         process.keepTranscripts = true;
         await stopProcess(entry, process);
         const forked = await startProcess(entry, full, fork).catch(() => null);
         const feed = forked ? deltaFeed(forked, messages.slice(matched)) : null;
         if (forked && feed.ok) {
           process = forked;
-          process.seen = hashes.slice(0, matched).map((hash, index) => ({ hash, uuid: uuids[index] }));
-          appendSeen(process, hashes.slice(matched), feed.userContent.length > 0 ? pushUser(process, feed.userContent) : null);
+          process.seen = hashes.slice(0, matched).map((hash) => ({ hash, uuid: null }));
+          appendSeen(process, messages.slice(matched), hashes.slice(matched), feed.userContent.length > 0 ? pushUser(process, feed.userContent) : null);
         } else {
           if (forked) await stopProcess(entry, forked);
           process = undefined;
@@ -600,12 +626,25 @@ export async function runConversation(ctx) {
     if (!process) {
       process = await startProcess(entry, full);
       const uuid = pushUser(process, buildPromptContent(ctx.body));
-      process.seen = hashes.map((hash) => ({ hash, uuid }));
+      process.seen = hashes.map((hash, index) => ({ hash, uuid: index === hashes.length - 1 ? uuid : null }));
     }
     beginTurn(process);
-    const result = ctx.stream === true
-      ? await streamTurn(entry, process, full)
-      : await jsonTurn(entry, process, full);
+    let result;
+    try {
+      result = ctx.stream === true
+        ? await streamTurn(entry, process, full)
+        : await jsonTurn(entry, process, full);
+    } catch (error) {
+      if (!process.forked || process.contentSeen) throw error;
+      await stopProcess(entry, process);
+      process = await startProcess(entry, full);
+      const uuid = pushUser(process, buildPromptContent(ctx.body));
+      process.seen = hashes.map((hash, index) => ({ hash, uuid: index === hashes.length - 1 ? uuid : null }));
+      beginTurn(process);
+      result = ctx.stream === true
+        ? await streamTurn(entry, process, full)
+        : await jsonTurn(entry, process, full);
+    }
     result.settled.then(release, release);
     return result;
   } catch (error) {
