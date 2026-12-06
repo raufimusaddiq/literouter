@@ -337,6 +337,19 @@ describe("claude agent executor", () => {
     expect(byResultError.response.status).toBe(429);
   });
 
+  it("records live rate-limit windows and keeps running on allowed_warning", async () => {
+    const live = await import("../../open-sse/services/usage/claudeLive.js");
+    live.__resetClaudeLiveForTests();
+    const result = await runAgent([
+      { type: "rate_limit_event", rate_limit_info: { rateLimitType: "five_hour", utilization: 0.5, status: "allowed_warning" } },
+      ...textStream("msg_live"),
+    ]);
+    expect(result.response.status).toBe(200);
+    await result.response.text();
+    const merged = live.applyClaudeLiveUsage({ fetchedAt: 0 }, "conn-1");
+    expect(merged.quotas["session (5h)"]).toMatchObject({ used: 50, source: "live", status: "allowed_warning" });
+  });
+
   it("maps an authentication failure to 401", async () => {
     const result = await runAgent([
       { type: "assistant", parent_tool_use_id: null, error: "authentication_failed" },

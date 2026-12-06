@@ -1019,4 +1019,18 @@ describe("claude agent sessions", () => {
     expect(sdk.state.queries).toHaveLength(1);
     expect(sdk.state.closes).toBe(0);
   });
+
+  it("records live rate-limit windows from the conversation session", async () => {
+    const live = await import("../../open-sse/services/usage/claudeLive.js");
+    live.__resetClaudeLiveForTests();
+    const { startTurn } = setup();
+    const turn = await startTurn({ messages: [{ role: "user", content: "hey" }] }, [
+      { type: "rate_limit_event", rate_limit_info: { rateLimitType: "seven_day_sonnet", utilization: 0.25, status: "allowed" } },
+      ...textTurn("msg_live", "hi"),
+    ]);
+    const text = await (await turn).response.text();
+    expect(text).toContain("\"text\":\"hi\"");
+    const merged = live.applyClaudeLiveUsage({ fetchedAt: 0 }, "conn-sess");
+    expect(merged.quotas["weekly sonnet (7d)"]).toMatchObject({ used: 25, source: "live", status: "allowed" });
+  });
 });

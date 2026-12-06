@@ -13,11 +13,11 @@ const CLAUDE_PING_TIMEOUT_MS = 60_000;
 
 const providerHandlers = {
   claude: {
-    getUsage: getClaudeUsage,
+    getUsage: (connection, proxyOptions) => getClaudeUsage(connection.accessToken, proxyOptions, { connectionId: connection.id }),
     sendPing: sendClaudePing,
   },
   codex: {
-    getUsage: getCodexUsage,
+    getUsage: (connection, proxyOptions) => getCodexUsage(connection.accessToken, proxyOptions),
     sendPing: sendCodexPing,
   },
 };
@@ -208,7 +208,7 @@ async function pingConnection(conn, provider, providerConfig, handler, deps, sta
     return;
   }
 
-  const usage = await handler.getUsage(connection.accessToken, proxyOptions);
+  const usage = await handler.getUsage(connection, proxyOptions);
   const quotas = usage?.quotas || {};
   const quota = quotas?.[providerConfig.quotaKey];
   let resetAt = quota?.resetAt;

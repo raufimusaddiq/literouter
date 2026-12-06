@@ -2,6 +2,7 @@
 import { proxyAwareFetch } from "../../utils/proxyFetch.js";
 import { ANTHROPIC_API_VERSION } from "../../providers/shared.js";
 import { U, parseResetTime } from "./shared.js";
+import { applyClaudeLiveUsage } from "./claudeLive.js";
 
 const CLAUDE_CONFIG = {
   oauthUsageUrl: U("claude").oauthUrl,
@@ -40,6 +41,12 @@ export function __resetClaudeUsageCacheForTests() {
 }
 
 export async function getClaudeUsage(accessToken, proxyOptions = null, options = {}) {
+  const result = await fetchClaudeUsageCached(accessToken, proxyOptions, options);
+  if (result && typeof result === "object" && result.fetchedAt === undefined) result.fetchedAt = Date.now();
+  return applyClaudeLiveUsage(result, options?.connectionId || null);
+}
+
+async function fetchClaudeUsageCached(accessToken, proxyOptions = null, options = {}) {
   const force = options?.force === true;
 
   if (!force && accessToken) {
