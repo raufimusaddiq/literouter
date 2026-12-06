@@ -23,11 +23,13 @@ import { CodeBuddyExecutor } from "./codebuddy-cn.js";
 import { CodeBuddyIntlExecutor } from "./codebuddy-intl.js";
 import ZedExecutor from "./zed.js";
 import { DevinCliExecutor } from "./devin-cli.js";
+import { ClaudeAgentExecutor, ClaudeDispatchExecutor } from "./claude-agent.js";
 import { DefaultExecutor } from "./default.js";
 
 const factories = {
   antigravity: () => new AntigravityExecutor(),
   azure: () => new AzureExecutor(),
+  claude: () => new ClaudeDispatchExecutor(),
   "gemini-cli": () => new GeminiCLIExecutor(),
   github: () => new GithubExecutor(),
   iflow: () => new IFlowExecutor(),
@@ -111,3 +113,4 @@ export { CodeBuddyExecutor } from "./codebuddy-cn.js";
 export { CodeBuddyIntlExecutor } from "./codebuddy-intl.js";
 export { default as ZedExecutor } from "./zed.js";
 export { DevinCliExecutor } from "./devin-cli.js";
+export { ClaudeAgentExecutor, ClaudeDispatchExecutor } from "./claude-agent.js";
