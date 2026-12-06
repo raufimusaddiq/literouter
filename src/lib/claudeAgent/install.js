@@ -92,6 +92,10 @@ function isInstallCurrent() {
   }
 }
 
+export function isInstalling() {
+  return installInFlight !== null;
+}
+
 export function installClaudeAgent({ force = false } = {}) {
   if (installInFlight) return installInFlight;
   if (!force && isInstallCurrent()) return Promise.resolve(getInstallInfo());

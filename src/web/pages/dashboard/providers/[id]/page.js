@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, lazy, Suspense } from "react";
 import { useParams, useRouter, Link } from "@/web/router";
 import { getProviderIconSrc, markProviderIconMissing } from "@/shared/utils/providerIcon";
 import { Card, Button, Modal, CardSkeleton, OAuthModal, KiroOAuthWrapper, CursorAuthModal, XiaomiMimoAuthModal, IFlowCookieModal, GitLabAuthModal, Toggle, EditConnectionModal, NoAuthProxyCard, ConfirmModal } from "@/shared/components";
@@ -22,6 +22,8 @@ import EditCompatibleNodeModal from "./EditCompatibleNodeModal";
 import AddCustomModelModal from "./AddCustomModelModal";
 import BulkImportCodexModal from "./BulkImportCodexModal";
 import BulkImportGrokCliModal from "./BulkImportGrokCliModal";
+
+const ClaudeAgentCard = lazy(() => import("./ClaudeAgentCard"));
 
 const ONE_BY_ONE_DELAY_MS = 1000;
 
@@ -1460,6 +1462,12 @@ export default function ProviderDetailPage() {
             </Link>
           </div>
         </Card>
+      )}
+
+      {providerId === "claude" && (
+        <Suspense fallback={null}>
+          <ClaudeAgentCard />
+        </Suspense>
       )}
 
       {isCompatible && providerNode && (

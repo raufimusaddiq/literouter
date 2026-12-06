@@ -43,6 +43,7 @@ export function mockBootCollaborators() {
     ensureClaudeAgentInstalled: () => Promise.resolve(null),
     ensureClaudeAgentInstalledForConnections: (...a) => calls.claudeAgent(...a),
     getInstallLogTail: () => "",
+    isInstalling: () => false,
   }));
   return calls;
 }
