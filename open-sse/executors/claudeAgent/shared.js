@@ -201,7 +201,7 @@ export function buildSystemPrompt(body, toolCount) {
     : { type: "preset", preset: "claude_code" };
 }
 
-export function buildOptions({ info, profileDir, body, model, toolServer, pending, cwd, signal, proxyOptions, proxyUrl, persist, credentials }) {
+export function buildOptions({ info, profileDir, body, model, toolServer, pending, cwd, signal, proxyOptions, proxyUrl, persist, credentials, fork }) {
   const env = { ...process.env, CLAUDE_CONFIG_DIR: profileDir, ...ISOLATION_ENV };
   for (const name of UNSET_ENV) env[name] = undefined;
   if (isClaudeSetupTokenConnection(credentials) && credentials.accessToken) env.CLAUDE_CODE_OAUTH_TOKEN = credentials.accessToken;
@@ -232,6 +232,12 @@ export function buildOptions({ info, profileDir, body, model, toolServer, pendin
   };
   if (persist) {
     options.verbatimPrompts = true;
+    options.sessionId = randomUUID();
+    if (fork) {
+      options.resume = fork.resume;
+      options.resumeSessionAt = fork.resumeSessionAt;
+      options.forkSession = true;
+    }
     if (pending) options.hooks = buildToolHooks(pending);
   }
   const effort = body.thinking?.effort ?? body.output_config?.effort ?? body.reasoning_effort;
@@ -379,7 +385,7 @@ export function messageFingerprint(message) {
 export function matchSeenPrefix(hashes, seen) {
   let matched = 0;
   while (matched < seen.length && matched < hashes.length && seen[matched] === hashes[matched]) matched += 1;
-  return matched === seen.length ? matched : null;
+  return matched;
 }
 
 export function launchKey(body, model) {

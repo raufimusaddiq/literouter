@@ -30,10 +30,14 @@ function seedInstall() {
 }
 
 function controllableSdk() {
-  const state = { queries: [], prompts: [], interrupts: 0, closes: 0 };
+  const state = { queries: [], prompts: [], deletes: [], failQueries: 0, interrupts: 0, closes: 0 };
   const sdk = {
     state,
     query({ prompt, options }) {
+      if (state.failQueries > 0) {
+        state.failQueries -= 1;
+        throw new Error("fork boot failed");
+      }
       const queue = [];
       let wake = null;
       let closed = false;
@@ -72,6 +76,7 @@ function controllableSdk() {
       })();
       return session;
     },
+    deleteSession: async (id) => { state.deletes.push(id); },
     createSdkMcpServer: (options) => ({ type: "sdk", name: options.name, tools: options.tools }),
     tool: (name, description, inputSchema, handler, extras) => ({
       name,
@@ -91,9 +96,11 @@ const myTool = { name: "my_tool", description: "d", input_schema: { type: "objec
 const otherTool = { name: "other_tool", description: "d", input_schema: { type: "object", properties: {} } };
 
 const CONVERSATION = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const FORK_UUID = "11111111-1111-4111-8111-111111111111";
 
-const assistantToolUse = (id, name) => ({
+const assistantToolUse = (id, name, uuid) => ({
   type: "assistant",
+  uuid,
   parent_tool_use_id: null,
   message: {
     id: `msg_${id}`,
@@ -106,8 +113,9 @@ const assistantToolUse = (id, name) => ({
   },
 });
 
-const assistantText = (text) => ({
+const assistantText = (text, uuid) => ({
   type: "assistant",
+  uuid,
   parent_tool_use_id: null,
   message: {
     id: "msg_text",
@@ -120,8 +128,8 @@ const assistantText = (text) => ({
   },
 });
 
-const textTurn = (id, text) => [
-  assistantText(text),
+const textTurn = (id, text, uuid) => [
+  assistantText(text, uuid),
   streamEvent({ type: "message_start", message: { id } }),
   streamEvent({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
   streamEvent({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text } }),
@@ -251,6 +259,102 @@ describe("claude agent sessions", () => {
     const checkpoint = sdk.state.prompts[1].message.content.find((block) => block.type === "text" && block.text.startsWith("<conversation-checkpoint>"));
     expect(checkpoint.text).toContain("user: yo");
     expect(checkpoint.text).toContain("assistant: hi");
+  });
+
+  it("forks the session at the last matching turn when the history is edited", async () => {
+    const { sdk, startTurn } = setup();
+    const turn1 = await startTurn({ messages: [{ role: "user", content: "hey" }] }, textTurn("msg_1", "one", FORK_UUID));
+    await (await turn1).response.text();
+    const firstId = sdk.state.queries[0].options.sessionId;
+
+    const turn2 = await startTurn({
+      messages: [
+        { role: "user", content: "hey" },
+        { role: "assistant", content: [{ type: "text", text: "one" }] },
+        { role: "user", content: "more" },
+      ],
+    }, textTurn("msg_2", "two"));
+    await (await turn2).response.text();
+    expect(sdk.state.queries).toHaveLength(1);
+
+    const turn3 = await startTurn({
+      messages: [
+        { role: "user", content: "hey" },
+        { role: "assistant", content: [{ type: "text", text: "one" }] },
+        { role: "user", content: "edited" },
+      ],
+    }, textTurn("msg_3", "three"), 2);
+    const text3 = await (await turn3).response.text();
+    expect(text3).toContain("\"text\":\"three\"");
+    const forked = sdk.state.queries[1];
+    expect(forked.options.resume).toBe(firstId);
+    expect(forked.options.forkSession).toBe(true);
+    expect(forked.options.resumeSessionAt).toBe(FORK_UUID);
+    expect(sdk.state.closes).toBe(1);
+    await viHelper.waitFor(() => expect(sdk.state.prompts).toHaveLength(3));
+    expect(sdk.state.prompts[2].message.content).toEqual([{ type: "text", text: "edited" }]);
+
+    await executorModule.__test__.stopAllSessions();
+    expect(sdk.state.deletes).toEqual([firstId, forked.options.sessionId]);
+  });
+
+  it("forks when the client undoes turns and asks again", async () => {
+    const { sdk, startTurn } = setup();
+    const turn1 = await startTurn({ messages: [{ role: "user", content: "hey" }] }, textTurn("msg_1", "one", FORK_UUID));
+    await (await turn1).response.text();
+    const turn2 = await startTurn({
+      messages: [
+        { role: "user", content: "hey" },
+        { role: "assistant", content: [{ type: "text", text: "one" }] },
+        { role: "user", content: "more" },
+      ],
+    }, textTurn("msg_2", "two"));
+    await (await turn2).response.text();
+
+    const turn3 = await startTurn({
+      messages: [
+        { role: "user", content: "hey" },
+        { role: "assistant", content: [{ type: "text", text: "one" }] },
+        { role: "user", content: "third" },
+      ],
+    }, textTurn("msg_3", "three"), 2);
+    await (await turn3).response.text();
+    expect(sdk.state.queries[1].options.resumeSessionAt).toBe(FORK_UUID);
+    await viHelper.waitFor(() => expect(sdk.state.prompts).toHaveLength(3));
+    expect(sdk.state.prompts[2].message.content).toEqual([{ type: "text", text: "third" }]);
+  });
+
+  it("falls back to a checkpoint restart when the fork fails", async () => {
+    const { sdk, startTurn } = setup();
+    const turn1 = await startTurn({ messages: [{ role: "user", content: "hey" }] }, textTurn("msg_1", "one", FORK_UUID));
+    await (await turn1).response.text();
+    const turn2 = await startTurn({
+      messages: [
+        { role: "user", content: "hey" },
+        { role: "assistant", content: [{ type: "text", text: "one" }] },
+        { role: "user", content: "more" },
+      ],
+    }, textTurn("msg_2", "two"));
+    await (await turn2).response.text();
+
+    sdk.state.failQueries = 1;
+    const turn3 = await startTurn({
+      messages: [
+        { role: "user", content: "hey" },
+        { role: "assistant", content: [{ type: "text", text: "one" }] },
+        { role: "user", content: "more-edited" },
+        { role: "user", content: "again" },
+      ],
+    }, textTurn("msg_3", "three"), 2);
+    const text3 = await (await turn3).response.text();
+    expect(text3).toContain("\"text\":\"three\"");
+    expect(sdk.state.queries).toHaveLength(2);
+    expect(sdk.state.closes).toBe(1);
+    await viHelper.waitFor(() => expect(sdk.state.prompts).toHaveLength(3));
+    const checkpoint = sdk.state.prompts[2].message.content.find((block) => block.type === "text" && block.text.startsWith("<conversation-checkpoint>"));
+    expect(checkpoint.text).toContain("user: hey");
+    expect(checkpoint.text).toContain("assistant: one");
+    expect(checkpoint.text).toContain("user: more-edited");
   });
 
   it("stops an idle session after five minutes", async () => {

@@ -44,7 +44,7 @@ const entries = new Map();
 function entryFor(key) {
   let entry = entries.get(key);
   if (!entry) {
-    entry = { process: undefined, queue: Promise.resolve() };
+    entry = { process: undefined, queue: Promise.resolve(), transcripts: [] };
     entry.acquire = () => {
       const previous = entry.queue;
       let release;
@@ -155,12 +155,14 @@ function toolResultFor(block) {
 }
 
 function pushUser(process, content) {
+  const uuid = randomUUID();
   process.inputController.enqueue({
     type: "user",
-    uuid: randomUUID(),
+    uuid,
     message: { role: "user", content },
     parent_tool_use_id: null,
   });
+  return uuid;
 }
 
 function deltaFeed(process, delta) {
@@ -226,6 +228,10 @@ function finishProcess(entry, process) {
     const release = process.releaseSlot;
     process.releaseSlot = null;
     release();
+  }
+  if (!process.keepTranscripts && entry.transcripts.length > 0) {
+    const ids = entry.transcripts.splice(0);
+    for (const id of ids) process.sdk.deleteSession(id).catch(() => {});
   }
   fs.rmSync(process.cwd, { recursive: true, force: true });
   process.profile.syncProfileCredentials(process.credentials).catch(() => {});
@@ -306,7 +312,7 @@ function finishTurn(entry, process, parked, assistantHashes) {
     process.turn.finished = true;
     process.turn.messages.length = 0;
   }
-  process.fingerprints.push(...assistantHashes);
+  process.seen.push(...assistantHashes);
   process.lastUsed = Date.now();
   process.profile.syncProfileCredentials(process.credentials).catch(() => {});
   if (!parked && !process.ended) armIdle(entry, process);
@@ -317,7 +323,7 @@ function createState() {
 }
 
 function collectAssistant(process, ctx, state, message) {
-  state.assistantHashes.push(messageFingerprint(rewriteAssistantMessage(message.message, ctx.nameMap)));
+  state.assistantHashes.push({ hash: messageFingerprint(rewriteAssistantMessage(message.message, ctx.nameMap)), uuid: message.uuid });
   const content = Array.isArray(message.message?.content) ? message.message.content : [];
   for (const block of content) {
     if (block?.type === "tool_use" && ctx.nameMap.has(block.name)) {
@@ -453,7 +459,7 @@ function streamTurn(entry, process, ctx) {
   });
 }
 
-async function startProcess(entry, ctx) {
+async function startProcess(entry, ctx, fork = null) {
   const releaseSlot = await acquireSlot(entry, ctx);
   ctx.profile.markClaudeProfileBusy(ctx.connectionId, 1);
   let cwd = null;
@@ -476,6 +482,7 @@ async function startProcess(entry, ctx) {
       proxyUrl: ctx.proxyUrl,
       persist: true,
       credentials: ctx.credentials,
+      fork,
     });
     let inputController;
     const prompt = new ReadableStream({ start(controller) { inputController = controller; } });
@@ -487,11 +494,14 @@ async function startProcess(entry, ctx) {
       inputController,
       pending,
       cwd,
+      sdk: ctx.sdk,
+      sessionId: options.sessionId,
       connectionId: ctx.connectionId,
       credentials: ctx.credentials,
       profile: ctx.profile,
       launch: ctx.launch,
-      fingerprints: [],
+      seen: [],
+      keepTranscripts: false,
       markedBusy: true,
       releaseSlot,
       turn: null,
@@ -502,6 +512,7 @@ async function startProcess(entry, ctx) {
       idleTimer: null,
       lastUsed: Date.now(),
     };
+    entry.transcripts.push(process.sessionId);
     entry.process = process;
     process.pumpDone = (async () => {
       try {
@@ -526,6 +537,10 @@ async function startProcess(entry, ctx) {
     releaseSlot();
     throw error;
   }
+}
+
+function appendSeen(process, deltaHashes, uuid) {
+  for (const hash of deltaHashes) process.seen.push({ hash, uuid: uuid ?? process.seen.at(-1)?.uuid ?? null });
 }
 
 export async function runConversation(ctx) {
@@ -553,25 +568,39 @@ export async function runConversation(ctx) {
       }
     }
     if (process) {
-      const matched = matchSeenPrefix(hashes, process.fingerprints);
-      if (matched === null) {
-        await stopProcess(entry, process);
-        process = undefined;
-      } else {
+      const matched = matchSeenPrefix(hashes, process.seen.map((seen) => seen.hash));
+      if (matched === process.seen.length) {
         const feed = deltaFeed(process, messages.slice(matched));
         if (!feed.ok) {
           await stopProcess(entry, process);
           process = undefined;
         } else {
-          if (feed.userContent.length > 0) pushUser(process, feed.userContent);
-          process.fingerprints.push(...hashes.slice(matched));
+          appendSeen(process, hashes.slice(matched), feed.userContent.length > 0 ? pushUser(process, feed.userContent) : null);
         }
+      } else if (matched > 0 && hashes.length > matched && process.seen[matched - 1].uuid) {
+        const uuids = process.seen.slice(0, matched).map((seen) => seen.uuid);
+        const fork = { resume: process.sessionId, resumeSessionAt: uuids[matched - 1] };
+        process.keepTranscripts = true;
+        await stopProcess(entry, process);
+        const forked = await startProcess(entry, full, fork).catch(() => null);
+        const feed = forked ? deltaFeed(forked, messages.slice(matched)) : null;
+        if (forked && feed.ok) {
+          process = forked;
+          process.seen = hashes.slice(0, matched).map((hash, index) => ({ hash, uuid: uuids[index] }));
+          appendSeen(process, hashes.slice(matched), feed.userContent.length > 0 ? pushUser(process, feed.userContent) : null);
+        } else {
+          if (forked) await stopProcess(entry, forked);
+          process = undefined;
+        }
+      } else {
+        await stopProcess(entry, process);
+        process = undefined;
       }
     }
     if (!process) {
       process = await startProcess(entry, full);
-      process.fingerprints = hashes.slice();
-      pushUser(process, buildPromptContent(ctx.body));
+      const uuid = pushUser(process, buildPromptContent(ctx.body));
+      process.seen = hashes.map((hash) => ({ hash, uuid }));
     }
     beginTurn(process);
     const result = ctx.stream === true
