@@ -1,0 +1,400 @@
+import { beforeAll, describe, expect, it } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
+import { vi } from "#test/vi";
+import { useTempDataDirAtLoad } from "#test/tempDataDir";
+
+useTempDataDirAtLoad("claude-agent-exec-");
+
+const fetchCalls = [];
+globalThis.fetch = vi.fn(async (url) => {
+  fetchCalls.push(String(url));
+  return new Response("event: message_start\ndata: {\"type\":\"message_start\"}\n\n", {
+    headers: { "content-type": "text/event-stream" },
+  });
+});
+
+const sdkState = vi.hoisted(() => ({ sdk: null }));
+vi.mock("@/lib/claudeAgent/loader.js", () => ({
+  loadClaudeAgentSdk: async () => sdkState.sdk,
+}));
+
+let install;
+let executorModule;
+
+function seedInstall() {
+  fs.rmSync(path.join(install.CLAUDE_AGENT_DIR, "node_modules"), { recursive: true, force: true });
+  fs.mkdirSync(install.packageRoot(), { recursive: true });
+  fs.writeFileSync(
+    path.join(install.packageRoot(), "package.json"),
+    JSON.stringify({ name: install.CLAUDE_AGENT_PACKAGE, version: install.CLAUDE_AGENT_VERSION }),
+  );
+  const binary = install.findClaudeBinary({ exists: () => true });
+  fs.mkdirSync(path.dirname(binary), { recursive: true });
+  fs.writeFileSync(binary, "");
+}
+
+function fakeSdk(messages) {
+  const state = { queries: [], mcpServers: [], interrupts: 0, closes: 0 };
+  const sdk = {
+    state,
+    query(params) {
+      state.queries.push(params);
+      let index = 0;
+      return {
+        [Symbol.asyncIterator]() {
+          return {
+            next: async () => (index < messages.length
+              ? { value: messages[index++], done: false }
+              : { value: undefined, done: true }),
+          };
+        },
+        interrupt: async () => { state.interrupts += 1; },
+        close: () => { state.closes += 1; },
+      };
+    },
+    createSdkMcpServer(options) {
+      state.mcpServers.push(options);
+      return { type: "sdk", name: options.name, tools: options.tools };
+    },
+    tool(name, description, inputSchema, handler, extras) {
+      return { name, description, inputSchema, handler, extras };
+    },
+  };
+  return sdk;
+}
+
+const streamEvent = (event) => ({ type: "stream_event", parent_tool_use_id: null, event });
+
+const oauthCredentials = () => ({
+  connectionId: "conn-1",
+  authType: "oauth",
+  accessToken: "sk-ant-oat01-test",
+  refreshToken: "r1",
+});
+
+const requestSignal = new AbortController().signal;
+
+const myTool = { name: "my_tool", description: "d", input_schema: { type: "object", properties: { a: { type: "number" } } } };
+
+async function runAgent(messages, body = {}, { stream = true } = {}) {
+  sdkState.sdk = fakeSdk(messages);
+  const executor = new executorModule.ClaudeAgentExecutor();
+  return executor.execute({
+    model: "claude-sonnet-5",
+    body: { messages: [{ role: "user", content: "hey" }], ...body },
+    stream,
+    credentials: oauthCredentials(),
+    signal: requestSignal,
+  });
+}
+
+const textStream = (id) => [
+  streamEvent({ type: "message_start", message: { id } }),
+  streamEvent({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
+  streamEvent({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "hi" } }),
+  streamEvent({ type: "content_block_stop", index: 0 }),
+  streamEvent({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 2 } }),
+  streamEvent({ type: "message_stop" }),
+  { type: "result", subtype: "success" },
+];
+
+beforeAll(async () => {
+  install = await import("@/lib/claudeAgent/install.js");
+  seedInstall();
+  const db = await import("@/lib/db/index.js");
+  await db.initDb();
+  executorModule = await import("../../open-sse/executors/claude-agent.js");
+});
+
+describe("claude agent executor", () => {
+  it("streams SDK stream events as Claude SSE", async () => {
+    const result = await runAgent(textStream("msg_1"));
+    expect(result.response.status).toBe(200);
+    expect(result.response.headers.get("content-type")).toBe("text/event-stream");
+    const text = await result.response.text();
+    expect(text).toContain("event: message_start");
+    expect(text).toContain("\"text\":\"hi\"");
+    expect(text).toContain("event: message_stop");
+    const state = sdkState.sdk.state;
+    expect(state.interrupts).toBe(1);
+    expect(state.closes).toBe(1);
+  });
+
+  it("captures tool_use with the original name and stops the session", async () => {
+    const result = await runAgent([
+      streamEvent({ type: "message_start", message: { id: "msg_2" } }),
+      streamEvent({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "tu_1", name: "mcp__literouter__my_tool", input: {} } }),
+      streamEvent({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: "{\"a\":1}" } }),
+      streamEvent({ type: "content_block_stop", index: 0 }),
+      streamEvent({ type: "message_delta", delta: { stop_reason: "tool_use" } }),
+      streamEvent({ type: "message_stop" }),
+      { type: "result", subtype: "success" },
+    ], { tools: [myTool] });
+    const text = await result.response.text();
+    expect(text).toContain("\"name\":\"my_tool\"");
+    expect(text).not.toContain("mcp__literouter__my_tool");
+    expect(text).toContain("\"stop_reason\":\"tool_use\"");
+    const state = sdkState.sdk.state;
+    expect(state.interrupts).toBe(1);
+    expect(state.closes).toBe(1);
+    expect(state.mcpServers).toHaveLength(1);
+    expect(state.mcpServers[0].name).toBe("literouter");
+    expect(state.mcpServers[0].tools[0].name).toBe("my_tool");
+    expect(state.mcpServers[0].tools[0].extras.annotations.readOnlyHint).toBe(false);
+    expect(state.mcpServers[0].tools[0].extras.alwaysLoad).toBe(true);
+  });
+
+  it("renders prior turns as a conversation checkpoint", async () => {
+    const result = await runAgent([
+      streamEvent({ type: "message_start", message: { id: "msg_3" } }),
+      streamEvent({ type: "message_stop" }),
+      { type: "result", subtype: "success" },
+    ], {
+      messages: [
+        { role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAA" } }, { type: "text", text: "see attached" }] },
+        { role: "assistant", content: [{ type: "tool_use", id: "tu_9", name: "my_tool", input: { a: 1 } }] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_9", content: "done" }] },
+        { role: "user", content: "latest" },
+      ],
+    });
+    await result.response.text();
+    const params = sdkState.sdk.state.queries[0];
+    const promptMessages = [];
+    for await (const message of params.prompt) promptMessages.push(message);
+    expect(promptMessages).toHaveLength(1);
+    expect(promptMessages[0].message.role).toBe("user");
+    const content = promptMessages[0].message.content;
+    const checkpoint = content.find((block) => block.type === "text" && block.text.startsWith("<conversation-checkpoint>"));
+    expect(checkpoint.text).toContain("user: see attached");
+    expect(checkpoint.text).toContain("<tool_call id=\"tu_9\" name=\"my_tool\">{\"a\":1}</tool_call>");
+    expect(checkpoint.text).toContain("<tool_result id=\"tu_9\">done</tool_result>");
+    expect(content.some((block) => block.type === "image")).toBe(true);
+    expect(content.some((block) => block.type === "text" && block.text === "latest")).toBe(true);
+  });
+
+  it("isolates the Claude Code environment and options", async () => {
+    const result = await runAgent([
+      streamEvent({ type: "message_start", message: { id: "msg_4" } }),
+      streamEvent({ type: "message_stop" }),
+      { type: "result", subtype: "success" },
+    ], {
+      max_tokens: 512,
+      thinking: { type: "enabled", budget_tokens: 1024 },
+      output_config: { effort: "high" },
+      system: [
+        { type: "text", text: "x-anthropic-billing-header: cc_version=1.0;" },
+        { type: "text", text: "be nice" },
+      ],
+      tools: [myTool],
+    });
+    await result.response.text();
+    const options = sdkState.sdk.state.queries[0].options;
+    expect(options.pathToClaudeCodeExecutable).toBe(install.getInstallInfo().claudePath);
+    expect(options.env.CLAUDE_CONFIG_DIR).toBe(path.join(install.CLAUDE_AGENT_DIR, "profiles", "conn-1"));
+    expect(options.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS).toBe("1");
+    expect(options.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1");
+    expect(options.env.DISABLE_AUTO_COMPACT).toBe("1");
+    expect(options.env.CLAUDE_CODE_ENABLE_AWAY_SUMMARY).toBe("0");
+    expect(options.env.ENABLE_TOOL_SEARCH).toBe("false");
+    expect(options.env.CLAUDE_CODE_DISABLE_ADVISOR_TOOL).toBe("1");
+    expect(options.env.CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK).toBe("1");
+    expect(options.env.CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK).toBe("1");
+    expect(options.env.MAX_MCP_OUTPUT_TOKENS).toBe("200000");
+    expect(options.env.ENABLE_CLAUDEAI_MCP_SERVERS).toBe("false");
+    expect(options.env.DISABLE_AUTOUPDATER).toBe("1");
+    expect(options.env.CLAUDE_CODE_ENTRYPOINT).toBe("literouter");
+    expect(options.env.CLAUDE_CODE_SIMPLE).toBeUndefined();
+    expect(options.env.CLAUDE_CODE_EFFORT_LEVEL).toBeUndefined();
+    expect(options.env.MCP_TOOL_TIMEOUT).toBeUndefined();
+    expect(options.env.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(options.env.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
+    expect(options.env.ANTHROPIC_BASE_URL).toBeUndefined();
+    expect(options.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS).toBe("512");
+    expect(options.settingSources).toEqual([]);
+    expect(options.settings).toEqual({ disableAllHooks: true });
+    expect(options.strictMcpConfig).toBe(true);
+    expect(options.skills).toEqual([]);
+    expect(options.tools).toEqual([]);
+    expect(options.permissionMode).toBe("dontAsk");
+    expect(options.allowedTools).toEqual(["mcp__literouter__*"]);
+    expect(options.includePartialMessages).toBe(true);
+    expect(options.persistSession).toBe(false);
+    expect(options.model).toBe("claude-sonnet-5");
+    expect(options.thinking).toEqual({ type: "adaptive", display: "summarized" });
+    expect(options.effort).toBe("high");
+    expect(options.systemPrompt).toEqual({ type: "preset", preset: "claude_code", append: "be nice\n\nYour tools are named mcp__literouter__<name>." });
+    expect(options.cwd.startsWith(path.join(install.CLAUDE_AGENT_DIR, "work"))).toBe(true);
+    await vi.waitFor(() => expect(fs.existsSync(options.cwd)).toBe(false));
+  });
+
+  it("maps a rejected plan limit to 429 with a reset", async () => {
+    const result = await runAgent([
+      { type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: Date.now() + 3_600_000 } },
+    ]);
+    expect(result.response.status).toBe(429);
+    expect(result.response.headers.get("retry-after")).toBeTruthy();
+    expect(result.response.headers.get("anthropic-ratelimit-unified-status")).toBe("rejected");
+
+    const byResultError = await runAgent([
+      { type: "result", subtype: "error_during_execution", is_error: true, errors: ["You've hit your usage limit"] },
+    ]);
+    expect(byResultError.response.status).toBe(429);
+  });
+
+  it("maps an authentication failure to 401", async () => {
+    const result = await runAgent([
+      { type: "assistant", parent_tool_use_id: null, error: "authentication_failed" },
+    ]);
+    expect(result.response.status).toBe(401);
+  });
+
+  it("assembles a Claude message JSON when the client did not request streaming", async () => {
+    const result = await runAgent([
+      { type: "assistant", parent_tool_use_id: null, message: { id: "msg_6", type: "message", role: "assistant", model: "claude-sonnet-5", content: [{ type: "text", text: "hello" }], stop_reason: "end_turn", usage: { input_tokens: 3, output_tokens: 2 } } },
+      { type: "result", subtype: "success" },
+    ], {}, { stream: false });
+    expect(result.response.headers.get("content-type")).toBe("application/json");
+    const message = await result.response.json();
+    expect(message.type).toBe("message");
+    expect(message.content[0].text).toBe("hello");
+    expect(message.stop_reason).toBe("end_turn");
+    expect(message.usage.output_tokens).toBe(2);
+  });
+
+  it("stops a non-stream run at a tool_use message", async () => {
+    const result = await runAgent([
+      { type: "assistant", parent_tool_use_id: null, message: { id: "msg_7", type: "message", role: "assistant", model: "claude-sonnet-5", content: [{ type: "tool_use", id: "tu_2", name: "mcp__literouter__my_tool", input: { a: 1 } }], stop_reason: "tool_use", usage: {} } },
+      { type: "result", subtype: "success" },
+    ], { tools: [myTool] }, { stream: false });
+    const message = await result.response.json();
+    expect(message.content[0].name).toBe("my_tool");
+    expect(message.stop_reason).toBe("tool_use");
+    expect(sdkState.sdk.state.interrupts).toBe(1);
+  });
+
+  it("caps concurrent Claude Code runs per connection", async () => {
+    let releaseGate;
+    const gate = new Promise((resolve) => { releaseGate = resolve; });
+    const state = { queries: [] };
+    sdkState.sdk = {
+      state,
+      query(params) {
+        state.queries.push(params);
+        let gated = false;
+        return {
+          [Symbol.asyncIterator]() {
+            return {
+              next: async () => {
+                if (!gated) {
+                  gated = true;
+                  await gate;
+                  return { value: streamEvent({ type: "message_start", message: { id: "m" } }), done: false };
+                }
+                return { value: { type: "result", subtype: "success" }, done: false };
+              },
+            };
+          },
+          interrupt: async () => {},
+          close: () => {},
+        };
+      },
+      createSdkMcpServer: (options) => ({ type: "sdk", name: options.name }),
+      tool: (name) => ({ name }),
+    };
+    const executor = new executorModule.ClaudeAgentExecutor();
+    const run = () => executor.execute({
+      model: "claude-sonnet-5",
+      body: { messages: [{ role: "user", content: "hey" }] },
+      stream: true,
+      credentials: oauthCredentials(),
+      signal: requestSignal,
+    });
+    const runs = Array.from({ length: 5 }, run);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(state.queries).toHaveLength(4);
+    releaseGate();
+    const results = await Promise.all(runs);
+    expect(state.queries).toHaveLength(5);
+    for (const result of results) await result.response.text();
+  });
+
+  it("routes API-key claude connections to the direct executor", async () => {
+    fetchCalls.length = 0;
+    sdkState.sdk = fakeSdk([]);
+    const dispatch = new executorModule.ClaudeDispatchExecutor();
+    const result = await dispatch.execute({
+      model: "claude-sonnet-5",
+      body: { model: "claude-sonnet-5", messages: [{ role: "user", content: "ping" }], stream: true },
+      stream: true,
+      credentials: { connectionId: "conn-2", authType: "apikey", apiKey: "sk-ant-api01-test" },
+      signal: requestSignal,
+    });
+    expect(result.response.status).toBe(200);
+    expect(fetchCalls.length).toBeGreaterThan(0);
+    expect(sdkState.sdk.state.queries).toHaveLength(0);
+  });
+
+  it("routes OAuth claude connections through the Claude Agent SDK", async () => {
+    sdkState.sdk = fakeSdk([
+      streamEvent({ type: "message_start", message: { id: "msg_8" } }),
+      streamEvent({ type: "message_stop" }),
+      { type: "result", subtype: "success" },
+    ]);
+    const dispatch = new executorModule.ClaudeDispatchExecutor();
+    const result = await dispatch.execute({
+      model: "claude-sonnet-5",
+      body: { messages: [{ role: "user", content: "hey" }] },
+      stream: true,
+      credentials: oauthCredentials(),
+      signal: requestSignal,
+    });
+    expect(result.response.status).toBe(200);
+    expect(sdkState.sdk.state.queries).toHaveLength(1);
+    await result.response.text();
+  });
+
+  it("serves the OAuth request without the billing header or decoy tools", async () => {
+    const result = await runAgent([
+      streamEvent({ type: "message_start", message: { id: "msg_9" } }),
+      streamEvent({ type: "message_stop" }),
+      { type: "result", subtype: "success" },
+    ], {
+      system: [{ type: "text", text: "x-anthropic-billing-header: cc_version=1.0;" }],
+      tools: [myTool],
+    });
+    await result.response.text();
+    const options = sdkState.sdk.state.queries[0].options;
+    expect(options.systemPrompt.append).toBe("Your tools are named mcp__literouter__<name>.");
+    expect(options.systemPrompt.append).not.toContain("x-anthropic-billing-header");
+    const toolNames = sdkState.sdk.state.mcpServers[0].tools.map((tool) => tool.name);
+    expect(toolNames).toEqual(["my_tool"]);
+  });
+
+  it("no longer cloaks OAuth claude tool names", async () => {
+    const { translateRequest } = await import("../../open-sse/translator/index.js");
+    const translated = translateRequest(
+      "claude", "claude", "claude-sonnet-5",
+      { messages: [{ role: "user", content: "hey" }], tools: [{ name: "my_tool", description: "d", input_schema: { type: "object", properties: {} } }] },
+      true,
+      oauthCredentials(),
+      "claude",
+    );
+    expect(translated.tools.map((tool) => tool.name)).toEqual(["my_tool"]);
+    expect(translated._toolNameMap).toBeUndefined();
+  });
+
+  it("rejects an aborted request before starting a run", async () => {
+    sdkState.sdk = fakeSdk([]);
+    const controller = new AbortController();
+    controller.abort();
+    const executor = new executorModule.ClaudeAgentExecutor();
+    await expect(executor.execute({
+      model: "claude-sonnet-5",
+      body: { messages: [{ role: "user", content: "hey" }] },
+      stream: true,
+      credentials: oauthCredentials(),
+      signal: controller.signal,
+    })).rejects.toThrow("Request aborted");
+  });
+});
