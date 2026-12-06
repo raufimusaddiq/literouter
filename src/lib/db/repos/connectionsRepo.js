@@ -429,8 +429,14 @@ export async function deleteProviderConnection(id) {
 export async function deleteProviderConnectionsByProvider(providerId) {
   const db = await getAdapter();
   const before = db.get(`SELECT COUNT(*) AS n FROM providerConnections WHERE provider = ?`, [providerId]);
+  const claudeIds = providerId === "claude"
+    ? db.all(`SELECT id FROM providerConnections WHERE provider = ?`, [providerId]).map((row) => row.id)
+    : [];
   db.run(`DELETE FROM providerConnections WHERE provider = ?`, [providerId]);
-  if (before?.n) await invalidateConnectionCacheEverywhere();
+  if (before?.n) {
+    for (const id of claudeIds) removeClaudeProfile(id);
+    await invalidateConnectionCacheEverywhere();
+  }
   return before?.n || 0;
 }
 

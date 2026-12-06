@@ -113,11 +113,53 @@ export async function syncProfileCredentials(connection) {
   return toSyncedCredentials(oauth);
 }
 
-export async function refreshClaudeViaProfile(connection) {
+export function writeProfileCredentials(connectionId, refreshed) {
+  const file = path.join(profileDir(connectionId), ".credentials.json");
+  const data = readJson(file);
+  if (!data?.claudeAiOauth) return;
+  const oauth = data.claudeAiOauth;
+  if (refreshed.accessToken) oauth.accessToken = refreshed.accessToken;
+  if (refreshed.refreshToken) oauth.refreshToken = refreshed.refreshToken;
+  const expiresAtMs = Number.isFinite(Date.parse(refreshed.expiresAt || ""))
+    ? Date.parse(refreshed.expiresAt)
+    : refreshed.expiresIn
+      ? Date.now() + refreshed.expiresIn * 1000
+      : null;
+  if (expiresAtMs) oauth.expiresAt = expiresAtMs;
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n");
+  fs.chmodSync(tmp, 0o600);
+  fs.renameSync(tmp, file);
+}
+
+function tokenNeedsRefresh(credentials) {
+  const ms = Date.parse(credentials?.expiresAt || "");
+  return !Number.isFinite(ms) || ms <= Date.now();
+}
+
+const profileBusyCounts = new Map();
+
+export function markClaudeProfileBusy(connectionId, delta) {
+  const id = String(connectionId);
+  const next = (profileBusyCounts.get(id) || 0) + delta;
+  if (next > 0) profileBusyCounts.set(id, next);
+  else profileBusyCounts.delete(id);
+}
+
+export function isClaudeProfileBusy(connectionId) {
+  return (profileBusyCounts.get(String(connectionId)) || 0) > 0;
+}
+
+export async function refreshClaudeToken(connection, networkRefresh) {
   const id = connectionIdOf(connection);
-  if (!id || !connection?.refreshToken) return null;
+  if (!id || !connection?.refreshToken) return networkRefresh ? networkRefresh() : null;
   await ensureClaudeProfile(connection);
-  return syncProfileCredentials(connection);
+  const synced = await syncProfileCredentials(connection);
+  if (synced && !tokenNeedsRefresh(synced)) return synced;
+  if (isClaudeProfileBusy(id)) return synced || null;
+  const result = await networkRefresh?.();
+  if (result) writeProfileCredentials(id, result);
+  return result || synced || null;
 }
 
 export function removeClaudeProfile(connectionId) {

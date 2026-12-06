@@ -131,12 +131,8 @@ const REFRESH_HANDLERS = {
   "gemini-cli": (c, log) => refreshGoogleToken(c.refreshToken, PROVIDERS["gemini-cli"].clientId, PROVIDERS["gemini-cli"].clientSecret, log),
   antigravity: (c, log) => refreshGoogleToken(c.refreshToken, PROVIDERS.antigravity.clientId, PROVIDERS.antigravity.clientSecret, log),
   claude: async (c, log) => {
-    if (c.connectionId || c.id) {
-      const { refreshClaudeViaProfile } = await import("../../src/lib/claudeAgent/profile.js");
-      const synced = await refreshClaudeViaProfile(c);
-      if (synced) return synced;
-    }
-    return refreshClaudeOAuthToken(c.refreshToken, log);
+    const { refreshClaudeToken } = await import("../../src/lib/claudeAgent/profile.js");
+    return refreshClaudeToken(c, () => refreshClaudeOAuthToken(c.refreshToken, log));
   },
   codex: (c, log) => refreshCodexToken(c.refreshToken, log),
   iflow: (c, log) => refreshIflowToken(c.refreshToken, log),

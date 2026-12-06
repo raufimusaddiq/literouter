@@ -112,7 +112,7 @@ describe("claude agent profile", () => {
     expect(stored.expiresIn).toBeGreaterThan(3500);
   });
 
-  it("claude refresh skips the network when a profile exists", async () => {
+  it("claude refresh skips the network when a profile exists and its token is fresh", async () => {
     const originalFetch = globalThis.fetch;
     let fetchCalls = 0;
     globalThis.fetch = (...args) => {
@@ -120,18 +120,19 @@ describe("claude agent profile", () => {
       return originalFetch(...args);
     };
     try {
+      const expiresAt = new Date(Date.now() + 3600 * 1000).toISOString();
       const creds = await profile.ensureClaudeProfile({
         id: "net-skip",
         provider: "claude",
         authType: "oauth",
         accessToken: "a1",
         refreshToken: "r1",
-        expiresAt: "2026-12-06T00:00:00.000Z",
+        expiresAt,
       });
       expect(fs.existsSync(credentialsFile(creds))).toBe(true);
 
       const { getAccessToken } = await import("open-sse/services/tokenRefresh.js");
-      const result = await getAccessToken("claude", { connectionId: "net-skip", refreshToken: "r1", accessToken: "a1" });
+      const result = await getAccessToken("claude", { connectionId: "net-skip", refreshToken: "r1", accessToken: "a1", expiresAt });
 
       expect(fetchCalls).toBe(0);
       expect(result.accessToken).toBe("a1");
@@ -141,14 +142,65 @@ describe("claude agent profile", () => {
     }
   });
 
-  it("deleting a claude connection removes its profile folder", async () => {
-    const conn = await createConnection("delete-me");
-    const dir = profile.profileDir(conn.id);
+  it("network refresh for a profiled connection writes the new tokens back", async () => {
+    const conn = {
+      id: "write-back",
+      provider: "claude",
+      authType: "oauth",
+      accessToken: "a1",
+      refreshToken: "r1",
+      expiresAt: "2026-11-01T00:00:00.000Z",
+    };
     await profile.ensureClaudeProfile(conn);
-    expect(fs.existsSync(dir)).toBe(true);
 
-    await db.deleteProviderConnection(conn.id);
+    const result = await profile.refreshClaudeToken(conn, async () => ({ accessToken: "a2", refreshToken: "r2", expiresIn: 3600 }));
+    expect(result.refreshToken).toBe("r2");
 
-    expect(fs.existsSync(dir)).toBe(false);
+    const oauth = profile.readProfileCredentials(conn.id);
+    expect(oauth.accessToken).toBe("a2");
+    expect(oauth.refreshToken).toBe("r2");
+    expect(oauth.expiresAt).toBeGreaterThan(Date.now());
+  });
+
+  it("skips the network refresh while the profile is busy", async () => {
+    const conn = {
+      id: "busy-1",
+      provider: "claude",
+      authType: "oauth",
+      accessToken: "a1",
+      refreshToken: "r1",
+      expiresAt: "2026-11-01T00:00:00.000Z",
+    };
+    await profile.ensureClaudeProfile(conn);
+    profile.markClaudeProfileBusy(conn.id, 1);
+    expect(profile.isClaudeProfileBusy(conn.id)).toBe(true);
+
+    let networkCalls = 0;
+    const result = await profile.refreshClaudeToken(conn, async () => {
+      networkCalls += 1;
+      return { accessToken: "a2", refreshToken: "r2" };
+    });
+
+    expect(networkCalls).toBe(0);
+    expect(result.refreshToken).toBe("r1");
+
+    profile.markClaudeProfileBusy(conn.id, -1);
+    expect(profile.isClaudeProfileBusy(conn.id)).toBe(false);
+  });
+
+  it("deleting claude connections removes their profile folders", async () => {
+    const single = await createConnection("delete-me");
+    const bulk = await createConnection("delete-bulk");
+    const singleDir = profile.profileDir(single.id);
+    const bulkDir = profile.profileDir(bulk.id);
+    await profile.ensureClaudeProfile(single);
+    await profile.ensureClaudeProfile(bulk);
+    expect(fs.existsSync(singleDir)).toBe(true);
+
+    await db.deleteProviderConnection(single.id);
+    expect(fs.existsSync(singleDir)).toBe(false);
+
+    await db.deleteProviderConnectionsByProvider("claude");
+    expect(fs.existsSync(bulkDir)).toBe(false);
   });
 });
