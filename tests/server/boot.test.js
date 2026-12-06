@@ -29,6 +29,7 @@ describe("runBootOnce", () => {
     expect(calls.kenariSync).toHaveBeenCalledTimes(1);
     expect(calls.bootstrap).toHaveBeenCalledTimes(1);
     expect(calls.outboundProxy).toHaveBeenCalledTimes(1);
+    expect(calls.claudeAgent).toHaveBeenCalledTimes(1);
   });
 
   it("a failing step does not prevent the others, and is logged", async () => {

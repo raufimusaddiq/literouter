@@ -9,6 +9,7 @@ export function mockBootCollaborators() {
     kenariSync: vi.fn(),
     bootstrap: vi.fn(),
     outboundProxy: vi.fn(),
+    claudeAgent: vi.fn(),
   };
   vi.mock("@/lib/auth/apiKeySecretWarning", () => ({ warnIfWeakApiKeySecret: (...a) => calls.warn(...a) }));
   vi.mock("@/lib/consoleLogBuffer", () => ({ initConsoleLogCapture: (...a) => calls.consoleCapture(...a) }));
@@ -29,5 +30,8 @@ export function mockBootCollaborators() {
     calls.outboundProxy();
     return { default: () => {}, ensureOutboundProxyInitialized: () => {} };
   });
+  vi.mock("@/lib/claudeAgent/install.js", () => ({
+    ensureClaudeAgentInstalledForConnections: (...a) => calls.claudeAgent(...a),
+  }));
   return calls;
 }
