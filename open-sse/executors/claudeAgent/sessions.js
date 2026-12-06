@@ -7,6 +7,7 @@ import { throwIfAborted } from "../../utils/requestTimeouts.js";
 import { acquireRunSlot, beginRun, canStartRun, endRun } from "./runSlots.js";
 import {
   authResponse,
+  attachmentNotice,
   buildOptions,
   buildPromptContent,
   buildToolNameMap,
@@ -19,6 +20,7 @@ import {
   rewriteAssistantMessage,
   rewriteEventNames,
   sseFrame,
+  ATTACHMENT_NOTICE,
 } from "./shared.js";
 
 const IDLE_MS = 5 * 60_000;
@@ -70,6 +72,7 @@ export function resolveConversationId(credentials, body, connectionId) {
 
 function createPendingTools() {
   const calls = new Map();
+  const replacements = new Map();
   let hookId = null;
   function call(id) {
     let entry = calls.get(id);
@@ -94,12 +97,21 @@ function createPendingTools() {
       entry.promise.then(() => { calls.delete(id); });
       return entry.promise;
     },
-    resolve: (id, result) => { call(id).resolve(result); },
+    resolve: (id, result) => {
+      if (result.replacement) replacements.set(id, result.replacement);
+      call(id).resolve(result.mcp);
+    },
+    after: (id) => {
+      const replacement = replacements.get(id);
+      replacements.delete(id);
+      return replacement;
+    },
     clear: () => {
       for (const entry of calls.values()) {
         entry.resolve({ isError: true, content: [{ type: "text", text: "Cancelled by user." }] });
       }
       calls.clear();
+      replacements.clear();
       hookId = null;
     },
   };
@@ -109,12 +121,35 @@ function toolResultFor(block) {
   const raw = typeof block.content === "string"
     ? [{ type: "text", text: block.content }]
     : Array.isArray(block.content) ? block.content : [];
-  const content = raw.map((item) => (
-    item?.type === "image" && item.source?.type === "base64"
-      ? { type: "image", data: item.source.data, mimeType: item.source.media_type }
-      : item
-  ));
-  return { content, isError: block.is_error === true };
+  const content = [];
+  const replacement = [];
+  let attachment = false;
+  for (const item of raw) {
+    if (item?.type === "text") {
+      content.push(item);
+      replacement.push(item);
+      continue;
+    }
+    const notice = attachmentNotice(item);
+    if (notice) {
+      const noticeBlock = { type: "text", text: notice };
+      content.push(noticeBlock);
+      replacement.push(noticeBlock);
+      continue;
+    }
+    if (item?.type === "image" && item.source?.type === "base64") {
+      content.push({ type: "image", data: item.source.data, mimeType: item.source.media_type });
+      replacement.push(item);
+      continue;
+    }
+    attachment = true;
+    replacement.push(item);
+  }
+  if (attachment) {
+    content.push({ type: "text", text: ATTACHMENT_NOTICE });
+    replacement.push({ type: "text", text: ATTACHMENT_NOTICE });
+  }
+  return { mcp: { content, isError: block.is_error === true }, replacement: attachment ? replacement : undefined };
 }
 
 function pushUser(process, content) {

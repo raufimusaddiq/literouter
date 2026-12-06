@@ -60,7 +60,14 @@ function fakeSdk(messages, { hangAtEnd = false } = {}) {
       return { type: "sdk", name: options.name, tools: options.tools };
     },
     tool(name, description, inputSchema, handler, extras) {
-      return { name, description, inputSchema, handler, extras };
+      return {
+        name,
+        description,
+        inputSchema,
+        handler,
+        extras,
+        _meta: extras?.alwaysLoad ? { "anthropic/alwaysLoad": true } : undefined,
+      };
     },
   };
   return sdk;
@@ -147,6 +154,8 @@ describe("claude agent executor", () => {
     expect(state.mcpServers[0].tools[0].name).toBe("my_tool");
     expect(state.mcpServers[0].tools[0].extras.annotations.readOnlyHint).toBe(false);
     expect(state.mcpServers[0].tools[0].extras.alwaysLoad).toBe(true);
+    expect(state.mcpServers[0].tools[0]._meta["anthropic/alwaysLoad"]).toBe(true);
+    expect(state.mcpServers[0].tools[0]._meta["anthropic/maxResultSizeChars"]).toBe(500_000);
   });
 
   it("closes the stream at message_stop after a tool_use even when the session never ends", async () => {
@@ -196,6 +205,51 @@ describe("claude agent executor", () => {
     expect(checkpoint.text).toContain("<tool_result id=\"tu_9\" is_error=\"true\">done</tool_result>");
     expect(content.some((block) => block.type === "image")).toBe(true);
     expect(content.some((block) => block.type === "text" && block.text === "latest")).toBe(true);
+  });
+
+  it("passes documents from prior tool results through the checkpoint as document blocks", async () => {
+    const result = await runAgent([
+      streamEvent({ type: "message_start", message: { id: "msg_d" } }),
+      streamEvent({ type: "message_stop" }),
+      { type: "result", subtype: "success" },
+    ], {
+      messages: [
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_d", content: [
+          { type: "text", text: "doc" },
+          { type: "document", source: { type: "base64", media_type: "application/pdf", data: "PDF" } },
+        ] }] },
+        { role: "user", content: "latest" },
+      ],
+    });
+    await result.response.text();
+    const promptMessages = [];
+    for await (const message of sdkState.sdk.state.queries[0].prompt) promptMessages.push(message);
+    const content = promptMessages[0].message.content;
+    expect(content.some((block) => block.type === "document" && block.source.data === "PDF")).toBe(true);
+    expect(content.some((block) => block.type === "text" && block.text === "latest")).toBe(true);
+  });
+
+  it("replaces oversized checkpoint media with a size notice", async () => {
+    const result = await runAgent([
+      streamEvent({ type: "message_start", message: { id: "msg_o" } }),
+      streamEvent({ type: "message_stop" }),
+      { type: "result", subtype: "success" },
+    ], {
+      messages: [
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_o", content: [
+          { type: "image", source: { type: "base64", media_type: "image/png", data: "A".repeat(8_000_000) } },
+          { type: "document", source: { type: "base64", media_type: "application/pdf", data: "B".repeat(45_000_000) } },
+        ] }] },
+        { role: "user", content: "latest" },
+      ],
+    });
+    await result.response.text();
+    const promptMessages = [];
+    for await (const message of sdkState.sdk.state.queries[0].prompt) promptMessages.push(message);
+    const content = promptMessages[0].message.content;
+    expect(content).toContainEqual({ type: "text", text: "[image omitted: 5.7 MB exceeds the 5 MB limit]" });
+    expect(content).toContainEqual({ type: "text", text: "[document omitted: 32.2 MB exceeds the 32 MB limit]" });
+    expect(content.some((block) => block.type === "image" || block.type === "document")).toBe(false);
   });
 
   it("isolates the Claude Code environment and options", async () => {

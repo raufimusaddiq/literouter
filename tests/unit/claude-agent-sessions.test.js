@@ -73,7 +73,14 @@ function controllableSdk() {
       return session;
     },
     createSdkMcpServer: (options) => ({ type: "sdk", name: options.name, tools: options.tools }),
-    tool: (name, description, inputSchema, handler, extras) => ({ name, description, inputSchema, handler, extras }),
+    tool: (name, description, inputSchema, handler, extras) => ({
+      name,
+      description,
+      inputSchema,
+      handler,
+      extras,
+      _meta: extras?.alwaysLoad ? { "anthropic/alwaysLoad": true } : undefined,
+    }),
   };
   return sdk;
 }
@@ -132,6 +139,13 @@ const toolUseTurn = (id) => [
   streamEvent({ type: "message_delta", delta: { stop_reason: "tool_use" } }),
   streamEvent({ type: "message_stop" }),
 ];
+
+const BIG_IMAGE = { type: "image", source: { type: "base64", media_type: "image/png", data: "A".repeat(8_000_000) } };
+const BIG_PDF = { type: "document", source: { type: "base64", media_type: "application/pdf", data: "B".repeat(45_000_000) } };
+const SMALL_PDF = { type: "document", source: { type: "base64", media_type: "application/pdf", data: "PDF" } };
+const IMAGE_NOTICE = "[image omitted: 5.7 MB exceeds the 5 MB limit]";
+const DOCUMENT_NOTICE = "[document omitted: 32.2 MB exceeds the 32 MB limit]";
+const ATTACHMENT = "Attached document or image follows.";
 
 function setup() {
   const sdk = controllableSdk();
@@ -377,6 +391,100 @@ describe("claude agent sessions", () => {
       content: [{ type: "text", text: "done2" }, { type: "image", data: "AAA", mimeType: "image/png" }],
       isError: false,
     });
+  });
+
+  it("delivers image and document tool results through the MCP result and the PostToolUse hook", async () => {
+    const { sdk, startTurn } = setup();
+    const turn1 = await startTurn({ messages: [{ role: "user", content: "hey" }], tools: [myTool] }, toolUseTurn("tu_1"));
+    await (await turn1).response.text();
+    const query = sdk.state.queries[0];
+    const tool = query.options.mcpServers.literouter.tools[0];
+    await query.options.hooks.PreToolUse[0].hooks[0]({ hook_event_name: "PreToolUse", tool_use_id: "tu_1", tool_name: "my_tool" });
+    const handlerPromise = tool.handler();
+
+    const document = { type: "document", source: { type: "base64", media_type: "application/pdf", data: "PDF" } };
+    const urlImage = { type: "image", source: { type: "url", url: "https://x.test/y.png" } };
+    const turn2 = await startTurn({
+      messages: [
+        { role: "user", content: "hey" },
+        { role: "assistant", content: [{ type: "tool_use", id: "tu_1", name: "my_tool", input: {} }] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", is_error: true, content: [
+          { type: "text", text: "see" },
+          { type: "image", source: { type: "base64", media_type: "image/png", data: "AAA" } },
+          urlImage,
+          document,
+        ] }] },
+      ],
+      tools: [myTool],
+    }, textTurn("msg_2", "hi"));
+    await (await turn2).response.text();
+    expect(await handlerPromise).toEqual({
+      content: [
+        { type: "text", text: "see" },
+        { type: "image", data: "AAA", mimeType: "image/png" },
+        { type: "text", text: "Attached document or image follows." },
+      ],
+      isError: true,
+    });
+    const hookOut = await query.options.hooks.PostToolUse[0].hooks[0]({ hook_event_name: "PostToolUse", tool_use_id: "tu_1" });
+    expect(hookOut.hookSpecificOutput.updatedMCPToolOutput).toEqual([
+      { type: "text", text: "see" },
+      { type: "image", source: { type: "base64", media_type: "image/png", data: "AAA" } },
+      urlImage,
+      document,
+      { type: "text", text: "Attached document or image follows." },
+    ]);
+    expect(await query.options.hooks.PostToolUse[0].hooks[0]({ hook_event_name: "PostToolUse", tool_use_id: "tu_1" })).toEqual({});
+  });
+
+  it.each([
+    {
+      title: "oversized image and document results become size notices",
+      result: [BIG_IMAGE, BIG_PDF],
+      mcp: [
+        { type: "text", text: IMAGE_NOTICE },
+        { type: "text", text: DOCUMENT_NOTICE },
+      ],
+      replacement: undefined,
+    },
+    {
+      title: "an oversized binary mixed with a document keeps every block and notice in the replacement",
+      result: [BIG_IMAGE, SMALL_PDF],
+      mcp: [
+        { type: "text", text: IMAGE_NOTICE },
+        { type: "text", text: ATTACHMENT },
+      ],
+      replacement: [
+        { type: "text", text: IMAGE_NOTICE },
+        SMALL_PDF,
+        { type: "text", text: ATTACHMENT },
+      ],
+    },
+  ])("$title", async (_case) => {
+    const { sdk, startTurn } = setup();
+    const turn1 = await startTurn({ messages: [{ role: "user", content: "hey" }], tools: [myTool] }, toolUseTurn("tu_1"));
+    await (await turn1).response.text();
+    const query = sdk.state.queries[0];
+    const tool = query.options.mcpServers.literouter.tools[0];
+    await query.options.hooks.PreToolUse[0].hooks[0]({ hook_event_name: "PreToolUse", tool_use_id: "tu_1", tool_name: "my_tool" });
+    const handlerPromise = tool.handler();
+
+    const turn2 = await startTurn({
+      messages: [
+        { role: "user", content: "hey" },
+        { role: "assistant", content: [{ type: "tool_use", id: "tu_1", name: "my_tool", input: {} }] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", content: _case.result }] },
+      ],
+      tools: [myTool],
+    }, textTurn("msg_2", "hi"));
+    await (await turn2).response.text();
+    expect(await handlerPromise).toEqual({ content: _case.mcp, isError: false });
+    const hookOut = await query.options.hooks.PostToolUse[0].hooks[0]({ hook_event_name: "PostToolUse", tool_use_id: "tu_1" });
+    expect(hookOut).toEqual(
+      _case.replacement
+        ? { hookSpecificOutput: { hookEventName: "PostToolUse", updatedMCPToolOutput: _case.replacement } }
+        : {},
+    );
   });
 
   it("queues a concurrent request on the same conversation instead of interleaving", async () => {

@@ -22,3 +22,6 @@ export const BLOCKED_HOSTS = new Set([
 
 export const MAX_REMOTE_IMAGES_PER_REQUEST = 20;
 export const MAX_TOTAL_IMAGE_BYTES = 50 * 1024 * 1024;
+
+export const ANTHROPIC_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+export const ANTHROPIC_DOCUMENT_MAX_BYTES = 32 * 1024 * 1024;
