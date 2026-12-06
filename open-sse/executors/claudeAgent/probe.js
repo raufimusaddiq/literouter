@@ -8,6 +8,7 @@ import { resolveProxyUrl, proxyIntended } from "../../utils/proxyFetch.js";
 import { acquireRunSlot, canStartRun } from "./runSlots.js";
 import { buildOptions, closeSession } from "./shared.js";
 import {
+  CLAUDE_CATALOG_TTL_MS,
   isClaudeCatalogFresh,
   mergeClaudeCatalogModels,
   normalizeInitModels,
@@ -119,6 +120,7 @@ export async function probeClaudeModels(connection, { force = false } = {}) {
   try {
     release = await acquireRunSlot(connectionId, controller.signal);
   } catch {
+    clearTimeout(timer);
     return saved ? { ...saved, probeSkipped: "busy" } : null;
   }
   profile.markClaudeProfileBusy(connectionId, 1);
