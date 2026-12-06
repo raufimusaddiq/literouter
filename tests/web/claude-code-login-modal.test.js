@@ -63,10 +63,9 @@ const mountModal = async (props = {}, settle = true) => {
 const buttonWith = (container, text) =>
   [...container.querySelectorAll("button")].find((b) => b.textContent.includes(text));
 
-const setValue = (input, value) => {
-  input.value = value;
-  input.dispatchEvent(new Event("input", { bubbles: true }));
-  input.dispatchEvent(new Event("change", { bubbles: true }));
+const reactPropsOf = (node) => {
+  const key = Object.keys(node).find((k) => k.startsWith("__reactProps"));
+  return key ? node[key] : null;
 };
 
 const installedRuntime = () => jsonResponse({ installed: true, installing: false, logTail: "" });
@@ -118,12 +117,12 @@ describe("ClaudeCodeLoginModal", () => {
     await flush();
 
     const input = container.querySelector("input");
-    await act(async () => { setValue(input, "abc123"); });
+    input.value = "abc123";
+    await act(async () => { reactPropsOf(input).onChange({ target: { value: "abc123" } }); });
     expect(input.value).toBe("abc123");
     expect(buttonWith(container, "Send code").disabled).toBe(false);
-    await act(async () => {
-      container.querySelector("form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-    });
+    const form = container.querySelector("form");
+    await act(async () => { reactPropsOf(form).onSubmit({ preventDefault() {} }); });
     await flush();
 
     expect(posts).toEqual([{ connectionId: "c-1", code: "abc123" }]);
