@@ -4,6 +4,7 @@ const STEPS = [
   ["catalog source", async () => (await import("open-sse/providers/catalogOverride.js")).installCatalogSource()],
   ["model catalog sync", async () => (await import("@/lib/modelCatalog/sync.js")).startModelCatalogSync()],
   ["kenari catalog sync", async () => (await import("@/lib/modelCatalog/kenariSync.js")).startKenariCatalogSync()],
+  ["claude agent install", async () => (await import("@/lib/claudeAgent/install.js")).ensureClaudeAgentInstalledForConnections()],
   ["outbound proxy", async () => import("@/lib/network/initOutboundProxy")],
   ["bootstrap services", async () => import("@/shared/services/bootstrap.js")],
 ];

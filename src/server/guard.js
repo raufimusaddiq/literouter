@@ -50,6 +50,7 @@ const LOCAL_ONLY_PATHS = [
   "/api/headroom/restart",
   "/api/pxpipe/install",
   "/api/pxpipe/start",
+  "/api/claude-agent/install",
 ];
 
 const LOCAL_ONLY_MUTATING_PATHS = ["/api/headroom/extras"];

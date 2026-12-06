@@ -1,5 +1,6 @@
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
+import { ensureClaudeAgentInstalled, isClaudeOAuthConnection } from "@/lib/claudeAgent/install.js";
 
 const OPTIONAL_FIELDS = [
   "displayName", "email", "globalPriority", "defaultModel",
@@ -344,6 +345,7 @@ export async function createProviderConnection(data) {
   });
 
   if (result) await invalidateConnectionCacheEverywhere();
+  if (result && isClaudeOAuthConnection(result)) ensureClaudeAgentInstalled();
   return result;
 }
 
@@ -371,6 +373,7 @@ export async function updateProviderConnection(id, data) {
   }
   if (!result) invalidateConnectionCache();
   if (result) await invalidateConnectionCacheEverywhere({ localDone: !reorders });
+  if (result && isClaudeOAuthConnection(result)) ensureClaudeAgentInstalled();
   return result;
 }
 
