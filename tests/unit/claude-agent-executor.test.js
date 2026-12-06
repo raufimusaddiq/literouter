@@ -60,7 +60,14 @@ function fakeSdk(messages, { hangAtEnd = false } = {}) {
       return { type: "sdk", name: options.name, tools: options.tools };
     },
     tool(name, description, inputSchema, handler, extras) {
-      return { name, description, inputSchema, handler, extras };
+      return {
+        name,
+        description,
+        inputSchema,
+        handler,
+        extras,
+        _meta: extras?.alwaysLoad ? { "anthropic/alwaysLoad": true } : undefined,
+      };
     },
   };
   return sdk;
@@ -147,6 +154,7 @@ describe("claude agent executor", () => {
     expect(state.mcpServers[0].tools[0].name).toBe("my_tool");
     expect(state.mcpServers[0].tools[0].extras.annotations.readOnlyHint).toBe(false);
     expect(state.mcpServers[0].tools[0].extras.alwaysLoad).toBe(true);
+    expect(state.mcpServers[0].tools[0]._meta["anthropic/alwaysLoad"]).toBe(true);
     expect(state.mcpServers[0].tools[0]._meta["anthropic/maxResultSizeChars"]).toBe(500_000);
   });
 
@@ -230,7 +238,7 @@ describe("claude agent executor", () => {
       messages: [
         { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_o", content: [
           { type: "image", source: { type: "base64", media_type: "image/png", data: "A".repeat(8_000_000) } },
-          { type: "document", source: { type: "base64", media_type: "application/pdf", data: "B".repeat(44_000_000) } },
+          { type: "document", source: { type: "base64", media_type: "application/pdf", data: "B".repeat(45_000_000) } },
         ] }] },
         { role: "user", content: "latest" },
       ],
@@ -239,8 +247,8 @@ describe("claude agent executor", () => {
     const promptMessages = [];
     for await (const message of sdkState.sdk.state.queries[0].prompt) promptMessages.push(message);
     const content = promptMessages[0].message.content;
-    expect(content).toContainEqual({ type: "text", text: "[image omitted: 6 MB exceeds the 5 MB limit]" });
-    expect(content).toContainEqual({ type: "text", text: "[document omitted: 33 MB exceeds the 32 MB limit]" });
+    expect(content).toContainEqual({ type: "text", text: "[image omitted: 5.7 MB exceeds the 5 MB limit]" });
+    expect(content).toContainEqual({ type: "text", text: "[document omitted: 32.2 MB exceeds the 32 MB limit]" });
     expect(content.some((block) => block.type === "image" || block.type === "document")).toBe(false);
   });
 

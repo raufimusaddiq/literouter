@@ -154,6 +154,3 @@ export const SKIP_PATTERNS = [
 ];
 
 export const MAX_COMBO_DEPTH = 8;
-
-export const IMAGE_MAX_BYTES = 5 * 1_000_000;
-export const PDF_MAX_BYTES = 32 * 1_000_000;

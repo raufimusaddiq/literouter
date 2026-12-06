@@ -123,7 +123,7 @@ function toolResultFor(block) {
     : Array.isArray(block.content) ? block.content : [];
   const content = [];
   const replacement = [];
-  let replaced = false;
+  let attachment = false;
   for (const item of raw) {
     if (item?.type === "text") {
       content.push(item);
@@ -142,11 +142,11 @@ function toolResultFor(block) {
       replacement.push(item);
       continue;
     }
-    replaced = true;
+    attachment = true;
     replacement.push(item);
-    content.push({ type: "text", text: ATTACHMENT_NOTICE });
   }
-  return { mcp: { content, isError: block.is_error === true }, replacement: replaced ? replacement : undefined };
+  if (attachment) content.push({ type: "text", text: ATTACHMENT_NOTICE });
+  return { mcp: { content, isError: block.is_error === true }, replacement: attachment ? replacement : undefined };
 }
 
 function pushUser(process, content) {

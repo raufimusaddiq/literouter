@@ -73,7 +73,14 @@ function controllableSdk() {
       return session;
     },
     createSdkMcpServer: (options) => ({ type: "sdk", name: options.name, tools: options.tools }),
-    tool: (name, description, inputSchema, handler, extras) => ({ name, description, inputSchema, handler, extras }),
+    tool: (name, description, inputSchema, handler, extras) => ({
+      name,
+      description,
+      inputSchema,
+      handler,
+      extras,
+      _meta: extras?.alwaysLoad ? { "anthropic/alwaysLoad": true } : undefined,
+    }),
   };
   return sdk;
 }
@@ -409,7 +416,6 @@ describe("claude agent sessions", () => {
         { type: "text", text: "see" },
         { type: "image", data: "AAA", mimeType: "image/png" },
         { type: "text", text: "Attached document or image follows." },
-        { type: "text", text: "Attached document or image follows." },
       ],
       isError: true,
     });
@@ -445,14 +451,14 @@ describe("claude agent sessions", () => {
     await (await turn2).response.text();
     expect(await handlerPromise).toEqual({
       content: [
-        { type: "text", text: "[image omitted: 6 MB exceeds the 5 MB limit]" },
+        { type: "text", text: "[image omitted: 5.7 MB exceeds the 5 MB limit]" },
         { type: "text", text: "Attached document or image follows." },
       ],
       isError: false,
     });
     const hookOut = await query.options.hooks.PostToolUse[0].hooks[0]({ hook_event_name: "PostToolUse", tool_use_id: "tu_1" });
     expect(hookOut.hookSpecificOutput.updatedMCPToolOutput).toEqual([
-      { type: "text", text: "[image omitted: 6 MB exceeds the 5 MB limit]" },
+      { type: "text", text: "[image omitted: 5.7 MB exceeds the 5 MB limit]" },
       document,
     ]);
   });
@@ -467,7 +473,7 @@ describe("claude agent sessions", () => {
     const handlerPromise = tool.handler();
 
     const bigImage = { type: "image", source: { type: "base64", media_type: "image/png", data: "A".repeat(8_000_000) } };
-    const bigPdf = { type: "document", source: { type: "base64", media_type: "application/pdf", data: "B".repeat(44_000_000) } };
+    const bigPdf = { type: "document", source: { type: "base64", media_type: "application/pdf", data: "B".repeat(45_000_000) } };
     const turn2 = await startTurn({
       messages: [
         { role: "user", content: "hey" },
@@ -479,8 +485,8 @@ describe("claude agent sessions", () => {
     await (await turn2).response.text();
     expect(await handlerPromise).toEqual({
       content: [
-        { type: "text", text: "[image omitted: 6 MB exceeds the 5 MB limit]" },
-        { type: "text", text: "[document omitted: 33 MB exceeds the 32 MB limit]" },
+        { type: "text", text: "[image omitted: 5.7 MB exceeds the 5 MB limit]" },
+        { type: "text", text: "[document omitted: 32.2 MB exceeds the 32 MB limit]" },
       ],
       isError: false,
     });

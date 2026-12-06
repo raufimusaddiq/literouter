@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { errorResponse } from "../../utils/error.js";
 import { FORMATS } from "../../translator/formats.js";
-import { HTTP_STATUS, IMAGE_MAX_BYTES, PDF_MAX_BYTES } from "../../config/runtimeConfig.js";
+import { HTTP_STATUS } from "../../config/runtimeConfig.js";
+import { ANTHROPIC_IMAGE_MAX_BYTES, ANTHROPIC_PDF_MAX_BYTES } from "../../config/mediaConfig.js";
 import { normalizeString } from "../../utils/proxyFetch.js";
 
 export const MCP_SERVER_NAME = "literouter";
@@ -63,11 +64,11 @@ export function attachmentNotice(block) {
   if (block?.type !== "image" && block?.type !== "document") return null;
   const source = block.source;
   if (source?.type !== "base64" || typeof source.data !== "string") return null;
-  const limit = block.type === "image" ? IMAGE_MAX_BYTES : PDF_MAX_BYTES;
+  const limit = block.type === "image" ? ANTHROPIC_IMAGE_MAX_BYTES : ANTHROPIC_PDF_MAX_BYTES;
   const bytes = Math.floor((source.data.length * 3) / 4);
   if (bytes <= limit) return null;
-  const mb = Number((bytes / 1_000_000).toFixed(1));
-  return `[${block.type} omitted: ${mb} MB exceeds the ${limit / 1_000_000} MB limit]`;
+  const mb = Number((bytes / (1024 * 1024)).toFixed(1));
+  return `[${block.type} omitted: ${mb} MB exceeds the ${limit / (1024 * 1024)} MB limit]`;
 }
 
 export function renderCheckpoint(messages) {
@@ -154,16 +155,16 @@ export function jsonSchemaAsZod(inputSchema) {
 
 export function buildToolServer(sdk, tools, pending = null) {
   const nameMap = buildToolNameMap(tools);
-  const definitions = tools.map((tool) => ({
-    ...sdk.tool(
+  const definitions = tools.map((tool) => {
+    const definition = sdk.tool(
       shortToolName(String(tool.name)),
       tool.description ?? "",
       jsonSchemaAsZod(tool.input_schema),
       pending ? () => pending.handler() : () => new Promise(() => {}),
       { annotations: { readOnlyHint: false }, alwaysLoad: true },
-    ),
-    _meta: { "anthropic/alwaysLoad": true, "anthropic/maxResultSizeChars": MAX_RESULT_SIZE_CHARS },
-  }));
+    );
+    return { ...definition, _meta: { ...definition._meta, "anthropic/maxResultSizeChars": MAX_RESULT_SIZE_CHARS } };
+  });
   return { server: sdk.createSdkMcpServer({ name: MCP_SERVER_NAME, tools: definitions }), nameMap };
 }
 
