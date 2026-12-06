@@ -42,14 +42,14 @@ export default function ClaudeAgentCard() {
     return () => clearInterval(timer);
   }, [poll, refresh]);
 
-  const install = useCallback(async () => {
+  const runInstall = useCallback(async (payload) => {
     setInstalling(true);
     setInstallError("");
     try {
       const res = await fetch("/api/claude-agent/install", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ force: true }),
+        body: JSON.stringify(payload),
       });
       if (!res.ok) {
         const data = await res.json().catch(() => null);
@@ -69,6 +69,9 @@ export default function ClaudeAgentCard() {
   const busy = installing || serverInstalling;
   const view = STATE_VIEWS[busy ? "installing" : status?.installed ? "installed" : "missing"];
   const logTail = String(status?.logTail || "").trim();
+  const tested = status?.tested || null;
+  const canUpdate = Boolean(status?.updateAvailable && status.latest);
+  const canRollback = Boolean(tested && status?.chosenVersion && status.chosenVersion !== tested.highest);
 
   return (
     <Card
@@ -76,9 +79,26 @@ export default function ClaudeAgentCard() {
       icon="smart_toy"
       subtitle={translate("OAuth claude connections are served by the Claude Agent SDK.")}
       action={
-        <Button size="sm" variant="secondary" icon="refresh" loading={busy} onClick={install}>
-          {status?.installed ? translate("Reinstall") : translate("Install")}
-        </Button>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {canUpdate && (
+            <span className="inline-flex items-center gap-1.5">
+              {status.latestUntested && (
+                <span className="text-[11px] font-medium text-warning">{translate("untested")}</span>
+              )}
+              <Button size="sm" loading={busy} onClick={() => runInstall({ version: status.latest })}>
+                {translate("Update")}
+              </Button>
+            </span>
+          )}
+          {canRollback && (
+            <Button size="sm" variant="secondary" loading={busy} onClick={() => runInstall({ version: tested.highest })}>
+              {translate("Roll back")}
+            </Button>
+          )}
+          <Button size="sm" variant="secondary" icon="refresh" loading={busy} onClick={() => runInstall({ force: true })}>
+            {status?.installed ? translate("Reinstall") : translate("Install")}
+          </Button>
+        </div>
       }
     >
       <div className="flex flex-col gap-2.5">
@@ -92,6 +112,9 @@ export default function ClaudeAgentCard() {
           )}
           {status?.installed && status.claudeVersion && (
             <span className="text-muted">{`${translate("claude")} ${status.claudeVersion}`}</span>
+          )}
+          {canUpdate && (
+            <span className="text-muted">{`${translate("latest v")}${status.latest}`}</span>
           )}
         </div>
         {error && <p className="text-xs text-danger">{translate(error)}</p>}

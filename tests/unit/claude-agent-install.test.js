@@ -1,9 +1,21 @@
-import { beforeAll, describe, expect, it } from "bun:test";
-import { mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { vi } from "#test/vi";
 import { useTempDataDirAtLoad } from "#test/tempDataDir";
 
 useTempDataDirAtLoad("claude-agent-");
+
+vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
+  NODE_FETCH_DEFAULT_HEADERS: {},
+  isStaleSocketError: () => false,
+  resolveProxyUrl: () => null,
+  proxyIntended: () => false,
+  normalizeString: (value) => (value === undefined || value === null ? "" : String(value).trim()),
+  proxyAwareFetch: vi.fn(),
+}));
+
+import { proxyAwareFetch } from "../../open-sse/utils/proxyFetch.js";
 
 let install;
 let platformBinary;
@@ -16,14 +28,38 @@ beforeAll(async () => {
   platformDir = dirname(platformBinary);
 });
 
+beforeEach(() => {
+  proxyAwareFetch.mockReset();
+});
+
+function statePath() {
+  return join(install.CLAUDE_AGENT_DIR, "state.json");
+}
+
 function seedInstall(version = install.CLAUDE_AGENT_VERSION, withBinary = true) {
   rmSync(join(install.CLAUDE_AGENT_DIR, "node_modules"), { recursive: true, force: true });
+  rmSync(statePath(), { force: true });
   mkdirSync(install.packageRoot(), { recursive: true });
   writeFileSync(join(install.packageRoot(), "package.json"), JSON.stringify({ name: install.CLAUDE_AGENT_PACKAGE, version }));
   if (withBinary) {
     mkdirSync(platformDir, { recursive: true });
     writeFileSync(platformBinary, "");
   }
+}
+
+function chooseVersion(version) {
+  writeFileSync(statePath(), JSON.stringify({ version }));
+}
+
+function registryResponse(latest, claudeCodeVersion = null) {
+  return {
+    ok: true,
+    status: 200,
+    json: () => Promise.resolve({
+      "dist-tags": { latest },
+      versions: { [latest]: claudeCodeVersion ? { claudeCodeVersion } : {} },
+    }),
+  };
 }
 
 function withFakeSpawn(buildInstall, run) {
@@ -116,6 +152,122 @@ describe("claude agent install", () => {
       expect(seen.length).toBe(1);
       expect(seen[0][2]).toBe(`@anthropic-ai/claude-agent-sdk@${install.CLAUDE_AGENT_VERSION}`);
     });
+  });
+
+  it.each(["1.2", "latest", "0.3.400-beta", "0.3.400 ", "1.2.3.4", ""])(
+    "rejects version %j before bun add",
+    async (version) => {
+      seedInstall();
+      let spawned = 0;
+      Bun.spawn = () => { spawned++; return { exited: Promise.resolve(0), kill() {} }; };
+      await expect(install.installClaudeAgent({ version })).rejects.toThrow("invalid version");
+      Bun.spawn = realSpawn;
+      expect(spawned).toBe(0);
+    },
+  );
+
+  it.each(["latest", "1.2", 123.4, {}, "0.3.400-beta"])("answers 400 for the invalid version %j on the install route", async (version) => {
+    const route = await import("../../src/app/api/claude-agent/install/route.js");
+    const res = await route.POST(new Request("http://localhost/api/claude-agent/install", {
+      method: "POST",
+      body: JSON.stringify({ version }),
+    }));
+    expect(res.status).toBe(400);
+  });
+
+  it("persists the chosen version after an explicit install", async () => {
+    await withFakeSpawn(() => Promise.resolve(0), async (seen) => {
+      await install.installClaudeAgent({ version: "0.3.400" });
+      expect(seen[0][2]).toBe("@anthropic-ai/claude-agent-sdk@0.3.400");
+      expect(JSON.parse(readFileSync(statePath(), "utf8")).version).toBe("0.3.400");
+      expect(install.chosenVersion()).toBe("0.3.400");
+    });
+  });
+
+  it("persists an explicitly requested version that is already installed", async () => {
+    seedInstall("0.3.400");
+    let spawned = 0;
+    Bun.spawn = () => { spawned++; return { exited: Promise.resolve(0), kill() {} }; };
+    const info = await install.installClaudeAgent({ version: "0.3.400" });
+    Bun.spawn = realSpawn;
+    expect(spawned).toBe(0);
+    expect(info.installed).toBe(true);
+    expect(install.chosenVersion()).toBe("0.3.400");
+  });
+
+  it.each(["latest", "1.2", "0.3.400-beta", 42, ""])("falls back to the pin when state.json holds %j", async (value) => {
+    seedInstall();
+    writeFileSync(statePath(), JSON.stringify({ version: value }));
+    expect(install.chosenVersion()).toBe(install.CLAUDE_AGENT_VERSION);
+  });
+
+  it("ensure installs the pin when state.json holds an invalid version", async () => {
+    await withFakeSpawn(() => Promise.resolve(0), async (seen) => {
+      seedInstall("0.0.1");
+      writeFileSync(statePath(), JSON.stringify({ version: "latest" }));
+      await install.ensureClaudeAgentInstalled();
+      expect(seen.at(-1)[2]).toBe(`@anthropic-ai/claude-agent-sdk@${install.CLAUDE_AGENT_VERSION}`);
+    });
+  });
+
+  it("a versionless force reinstall keeps the chosen version", async () => {
+    await withFakeSpawn(() => Promise.resolve(0), async (seen) => {
+      seedInstall(install.CLAUDE_AGENT_VERSION);
+      chooseVersion("0.3.400");
+      await install.installClaudeAgent({ force: true });
+      expect(seen.at(-1)[2]).toBe("@anthropic-ai/claude-agent-sdk@0.3.400");
+      expect(JSON.parse(readFileSync(statePath(), "utf8")).version).toBe("0.3.400");
+    });
+  });
+
+  it("ensure installs the chosen version instead of the pin", async () => {
+    await withFakeSpawn(() => Promise.resolve(0), async (seen) => {
+      seedInstall(install.CLAUDE_AGENT_VERSION);
+      chooseVersion("0.3.400");
+      await install.ensureClaudeAgentInstalled();
+      expect(seen.at(-1)[2]).toBe("@anthropic-ai/claude-agent-sdk@0.3.400");
+    });
+  });
+
+  it("ensure is a no-op when the chosen version with binary is installed", async () => {
+    seedInstall("0.3.400");
+    chooseVersion("0.3.400");
+    let spawned = 0;
+    Bun.spawn = () => { spawned++; return { exited: Promise.resolve(0), kill() {} }; };
+    const result = await install.ensureClaudeAgentInstalled();
+    Bun.spawn = realSpawn;
+    expect(spawned).toBe(0);
+    expect(result).toBeNull();
+  });
+
+  it("reads the newest version and its bundled Claude Code version from the registry", async () => {
+    proxyAwareFetch.mockResolvedValue(registryResponse("0.3.400", "2.1.400"));
+    const info = await install.getLatestSdkInfo({ fresh: true });
+    expect(info).toEqual({ latest: "0.3.400", claudeCodeVersion: "2.1.400" });
+  });
+
+  it("serves the registry answer from cache within 6 hours", async () => {
+    proxyAwareFetch.mockResolvedValue(registryResponse("0.3.400", "2.1.400"));
+    const first = await install.getLatestSdkInfo({ fresh: true });
+    const second = await install.getLatestSdkInfo();
+    expect(second).toEqual(first);
+    expect(proxyAwareFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["a rejected fetch", () => Promise.reject(new Error("offline"))],
+    ["a non-OK response", () => Promise.resolve({ ok: false, status: 500 })],
+    ["a body without dist-tags.latest", () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) })],
+  ])("returns null on %s", async (_label, makeResponse) => {
+    proxyAwareFetch.mockImplementation(makeResponse);
+    expect(await install.getLatestSdkInfo({ fresh: true })).toBeNull();
+  });
+
+  it("serves a failed registry read from cache within the failure window", async () => {
+    proxyAwareFetch.mockRejectedValue(new Error("offline"));
+    expect(await install.getLatestSdkInfo({ fresh: true })).toBeNull();
+    expect(await install.getLatestSdkInfo()).toBeNull();
+    expect(proxyAwareFetch).toHaveBeenCalledTimes(1);
   });
 
   it.each([
