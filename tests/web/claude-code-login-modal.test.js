@@ -117,8 +117,12 @@ describe("ClaudeCodeLoginModal", () => {
     await click(buttonWith(container, "Start sign-in"));
     await flush();
 
-    await act(async () => { setValue(container.querySelector("input"), "abc123"); });
-    await click(buttonWith(container, "Send code"));
+    const input = container.querySelector("input");
+    await act(async () => { setValue(input, "abc123"); });
+    expect(input.value).toBe("abc123");
+    await act(async () => {
+      container.querySelector("form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
     await flush();
 
     expect(posts).toEqual([{ connectionId: "c-1", code: "abc123" }]);
