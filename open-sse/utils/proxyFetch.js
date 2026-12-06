@@ -6,14 +6,6 @@ import {
   UNDICI_BACKSTOP_MS,
 } from "../config/runtimeConfig.js";
 import { dbg } from "./debugLog.js";
-import { ensureClaudeCliVersion, applyClaudeCliVersion } from "./claudeCliVersion.js";
-
-const CLAUDE_UA_PROBE = /claude-cli\/\d/;
-function hasClaudeCliHeader(headers) {
-  if (!headers) return false;
-  const values = headers instanceof Headers ? [...headers.values()] : Array.isArray(headers) ? headers.map((h) => h[1]) : Object.values(headers);
-  return values.some((v) => typeof v === "string" && CLAUDE_UA_PROBE.test(v));
-}
 
 const nativeFetch = globalThis.fetch;
 const SYSTEM_CA = Symbol.for("literouter.systemCaList");
@@ -245,10 +237,6 @@ function guardProxyRuntime(proxyOptions) {
 export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
   if (options?.proxy) return originalFetch(url, options);
 
-  if (hasClaudeCliHeader(options?.headers)) {
-    ensureClaudeCliVersion();
-    options = { ...options, headers: applyClaudeCliVersion(options.headers) };
-  }
   const targetUrl = typeof url === "string" ? url : url.toString();
 
   const vercelRelayUrl = normalizeString(proxyOptions?.vercelRelayUrl);

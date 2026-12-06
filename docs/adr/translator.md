@@ -40,7 +40,6 @@ Most rules are a fix for one upstream 400 that otherwise kills the request befor
 
 ## Identity (Claude CLI and Antigravity)
 
-- **`CLAUDE_CLI_VERSION` is a floor raised by a bounded npm lookup** (3 s abort, 6 h cache, 10 min failure backoff, single flight, fire-and-forget, fail open) via `proxyAwareFetch`; Anthropic rejects CLIs below a minimum (`claude_code_version_too_old`). Where: `open-sse/utils/claudeCliVersion.js`.
 - **Tool renames ride an explicit map only** (`_toolNameMap` / `state.toolNameMap`): the safe-name and fingerprint sanitizers map cloaked → original, and `restoreToolNames` applies it to claude `content_block_start` and `content[]`, openai `choices[]` and responses `output[]` — same-format claude streams included (the tool name is only on `content_block_start`). Suffix cloaking, decoy tools and the suffix fallback are gone with the OAuth forging. Where: `open-sse/utils/opencodeFingerprint.js`, `open-sse/translator/index.js`.
 - **Heavy-agent betas only for opus/sonnet**; `redact-thinking` blanks summaries requested with `thinking.display:"summarized"`; the client's `x-claude-code-session-id` header seeds the session id. Where: `open-sse/utils/claudeCloaking.js`, `open-sse/providers/shared.js`, `open-sse/utils/sessionManager.js`.
 - **Thinking signatures are validated by shape**: E-form single base64 with first byte `0x12`; R-form double base64, outer `'E'`, inner `0x12` (ported from CLIProxyAPI). Where: `open-sse/utils/claudeSignature.js`.

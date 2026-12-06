@@ -47,19 +47,8 @@ vi.mock("@/shared/constants/config", () => ({
   },
 }));
 
-vi.mock("open-sse/providers/shared.js", () => ({
-  CLAUDE_CLI_SPOOF_HEADERS: { "anthropic-version": "2023-06-01" },
-}));
-
 vi.mock("open-sse/services/usage/shared.js", () => ({
   U: () => ({ baseUrl: "https://chatgpt.com/backend-api/codex/responses" }),
-}));
-
-vi.mock("open-sse/utils/proxyFetch.js", () => ({
-  resolveProxyUrl: () => null,
-  proxyIntended: () => false,
-  normalizeString: (value) => (value === undefined || value === null ? "" : String(value).trim()),
-  proxyAwareFetch: vi.fn(),
 }));
 
 vi.mock("open-sse/services/usage/claude.js", () => ({
@@ -101,7 +90,6 @@ describe("quota auto-ping", () => {
       updateProviderConnection: vi.fn(),
       resolveConnectionProxyConfig: vi.fn().mockResolvedValue({}),
       refreshAndUpdateCredentials: vi.fn(async (connection) => ({ connection, refreshed: false })),
-      proxyAwareFetch: vi.fn().mockResolvedValue({ ok: true }),
       getExecutor: vi.fn(() => ({
         execute: vi.fn().mockResolvedValue({ response: { ok: true, text: codexResponseText } }),
       })),
@@ -120,7 +108,7 @@ describe("quota auto-ping", () => {
     await runQuotaAutoPingTick(deps, state);
 
     expect(deps.getProviderConnections).not.toHaveBeenCalled();
-    expect(deps.proxyAwareFetch).not.toHaveBeenCalled();
+    expect(deps.getExecutor).not.toHaveBeenCalled();
   });
 
   it("starts the scheduler only when an account opts in", () => {
@@ -370,21 +358,21 @@ describe("quota auto-ping", () => {
 
     vi.setSystemTime(new Date(`2026-01-01T11:59:${String(seconds).padStart(2, "0")}.000Z`));
     await runQuotaAutoPingTick(deps, state);
-    expect(deps.proxyAwareFetch).not.toHaveBeenCalled();
+    expect(deps.getExecutor).not.toHaveBeenCalled();
 
     vi.setSystemTime(new Date(`2026-01-01T12:00:${String(seconds).padStart(2, "0")}.000Z`));
     await runQuotaAutoPingTick(deps, state);
-    expect(deps.proxyAwareFetch).toHaveBeenCalledTimes(1);
+    expect(deps.getExecutor).toHaveBeenCalledTimes(1);
     expect(connection.lastPingedResetAt).toBe("2026-01-01T12:00:00.000Z");
     expect(connection.lastPingedResetKey).toBe("2026-01-01T12:00:00.000Z");
 
     vi.setSystemTime(new Date("2026-01-01T12:01:59.000Z"));
     await runQuotaAutoPingTick(deps, state);
-    expect(deps.proxyAwareFetch).toHaveBeenCalledTimes(1);
+    expect(deps.getExecutor).toHaveBeenCalledTimes(1);
 
     vi.setSystemTime(new Date("2026-01-01T17:00:30.000Z"));
     await runQuotaAutoPingTick(deps, state);
-    expect(deps.proxyAwareFetch).toHaveBeenCalledTimes(2);
+    expect(deps.getExecutor).toHaveBeenCalledTimes(2);
     expect(connection.lastPingedResetKey).toBe("2026-01-01T17:00:00.000Z");
   });
 
@@ -397,22 +385,29 @@ describe("quota auto-ping", () => {
     getClaudeUsage.mockReset().mockResolvedValue({
       quotas: { "session (5h)": { resetAt: "2026-01-01T17:00:00.000Z" } },
     });
-    if (failure === "HTTP error") deps.proxyAwareFetch.mockResolvedValueOnce({ ok: false });
-    else deps.proxyAwareFetch.mockRejectedValueOnce(new Error("connection reset"));
+    if (failure === "HTTP error") {
+      deps.getExecutor.mockReturnValue({
+        execute: vi.fn().mockResolvedValueOnce({ response: { ok: false } }).mockResolvedValue({ response: { ok: true } }),
+      });
+    } else {
+      deps.getExecutor.mockReturnValue({
+        execute: vi.fn().mockRejectedValueOnce(new Error("connection reset")).mockResolvedValue({ response: { ok: true } }),
+      });
+    }
 
     vi.setSystemTime(new Date("2026-01-01T12:00:30.000Z"));
     await runQuotaAutoPingTick(deps, state);
-    expect(deps.proxyAwareFetch).toHaveBeenCalledTimes(1);
+    expect(deps.getExecutor).toHaveBeenCalledTimes(1);
     expect(deps.updateProviderConnection).not.toHaveBeenCalled();
     expect(state.resetCache["claude:claude-1"]).toBe("2026-01-01T12:00:00.000Z");
 
     vi.setSystemTime(new Date("2026-01-01T12:01:30.000Z"));
     await runQuotaAutoPingTick(deps, state);
-    expect(deps.proxyAwareFetch).toHaveBeenCalledTimes(1);
+    expect(deps.getExecutor).toHaveBeenCalledTimes(1);
 
     vi.setSystemTime(new Date("2026-01-01T12:16:00.000Z"));
     await runQuotaAutoPingTick(deps, state);
-    expect(deps.proxyAwareFetch).toHaveBeenCalledTimes(2);
+    expect(deps.getExecutor).toHaveBeenCalledTimes(2);
     expect(deps.updateProviderConnection).toHaveBeenCalledWith("claude-1", expect.objectContaining({
       lastPingedResetKey: "2026-01-01T12:00:00.000Z",
     }));
@@ -434,7 +429,7 @@ describe("quota auto-ping", () => {
 
     await runQuotaAutoPingTick(deps, state);
 
-    expect(deps.proxyAwareFetch).not.toHaveBeenCalled();
+    expect(deps.getExecutor).not.toHaveBeenCalled();
   });
 
   it("keeps Claude session quota key behavior", async () => {
@@ -445,14 +440,20 @@ describe("quota auto-ping", () => {
     getClaudeUsage.mockResolvedValue({
       quotas: { "session (5h)": { resetAt: "2026-01-01T11:59:00.000Z" } },
     });
+    const execute = vi.fn().mockResolvedValue({ response: { ok: true } });
+    deps.getExecutor.mockReturnValue({ execute });
 
     await runQuotaAutoPingTick(deps, state);
 
-    expect(deps.proxyAwareFetch).toHaveBeenCalledTimes(1);
-    expect(JSON.parse(deps.proxyAwareFetch.mock.calls[0][1].body)).toMatchObject({
+    expect(deps.getExecutor).toHaveBeenCalledWith("claude");
+    expect(execute).toHaveBeenCalledWith(expect.objectContaining({
       model: "claude-haiku-4-5-20251001",
-      max_tokens: 1,
-      messages: [{ role: "user", content: "hi" }],
-    });
+      stream: false,
+      body: {
+        model: "claude-haiku-4-5-20251001",
+        max_tokens: 1,
+        messages: [{ role: "user", content: "hi" }],
+      },
+    }));
   });
 });
