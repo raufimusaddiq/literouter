@@ -3,6 +3,9 @@ import { vi } from "#test/vi";
 
 const fetchMock = vi.fn();
 vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
+  resolveProxyUrl: () => null,
+  proxyIntended: () => false,
+  normalizeString: (value) => (value === undefined || value === null ? "" : String(value).trim()),
   proxyAwareFetch: (...args) => fetchMock(...args),
 }));
 

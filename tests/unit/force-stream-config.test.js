@@ -45,6 +45,9 @@ vi.mock("../../open-sse/services/tokenRefresh.js", async () => ({
 }));
 
 vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
+  resolveProxyUrl: () => null,
+  proxyIntended: () => false,
+  normalizeString: (value) => (value === undefined || value === null ? "" : String(value).trim()),
   default: vi.fn(),
   proxyAwareFetch: vi.fn(),
 }));

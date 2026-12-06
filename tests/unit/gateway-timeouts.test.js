@@ -3,7 +3,10 @@ import { vi } from "#test/vi";
 
 const fx = vi.hoisted(() => ({ fetch: vi.fn(), pending: vi.fn(), execute: vi.fn() }));
 
-vi.mock("../../open-sse/utils/proxyFetch.js", () => ({ proxyAwareFetch: fx.fetch }));
+vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
+  resolveProxyUrl: () => null,
+  proxyIntended: () => false,
+  normalizeString: (value) => (value === undefined || value === null ? "" : String(value).trim()), proxyAwareFetch: fx.fetch }));
 vi.mock("../../open-sse/executors/index.js", () => ({
   getExecutor: () => ({ noAuth: true, execute: fx.execute }),
 }));

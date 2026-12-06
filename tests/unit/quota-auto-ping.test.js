@@ -56,6 +56,9 @@ vi.mock("open-sse/services/usage/shared.js", () => ({
 }));
 
 vi.mock("open-sse/utils/proxyFetch.js", () => ({
+  resolveProxyUrl: () => null,
+  proxyIntended: () => false,
+  normalizeString: (value) => (value === undefined || value === null ? "" : String(value).trim()),
   proxyAwareFetch: vi.fn(),
 }));
 

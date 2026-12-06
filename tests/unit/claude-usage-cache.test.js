@@ -2,7 +2,10 @@ import { describe, it, expect, beforeEach } from "bun:test";
 import { vi } from "#test/vi";
 
 const fetchMock = vi.fn();
-vi.mock("../../open-sse/utils/proxyFetch.js", () => ({ proxyAwareFetch: (...a) => fetchMock(...a) }));
+vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
+  resolveProxyUrl: () => null,
+  proxyIntended: () => false,
+  normalizeString: (value) => (value === undefined || value === null ? "" : String(value).trim()), proxyAwareFetch: (...a) => fetchMock(...a) }));
 
 import { getClaudeUsage, __resetClaudeUsageCacheForTests } from "../../open-sse/services/usage/claude.js";
 

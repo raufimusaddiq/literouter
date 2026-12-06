@@ -2,7 +2,10 @@ import { describe, it, expect, beforeEach } from "bun:test";
 import { vi } from "#test/vi";
 
 const { proxyFetchMock } = vi.hoisted(() => ({ proxyFetchMock: vi.fn() }));
-vi.mock("../../open-sse/utils/proxyFetch.js", () => ({ proxyAwareFetch: proxyFetchMock }));
+vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
+  resolveProxyUrl: () => null,
+  proxyIntended: () => false,
+  normalizeString: (value) => (value === undefined || value === null ? "" : String(value).trim()), proxyAwareFetch: proxyFetchMock }));
 
 describe("refreshKiroToken network and parse error handling", () => {
   beforeEach(() => {
