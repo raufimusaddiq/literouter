@@ -431,14 +431,26 @@ describe("claude agent executor", () => {
 
   it("logs the proxy url masked", async () => {
     const info = vi.fn();
-    const result = await runAgent(textStream("msg_m"), {}, {
+    const log = { info, debug() {}, warn() {}, error() {} };
+    const parseable = await runAgent(textStream("msg_m"), {}, {
       proxyOptions: { connectionProxyEnabled: true, connectionProxyUrl: "http://user:pass@proxy.internal:8080" },
-      log: { info, debug() {}, warn() {}, error() {} },
+      log,
     });
-    await result.response.text();
-    const logged = JSON.stringify(info.mock.calls);
-    expect(logged).toContain("proxy.internal:8080");
-    expect(logged).not.toContain("user:pass");
+    await parseable.response.text();
+    const masked = JSON.stringify(info.mock.calls);
+    expect(masked).toContain("proxy.internal:8080");
+    expect(masked).not.toContain("user:pass");
+
+    info.mock.calls.length = 0;
+    const unparseable = await runAgent(textStream("msg_u"), {}, {
+      proxyOptions: { connectionProxyEnabled: true, connectionProxyUrl: "pass@bad host:8080" },
+      log,
+    });
+    await unparseable.response.text();
+    const fallback = JSON.stringify(info.mock.calls);
+    expect(fallback).toContain("<unparseable proxy url>");
+    expect(fallback).not.toContain("pass@");
+    expect(fallback).not.toContain("bad host");
   });
 
   it("serves the OAuth request without the billing header or decoy tools", async () => {

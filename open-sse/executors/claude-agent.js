@@ -317,7 +317,7 @@ function maskProxyUrl(proxyUrl) {
     const port = parsed.port ? `:${parsed.port}` : "";
     return `${parsed.protocol}//${parsed.hostname}${port}`;
   } catch {
-    return proxyUrl;
+    return "<unparseable proxy url>";
   }
 }
 
