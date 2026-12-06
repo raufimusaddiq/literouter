@@ -3,8 +3,8 @@ import path from "node:path";
 import { CLAUDE_AGENT_DIR, getInstallInfo, compareVersions } from "@/lib/claudeAgent/install.js";
 import { loadClaudeAgentSdk } from "@/lib/claudeAgent/loader.js";
 import { getProviderConnectionById, mutateProviderConnection } from "@/lib/db/index.js";
-import { PROVIDERS } from "../config/providers.js";
-import { resolveProxyUrl, proxyIntended } from "../utils/proxyFetch.js";
+import { PROVIDERS } from "../../config/providers.js";
+import { resolveProxyUrl, proxyIntended } from "../../utils/proxyFetch.js";
 import { acquireRunSlot } from "./runSlots.js";
 import { buildOptions, closeSession } from "./shared.js";
 import {
@@ -12,7 +12,7 @@ import {
   mergeClaudeCatalogModels,
   normalizeInitModels,
   readClaudeCatalog,
-} from "../claudeCatalog.js";
+} from "../../services/claudeCatalog.js";
 
 export const PROBE_TIMEOUT_MS = 60 * 1000;
 const CONTEXT_DISCOVERY_VERSION = "2.1.257";
