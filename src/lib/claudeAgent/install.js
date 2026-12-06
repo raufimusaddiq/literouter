@@ -170,7 +170,7 @@ export async function ensureClaudeAgentInstalledForConnections() {
   return ensureClaudeAgentInstalled();
 }
 
-export function getInstallLogTail(maxLines = 200) {
+export function getInstallLogTail(maxLines = INSTALL_LOG_TAIL_LINES) {
   try {
     if (!fs.existsSync(INSTALL_LOG)) return "";
     const lines = fs.readFileSync(INSTALL_LOG, "utf8").split(/\r?\n/).filter(Boolean);

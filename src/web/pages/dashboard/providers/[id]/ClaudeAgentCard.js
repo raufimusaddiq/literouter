@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Card from "@/shared/components/Card";
 import Button from "@/shared/components/Button";
+import { translate } from "@/i18n/runtime";
 
 const INSTALL_POLL_MS = 3000;
 
@@ -71,12 +72,12 @@ export default function ClaudeAgentCard() {
 
   return (
     <Card
-      title="Claude Code runtime"
+      title={translate("Claude Code runtime")}
       icon="smart_toy"
-      subtitle="OAuth claude connections are served by the Claude Agent SDK."
+      subtitle={translate("OAuth claude connections are served by the Claude Agent SDK.")}
       action={
         <Button size="sm" variant="secondary" icon="refresh" loading={busy} onClick={install}>
-          {status?.installed ? "Reinstall" : "Install"}
+          {status?.installed ? translate("Reinstall") : translate("Install")}
         </Button>
       }
     >
@@ -84,16 +85,16 @@ export default function ClaudeAgentCard() {
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
           <span className="inline-flex items-center gap-1.5 font-medium text-ink">
             <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${view.dot}`} />
-            {view.label}
+            {translate(view.label)}
           </span>
           {status?.installed && status.sdkVersion && (
-            <span className="text-muted">SDK v{status.sdkVersion}</span>
+            <span className="text-muted">{translate("SDK v")}{status.sdkVersion}</span>
           )}
           {status?.installed && status.claudeVersion && (
-            <span className="text-muted">claude {status.claudeVersion}</span>
+            <span className="text-muted">{`${translate("claude")} ${status.claudeVersion}`}</span>
           )}
         </div>
-        {error && <p className="text-xs text-danger">{error}</p>}
+        {error && <p className="text-xs text-danger">{translate(error)}</p>}
         {logTail && (
           <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line bg-raise p-3 font-mono text-[11px] leading-5 text-muted">
             {logTail}

@@ -8,18 +8,20 @@ setupDom("http://localhost:20128/dashboard/providers/claude");
 
 const originalFetch = globalThis.fetch;
 let unmountCard = null;
+let fakeTimers = false;
 
 afterEach(async () => {
   globalThis.fetch = originalFetch;
-  await act(async () => {
-    vi.runOnlyPendingTimers();
-  });
+  if (fakeTimers) await act(async () => { vi.runOnlyPendingTimers(); });
   if (unmountCard) {
     const unmount = unmountCard;
     unmountCard = null;
     await unmount();
   }
-  vi.useRealTimers();
+  if (fakeTimers) {
+    vi.useRealTimers();
+    fakeTimers = false;
+  }
 });
 
 const statusResponse = (payload) => () =>
@@ -31,6 +33,7 @@ const mountCard = async (settle = true) => {
   const { default: ClaudeAgentCard } = await loadCard();
   const mounted = await mount(React.createElement(ClaudeAgentCard), { settle });
   unmountCard = mounted.unmount;
+  await act(async () => {});
   return mounted;
 };
 
@@ -86,6 +89,7 @@ describe("ClaudeAgentCard", () => {
 
   it("shows the installing view and polls while the server installs", async () => {
     vi.useFakeTimers();
+    fakeTimers = true;
     let statusCalls = 0;
     globalThis.fetch = () => {
       statusCalls += 1;
@@ -97,7 +101,7 @@ describe("ClaudeAgentCard", () => {
     expect(container.textContent).toContain("Installing…");
     expect(statusCalls).toBe(1);
 
-    act(() => { vi.advanceTimersByTime(3000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
     expect(statusCalls).toBe(2);
   });
 
@@ -112,6 +116,7 @@ describe("ClaudeAgentCard", () => {
 
   it("recovers by polling after a failed status fetch", async () => {
     vi.useFakeTimers();
+    fakeTimers = true;
     let fail = true;
     let statusCalls = 0;
     globalThis.fetch = () => {
@@ -126,7 +131,7 @@ describe("ClaudeAgentCard", () => {
     expect(statusCalls).toBe(1);
 
     fail = false;
-    act(() => { vi.advanceTimersByTime(3000); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
     expect(statusCalls).toBe(2);
     expect(container.textContent).toContain("Installed");
     expect(container.textContent).not.toContain("Runtime status unavailable");
