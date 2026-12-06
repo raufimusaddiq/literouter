@@ -596,4 +596,37 @@ describe("claude agent sessions", () => {
     expect(text2).toContain("\"text\":\"hi\"");
     expect(sdk.state.closes).toBe(1);
   });
+
+  it("keeps a normal connection's session across token rotations", async () => {
+    const sdk = controllableSdk();
+    sdkState.sdk = sdk;
+    const executor = new executorModule.ClaudeAgentExecutor();
+    const runWith = (accessToken) => executor.execute({
+      model: "claude-sonnet-5",
+      body: { messages: [{ role: "user", content: "hey" }], metadata: { user_id: `user_abc_session_${CONVERSATION}` } },
+      stream: true,
+      credentials: {
+        connectionId: "conn-rotate",
+        authType: "oauth",
+        accessToken,
+        refreshToken: "r1",
+        rawHeaders: {},
+      },
+      signal: new AbortController().signal,
+    });
+
+    const turn1 = runWith("a1");
+    await viHelper.waitFor(() => expect(sdk.state.queries.length).toBeGreaterThanOrEqual(1));
+    expect(sdk.state.queries[0].options.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
+    for (const message of textTurn("msg_1", "hi")) sdk.state.queries[0].session.push(message);
+    await (await turn1).response.text();
+
+    const turn2 = runWith("a2");
+    await viHelper.waitFor(() => expect(sdk.state.queries).toHaveLength(1));
+    for (const message of textTurn("msg_2", "hi")) sdk.state.queries[0].session.push(message);
+    const text2 = await (await turn2).response.text();
+    expect(text2).toContain("\"text\":\"hi\"");
+    expect(sdk.state.queries).toHaveLength(1);
+    expect(sdk.state.closes).toBe(0);
+  });
 });

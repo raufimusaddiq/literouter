@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { CLAUDE_AGENT_DIR } from "@/lib/claudeAgent/install.js";
+import { CLAUDE_AGENT_DIR, isClaudeSetupTokenConnection } from "@/lib/claudeAgent/install.js";
 import { resolveSessionId } from "../../utils/sessionManager.js";
 import { throwIfAborted } from "../../utils/requestTimeouts.js";
 import { acquireRunSlot, beginRun, canStartRun, endRun } from "./runSlots.js";
@@ -25,6 +25,8 @@ import {
 
 const IDLE_MS = 5 * 60_000;
 const DRAIN_TIMEOUT_MS = 5000;
+
+const envToken = (credentials) => (isClaudeSetupTokenConnection(credentials) && credentials.accessToken) || null;
 
 const CONVERSATION_HEADERS = [
   "x-session-id",
@@ -545,7 +547,7 @@ export async function runConversation(ctx) {
         clearTimeout(process.idleTimer);
         process.idleTimer = null;
       }
-      if (process.ended || process.stopping || process.launch !== full.launch || process.credentials?.accessToken !== full.credentials?.accessToken) {
+      if (process.ended || process.stopping || process.launch !== full.launch || envToken(process.credentials) !== envToken(full.credentials)) {
         await stopProcess(entry, process);
         process = undefined;
       }
