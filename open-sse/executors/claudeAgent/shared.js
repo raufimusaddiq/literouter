@@ -324,9 +324,22 @@ export function canonicalContent(content) {
   return [];
 }
 
+function canonicalValue(value) {
+  if (Array.isArray(value)) return value.map(canonicalValue);
+  if (value !== null && typeof value === "object") {
+    const sorted = {};
+    for (const key of Object.keys(value).sort()) {
+      if (value[key] !== undefined) sorted[key] = canonicalValue(value[key]);
+    }
+    return sorted;
+  }
+  return value;
+}
+
 export function messageFingerprint(message) {
   const role = message?.role === "assistant" ? "assistant" : "user";
-  return createHash("sha256").update(JSON.stringify([role, canonicalContent(message?.content)])).digest("hex");
+  const canonical = canonicalValue([role, canonicalContent(message?.content)]);
+  return createHash("sha256").update(JSON.stringify(canonical)).digest("hex");
 }
 
 export function matchSeenPrefix(hashes, seen) {

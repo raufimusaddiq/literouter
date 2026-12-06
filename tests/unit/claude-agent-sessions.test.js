@@ -38,16 +38,15 @@ function controllableSdk() {
       const queue = [];
       let wake = null;
       let closed = false;
-      const session = {
-        [Symbol.asyncIterator]() {
-          return {
-            next() {
-              if (queue.length) return Promise.resolve({ value: queue.shift(), done: false });
-              if (closed) return Promise.resolve({ value: undefined, done: true });
-              return new Promise((resolve) => { wake = () => resolve(session.next()); });
-            },
-          };
+      const iterator = {
+        next() {
+          if (queue.length) return Promise.resolve({ value: queue.shift(), done: false });
+          if (closed) return Promise.resolve({ value: undefined, done: true });
+          return new Promise((resolve) => { wake = () => resolve(iterator.next()); });
         },
+      };
+      const session = {
+        [Symbol.asyncIterator]() { return iterator; },
         push(message) {
           queue.push(message);
           const signal = wake;
@@ -114,14 +113,24 @@ const assistantText = (text) => ({
   },
 });
 
-const textStream = (id) => [
+const textTurn = (id, text) => [
+  assistantText(text),
   streamEvent({ type: "message_start", message: { id } }),
   streamEvent({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
-  streamEvent({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "hi" } }),
+  streamEvent({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text } }),
   streamEvent({ type: "content_block_stop", index: 0 }),
   streamEvent({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 2 } }),
   streamEvent({ type: "message_stop" }),
   { type: "result", subtype: "success" },
+];
+
+const toolUseTurn = (id) => [
+  assistantToolUse(id, "mcp__literouter__my_tool"),
+  streamEvent({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id, name: "mcp__literouter__my_tool", input: {} } }),
+  streamEvent({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: "{}" } }),
+  streamEvent({ type: "content_block_stop", index: 0 }),
+  streamEvent({ type: "message_delta", delta: { stop_reason: "tool_use" } }),
+  streamEvent({ type: "message_stop" }),
 ];
 
 function setup() {
@@ -145,7 +154,14 @@ function setup() {
     },
     signal: signal || new AbortController().signal,
   });
-  return { sdk, run };
+  const startTurn = async (body, messages, queryCount = 1) => {
+    const promise = run(body);
+    await viHelper.waitFor(() => expect(sdk.state.queries.length).toBeGreaterThanOrEqual(queryCount));
+    const query = sdk.state.queries[sdk.state.queries.length - 1];
+    for (const message of messages) query.session.push(message);
+    return promise;
+  };
+  return { sdk, run, startTurn };
 }
 
 beforeAll(async () => {
@@ -164,17 +180,9 @@ afterEach(async () => {
 
 describe("claude agent sessions", () => {
   it("reuses one process for a two-turn tool loop and resolves the held call", async () => {
-    const { sdk, run } = setup();
-    const turn1Promise = run({ messages: [{ role: "user", content: "hey" }], tools: [myTool] });
-    await viHelper.waitFor(() => expect(sdk.state.queries).toHaveLength(1));
-    const query = sdk.state.queries[0];
-
-    query.session.push(assistantToolUse("tu_1", "mcp__literouter__my_tool"));
-    query.session.push(streamEvent({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "tu_1", name: "mcp__literouter__my_tool", input: {} } }));
-    query.session.push(streamEvent({ type: "message_delta", delta: { stop_reason: "tool_use" } }));
-    query.session.push(streamEvent({ type: "message_stop" }));
-    const turn1 = await turn1Promise;
-    const text1 = await turn1.response.text();
+    const { sdk, startTurn } = setup();
+    const turn1 = await startTurn({ messages: [{ role: "user", content: "hey" }], tools: [myTool] }, toolUseTurn("tu_1"));
+    const text1 = await (await turn1).response.text();
     expect(text1).toContain("\"name\":\"my_tool\"");
     expect(text1).toContain("\"stop_reason\":\"tool_use\"");
     expect(text1).not.toContain("mcp__literouter__my_tool");
@@ -188,23 +196,21 @@ describe("claude agent sessions", () => {
     await viHelper.advanceTimersByTimeAsync(5 * 60_000);
     expect(sdk.state.closes).toBe(0);
 
+    const query = sdk.state.queries[0];
     const tool = query.options.mcpServers.literouter.tools[0];
     const hook = query.options.hooks.PreToolUse[0].hooks[0];
     await hook({ hook_event_name: "PreToolUse", tool_use_id: "tu_1", tool_name: "my_tool" });
     const handlerPromise = tool.handler();
 
-    const turn2Promise = run({
+    const turn2 = await startTurn({
       messages: [
         { role: "user", content: "hey" },
         { role: "assistant", content: [{ type: "tool_use", id: "tu_1", name: "my_tool", input: {} }] },
         { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", content: "done" }] },
       ],
       tools: [myTool],
-    });
-    query.session.push(assistantText("ok"));
-    for (const message of textStream("msg_2")) query.session.push(message);
-    const turn2 = await turn2Promise;
-    const text2 = await turn2.response.text();
+    }, textTurn("msg_2", "hi"));
+    const text2 = await (await turn2).response.text();
     expect(text2).toContain("\"text\":\"hi\"");
     expect(sdk.state.queries).toHaveLength(1);
     expect(sdk.state.closes).toBe(0);
@@ -213,25 +219,18 @@ describe("claude agent sessions", () => {
   });
 
   it("falls back to a checkpoint restart when the history does not match", async () => {
-    const { sdk, run } = setup();
-    const turn1Promise = run({ messages: [{ role: "user", content: "hey" }] });
-    await viHelper.waitFor(() => expect(sdk.state.queries).toHaveLength(1));
-    const query = sdk.state.queries[0];
-    for (const message of textStream("msg_1")) query.session.push(message);
-    const turn1 = await turn1Promise;
-    await turn1.response.text();
+    const { sdk, startTurn } = setup();
+    const turn1 = await startTurn({ messages: [{ role: "user", content: "hey" }] }, textTurn("msg_1", "hi"));
+    await (await turn1).response.text();
 
-    const turn2Promise = run({
+    const turn2 = await startTurn({
       messages: [
         { role: "user", content: "yo" },
         { role: "assistant", content: [{ type: "text", text: "hi" }] },
         { role: "user", content: "again" },
       ],
-    });
-    await viHelper.waitFor(() => expect(sdk.state.queries).toHaveLength(2));
-    for (const message of textStream("msg_2")) sdk.state.queries[1].session.push(message);
-    const turn2 = await turn2Promise;
-    const text2 = await turn2.response.text();
+    }, textTurn("msg_2", "hi"), 2);
+    const text2 = await (await turn2).response.text();
     expect(text2).toContain("\"text\":\"hi\"");
     expect(sdk.state.closes).toBe(1);
     await viHelper.waitFor(() => expect(sdk.state.prompts).toHaveLength(2));
@@ -241,14 +240,10 @@ describe("claude agent sessions", () => {
   });
 
   it("stops an idle session after five minutes", async () => {
-    const { sdk, run } = setup();
+    const { sdk, startTurn } = setup();
     viHelper.useFakeTimers();
-    const turnPromise = run({ messages: [{ role: "user", content: "hey" }] });
-    await viHelper.waitFor(() => expect(sdk.state.queries).toHaveLength(1));
-    const query = sdk.state.queries[0];
-    for (const message of textStream("msg_1")) query.session.push(message);
-    const turn = await turnPromise;
-    await turn.response.text();
+    const turn = await startTurn({ messages: [{ role: "user", content: "hey" }] }, textTurn("msg_1", "hi"));
+    await (await turn).response.text();
     expect(sdk.state.closes).toBe(0);
     expect(profileModule.isClaudeProfileBusy("conn-sess")).toBe(true);
 
@@ -260,25 +255,19 @@ describe("claude agent sessions", () => {
   });
 
   it("restarts the process when the tool set changes", async () => {
-    const { sdk, run } = setup();
-    const turn1Promise = run({ messages: [{ role: "user", content: "hey" }], tools: [myTool] });
-    await viHelper.waitFor(() => expect(sdk.state.queries).toHaveLength(1));
-    for (const message of textStream("msg_1")) sdk.state.queries[0].session.push(message);
-    const turn1 = await turn1Promise;
-    await turn1.response.text();
+    const { sdk, startTurn } = setup();
+    const turn1 = await startTurn({ messages: [{ role: "user", content: "hey" }], tools: [myTool] }, textTurn("msg_1", "hi"));
+    await (await turn1).response.text();
 
-    const turn2Promise = run({
+    const turn2 = await startTurn({
       messages: [
         { role: "user", content: "hey" },
         { role: "assistant", content: [{ type: "text", text: "hi" }] },
         { role: "user", content: "more" },
       ],
       tools: [otherTool],
-    });
-    await viHelper.waitFor(() => expect(sdk.state.queries).toHaveLength(2));
-    for (const message of textStream("msg_2")) sdk.state.queries[1].session.push(message);
-    const turn2 = await turn2Promise;
-    await turn2.response.text();
+    }, textTurn("msg_2", "hi"), 2);
+    await (await turn2).response.text();
     expect(sdk.state.closes).toBe(1);
     await viHelper.waitFor(() => expect(sdk.state.prompts).toHaveLength(2));
     const checkpoint = sdk.state.prompts[1].message.content.find((block) => block.type === "text" && block.text.startsWith("<conversation-checkpoint>"));
@@ -305,5 +294,154 @@ describe("claude agent sessions", () => {
     expect(sdk.state.closes).toBe(0);
     expect(executorModule.__test__.sessionCount()).toBe(1);
     expect(executorModule.__test__.runningCounts().total).toBe(1);
+  });
+
+  it("keeps one process across a three-turn text conversation", async () => {
+    const { sdk, startTurn } = setup();
+    const turn1 = await startTurn({ messages: [{ role: "user", content: "hey" }] }, textTurn("msg_1", "one"));
+    await (await turn1).response.text();
+    const turn2 = await startTurn({
+      messages: [
+        { role: "user", content: "hey" },
+        { role: "assistant", content: [{ type: "text", text: "one" }] },
+        { role: "user", content: "more" },
+      ],
+    }, textTurn("msg_2", "two"));
+    await (await turn2).response.text();
+    const turn3 = await startTurn({
+      messages: [
+        { role: "user", content: "hey" },
+        { role: "assistant", content: [{ type: "text", text: "one" }] },
+        { role: "user", content: "more" },
+        { role: "assistant", content: [{ type: "text", text: "two" }] },
+        { role: "user", content: "again" },
+      ],
+    }, textTurn("msg_3", "three"));
+    const text3 = await (await turn3).response.text();
+    expect(text3).toContain("\"text\":\"three\"");
+    expect(sdk.state.queries).toHaveLength(1);
+    expect(sdk.state.closes).toBe(0);
+    await viHelper.waitFor(() => expect(sdk.state.prompts).toHaveLength(3));
+    const checkpointed = sdk.state.prompts.some((prompt) => prompt.message.content.some((block) => block.type === "text" && block.text.startsWith("<conversation-checkpoint>")));
+    expect(checkpointed).toBe(false);
+  });
+
+  it("keeps one process across a three-turn tool loop", async () => {
+    const { sdk, startTurn } = setup();
+    const turn1 = await startTurn({ messages: [{ role: "user", content: "hey" }], tools: [myTool] }, toolUseTurn("tu_1"));
+    await (await turn1).response.text();
+    const query = sdk.state.queries[0];
+    const tool = query.options.mcpServers.literouter.tools[0];
+    const hook = query.options.hooks.PreToolUse[0].hooks[0];
+    const fire = async (id) => {
+      await hook({ hook_event_name: "PreToolUse", tool_use_id: id, tool_name: "my_tool" });
+      return tool.handler();
+    };
+    const held1 = fire("tu_1");
+
+    const turn2 = await startTurn({
+      messages: [
+        { role: "user", content: "hey" },
+        { role: "assistant", content: [{ type: "tool_use", id: "tu_1", name: "my_tool", input: {} }] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", content: "done1" }] },
+      ],
+      tools: [myTool],
+    }, toolUseTurn("tu_2"));
+    await (await turn2).response.text();
+    const held2 = fire("tu_2");
+
+    const turn3 = await startTurn({
+      messages: [
+        { role: "user", content: "hey" },
+        { role: "assistant", content: [{ type: "tool_use", id: "tu_1", name: "my_tool", input: {} }] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", content: "done1" }] },
+        { role: "assistant", content: [{ type: "tool_use", id: "tu_2", name: "my_tool", input: {} }] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_2", content: [{ type: "text", text: "done2" }, { type: "image", source: { type: "base64", media_type: "image/png", data: "AAA" } }] }] },
+      ],
+      tools: [myTool],
+    }, textTurn("msg_3", "final"));
+    const text3 = await (await turn3).response.text();
+    expect(text3).toContain("\"text\":\"final\"");
+    expect(sdk.state.queries).toHaveLength(1);
+    expect(sdk.state.closes).toBe(0);
+    await viHelper.waitFor(() => expect(sdk.state.prompts).toHaveLength(1));
+    expect(await held1).toEqual({ content: [{ type: "text", text: "done1" }], isError: false });
+    expect(await held2).toEqual({
+      content: [{ type: "text", text: "done2" }, { type: "image", data: "AAA", mimeType: "image/png" }],
+      isError: false,
+    });
+  });
+
+  it("queues a concurrent request on the same conversation instead of interleaving", async () => {
+    const { sdk, run } = setup();
+    const aPromise = run({ messages: [{ role: "user", content: "hey" }] });
+    await viHelper.waitFor(() => expect(sdk.state.queries).toHaveLength(1));
+    const query = sdk.state.queries[0];
+    const bPromise = run({
+      messages: [
+        { role: "user", content: "hey" },
+        { role: "assistant", content: [{ type: "text", text: "aaa" }] },
+        { role: "user", content: "more" },
+      ],
+    });
+    for (const message of textTurn("msg_a", "aaa")) query.session.push(message);
+    const a = await aPromise;
+    const textA = await a.response.text();
+    for (const message of textTurn("msg_b", "bbb")) query.session.push(message);
+    const b = await bPromise;
+    const textB = await b.response.text();
+    expect(textA).toContain("\"text\":\"aaa\"");
+    expect(textB).toContain("\"text\":\"bbb\"");
+    expect(sdk.state.queries).toHaveLength(1);
+    expect(sdk.state.closes).toBe(0);
+    await viHelper.waitFor(() => expect(sdk.state.prompts).toHaveLength(2));
+  });
+
+  it("drops a crashed process and falls back to a checkpoint restart", async () => {
+    const { sdk, run } = setup();
+    const turnPromise = run({ messages: [{ role: "user", content: "hey" }] });
+    await viHelper.waitFor(() => expect(sdk.state.queries).toHaveLength(1));
+    const query = sdk.state.queries[0];
+    query.session.push(streamEvent({ type: "message_start", message: { id: "msg_1" } }));
+    query.session.push(streamEvent({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "par" } }));
+    const turn = await turnPromise;
+    query.session.end();
+    const text = await turn.response.text();
+    expect(text).toContain("par");
+    expect(profileModule.isClaudeProfileBusy("conn-sess")).toBe(false);
+    expect(executorModule.__test__.runningCounts().total).toBe(0);
+
+    const turn2 = await startTurn({
+      messages: [
+        { role: "user", content: "hey" },
+        { role: "assistant", content: [{ type: "text", text: "par" }] },
+        { role: "user", content: "again" },
+      ],
+    }, textTurn("msg_2", "hi"), 2);
+    await (await turn2).response.text();
+    expect(sdk.state.closes).toBe(0);
+    await viHelper.waitFor(() => expect(sdk.state.prompts).toHaveLength(2));
+    const checkpoint = sdk.state.prompts[1].message.content.find((block) => block.type === "text" && block.text.startsWith("<conversation-checkpoint>"));
+    expect(checkpoint.text).toContain("user: hey");
+  });
+
+  it("streams chunks to the client before the turn ends", async () => {
+    const { sdk, run } = setup();
+    const turnPromise = run({ messages: [{ role: "user", content: "hey" }] });
+    await viHelper.waitFor(() => expect(sdk.state.queries).toHaveLength(1));
+    const query = sdk.state.queries[0];
+    query.session.push(streamEvent({ type: "message_start", message: { id: "msg_1" } }));
+    const turn = await turnPromise;
+    const reader = turn.response.body.getReader();
+    const decoder = new TextDecoder();
+    const first = await reader.read();
+    expect(decoder.decode(first.value)).toContain("event: message_start");
+    query.session.push(streamEvent({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "late" } }));
+    const second = await reader.read();
+    expect(decoder.decode(second.value)).toContain("late");
+    query.session.push({ type: "result", subtype: "success" });
+    const done = await reader.read();
+    expect(done.done).toBe(true);
+    expect(sdk.state.closes).toBe(0);
   });
 });

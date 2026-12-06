@@ -104,9 +104,14 @@ function createPendingTools() {
 }
 
 function toolResultFor(block) {
-  const content = typeof block.content === "string"
+  const raw = typeof block.content === "string"
     ? [{ type: "text", text: block.content }]
     : Array.isArray(block.content) ? block.content : [];
+  const content = raw.map((item) => (
+    item?.type === "image" && item.source?.type === "base64"
+      ? { type: "image", data: item.source.data, mimeType: item.source.media_type }
+      : item
+  ));
   return { content, isError: block.is_error === true };
 }
 
@@ -265,11 +270,39 @@ function finishTurn(entry, process, parked, assistantHashes) {
   process.fingerprints.push(...assistantHashes);
   process.lastUsed = Date.now();
   process.profile.syncProfileCredentials(process.credentials).catch(() => {});
-  if (!parked) armIdle(entry, process);
+  if (!parked && !process.ended) armIdle(entry, process);
 }
 
 function createState() {
   return { assistantHashes: [], calledTools: false, replyEnded: false };
+}
+
+function collectAssistant(process, ctx, state, message) {
+  state.assistantHashes.push(messageFingerprint(rewriteAssistantMessage(message.message, ctx.nameMap)));
+  const content = Array.isArray(message.message?.content) ? message.message.content : [];
+  for (const block of content) {
+    if (block?.type === "tool_use" && ctx.nameMap.has(block.name)) {
+      process.pending.expect(block.id);
+      state.calledTools = true;
+    }
+  }
+}
+
+async function primeTurn(process, ctx, state, primed) {
+  for (;;) {
+    throwIfAborted(ctx.signal);
+    const message = await nextTurnMessage(process);
+    if (!message) return { kind: "end" };
+    primed.push(message);
+    if (message.type === "stream_event" && message.parent_tool_use_id === null) {
+      if (message.event?.type === "message_stop") state.replyEnded = true;
+    } else if (message.type === "assistant" && message.parent_tool_use_id === null) {
+      if (message.error) return classifySdkMessage(message);
+      collectAssistant(process, ctx, state, message);
+    }
+    const classified = classifySdkMessage(message);
+    if (classified) return classified;
+  }
 }
 
 async function readTurnMessages(process, ctx, state, onMessage) {
@@ -282,14 +315,7 @@ async function readTurnMessages(process, ctx, state, onMessage) {
       if (message.event?.type === "message_stop") state.replyEnded = true;
     } else if (message.type === "assistant" && message.parent_tool_use_id === null) {
       if (message.error) return { failure: classifySdkMessage(message) };
-      state.assistantHashes.push(messageFingerprint(rewriteAssistantMessage(message.message, ctx.nameMap)));
-      const content = Array.isArray(message.message?.content) ? message.message.content : [];
-      for (const block of content) {
-        if (block?.type === "tool_use" && ctx.nameMap.has(block.name)) {
-          process.pending.expect(block.id);
-          state.calledTools = true;
-        }
-      }
+      collectAssistant(process, ctx, state, message);
       if (ctx.stopAtToolUse && state.calledTools) return { parked: true };
     } else if (message.type === "result") {
       const classified = classifySdkMessage(message);
@@ -326,19 +352,23 @@ function streamTurn(entry, process, ctx) {
   const encoder = new TextEncoder();
   const state = createState();
   const primed = [];
-  return readTurnMessages(process, ctx, state, (message) => primed.push(message)).then((outcome) => {
-    if (outcome.failure) {
+  return primeTurn(process, ctx, state, primed).then((verdict) => {
+    if (verdict.kind === "limit" || verdict.kind === "auth") {
+      return settleTurn(entry, process).then(() => ({
+        response: verdict.kind === "limit" ? limitResponse(verdict.resetsAtMs) : authResponse(),
+        settled: Promise.resolve(),
+      }));
+    }
+    if (verdict.kind !== "stream") {
       return settleTurn(entry, process).then(() => {
-        if (outcome.failure.kind === "limit") return { response: limitResponse(outcome.failure.resetsAtMs), settled: Promise.resolve() };
-        if (outcome.failure.kind === "auth") return { response: authResponse(), settled: Promise.resolve() };
-        throw new Error(outcome.failure.message || "Claude Code run failed");
+        throw new Error(verdict.kind === "error" ? (verdict.message || "Claude Code run failed") : "Claude Code ended the turn without producing a response");
       });
     }
     let settle;
     const settled = new Promise((resolve) => { settle = resolve; });
     const bodyStream = new ReadableStream({
       async start(controller) {
-        let parked = outcome.parked === true;
+        let parked = state.calledTools && state.replyEnded;
         const emit = (message) => {
           if (message.type === "stream_event" && message.parent_tool_use_id === null) {
             controller.enqueue(encoder.encode(sseFrame(rewriteEventNames(message.event, ctx.nameMap))));
@@ -346,9 +376,22 @@ function streamTurn(entry, process, ctx) {
         };
         try {
           for (const message of primed) emit(message);
-          if (!parked) {
-            const more = await readTurnMessages(process, ctx, state, emit);
-            if (more.parked) parked = true;
+          while (!parked) {
+            throwIfAborted(ctx.signal);
+            const message = await nextTurnMessage(process);
+            if (!message) break;
+            if (message.type === "stream_event" && message.parent_tool_use_id === null) {
+              emit(message);
+              if (message.event?.type === "message_stop") {
+                state.replyEnded = true;
+                if (state.calledTools) { parked = true; break; }
+              }
+            } else if (message.type === "assistant" && message.parent_tool_use_id === null) {
+              if (message.error) break;
+              collectAssistant(process, ctx, state, message);
+              if (state.calledTools && state.replyEnded) { parked = true; break; }
+            } else if (message.type === "result") break;
+            else if (message.type === "rate_limit_event" && message.rate_limit_info?.status === "rejected") break;
           }
         } catch (error) {
           await settleTurn(entry, process).catch(() => {});
@@ -479,8 +522,9 @@ export async function runConversation(ctx) {
         if (!feed.ok) {
           await stopProcess(entry, process);
           process = undefined;
-        } else if (feed.userContent.length > 0) {
-          pushUser(process, feed.userContent);
+        } else {
+          if (feed.userContent.length > 0) pushUser(process, feed.userContent);
+          process.fingerprints.push(...hashes.slice(matched));
         }
       }
     }
