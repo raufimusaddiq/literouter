@@ -155,6 +155,10 @@ export function isClaudeOAuthConnection(conn) {
     && conn.accessToken.includes("sk-ant-oat");
 }
 
+export function isClaudeSetupTokenConnection(conn) {
+  return isClaudeOAuthConnection(conn) && conn?.providerSpecificData?.claudeLoginMethod === "setup-token";
+}
+
 export function ensureClaudeAgentInstalled() {
   if (isInstallCurrent()) return Promise.resolve(null);
   return installClaudeAgent().catch((err) => {
