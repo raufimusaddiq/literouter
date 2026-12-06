@@ -23,9 +23,14 @@ export const LOGIN_MODES = {
 const jobs = new Map();
 
 function scheduleCatalogProbe(connectionId) {
-  import("open-sse/executors/claudeAgent/probe.js")
-    .then(({ probeClaudeModels }) => getProviderConnectionById(connectionId))
-    .then((connection) => (connection ? probeClaudeModels(connection, { force: true }) : null))
+  Promise.all([
+    import("open-sse/executors/claudeAgent/probe.js"),
+    getProviderConnectionById(connectionId),
+  ])
+    .then(([{ probeClaudeModels }, connection]) => {
+      if (connection) return probeClaudeModels(connection, { force: true });
+      return null;
+    })
     .catch(() => {});
 }
 
