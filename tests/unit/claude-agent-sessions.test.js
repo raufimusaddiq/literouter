@@ -627,6 +627,9 @@ describe("claude agent sessions", () => {
       signal: new AbortController().signal,
     });
     await viHelper.waitFor(() => expect(sdk.state.queries.length).toBe(1));
+    for (const message of textTurn("msg_1", "hi")) sdk.state.queries[0].session.push(message);
+    const text = await (await turn).response.text();
+    expect(text).toContain("\"text\":\"hi\"");
     const runsDir = path.join(install.CLAUDE_AGENT_DIR, "runs");
     expect(fs.readdirSync(runsDir)).toHaveLength(1);
     const marker = path.join(profileModule.profileDir("conn-sess"), ".literouter-sync.json");
