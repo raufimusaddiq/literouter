@@ -24,6 +24,7 @@ function seedInstall() {
   const binary = install.findClaudeBinary({ exists: () => true });
   fs.mkdirSync(path.dirname(binary), { recursive: true });
   fs.writeFileSync(binary, "");
+  fs.chmodSync(binary, 0o755);
 }
 
 function fakeProc() {
@@ -47,8 +48,8 @@ function fakeProc() {
 }
 
 const post = (route, url, body) =>
-  route.POST(new Request(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
-const get = (route, url) => route.GET(new Request(url));
+  route.POST(new Request(`http://localhost${url}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
+const get = (route, url) => route.GET(new Request(`http://localhost${url}`));
 
 beforeAll(async () => {
   install = await import("@/lib/claudeAgent/install.js");

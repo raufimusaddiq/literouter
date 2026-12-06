@@ -85,14 +85,19 @@ class LoginJob {
       this.error = `claude exited with code ${code}`;
       return;
     }
-    const status = Bun.spawnSync([this.claudePath, "auth", "status"], {
-      cwd: this.dir,
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-      env: this.env,
-      windowsHide: true,
-    });
+    let status;
+    try {
+      status = Bun.spawnSync([this.claudePath, "auth", "status"], {
+        cwd: this.dir,
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+        env: this.env,
+        windowsHide: true,
+      });
+    } catch {
+      status = { exitCode: 1 };
+    }
     if (status.exitCode !== 0) {
       this.error = "claude auth status says the profile is not signed in";
       return;

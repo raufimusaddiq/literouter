@@ -41,6 +41,7 @@ export function mockBootCollaborators() {
     installClaudeAgent: () => Promise.resolve(null),
     isClaudeOAuthConnection: (conn) =>
       conn?.provider === "claude" && conn?.authType === "oauth" && typeof conn?.accessToken === "string" && conn.accessToken.includes("sk-ant-oat"),
+    isClaudeSetupTokenConnection: (conn) => conn?.providerSpecificData?.claudeLoginMethod === "setup-token",
     ensureClaudeAgentInstalled: () => Promise.resolve(null),
     ensureClaudeAgentInstalledForConnections: (...a) => calls.claudeAgent(...a),
     getInstallLogTail: () => "",

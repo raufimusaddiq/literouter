@@ -117,7 +117,7 @@ describe("ClaudeCodeLoginModal", () => {
     await click(buttonWith(container, "Start sign-in"));
     await flush();
 
-    setValue(container.querySelector("input"), "abc123");
+    await act(async () => { setValue(container.querySelector("input"), "abc123"); });
     await click(buttonWith(container, "Send code"));
     await flush();
 

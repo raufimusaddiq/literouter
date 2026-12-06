@@ -22,6 +22,7 @@ function seedInstall() {
   const binary = install.findClaudeBinary({ exists: () => true });
   fs.mkdirSync(path.dirname(binary), { recursive: true });
   fs.writeFileSync(binary, "");
+  fs.chmodSync(binary, 0o755);
 }
 
 function fakeProc({ stdout = [], stderr = [], exitCode = 0 } = {}) {
@@ -87,8 +88,9 @@ describe("claude agent login", () => {
     const fake = fakeProc({ stdout: ["Open https://claude.ai/oauth/code?state=1 and paste the code\n"] });
     stubSpawn(fake);
     const view = await login.startClaudeLogin({ connectionId: conn.id });
+    await login.__test__.jobs.get(conn.id).pumping;
     expect(view.running).toBe(true);
-    expect(view.url).toBe("https://claude.ai/oauth/code?state=1");
+    expect(login.getClaudeLogin(conn.id).url).toBe("https://claude.ai/oauth/code?state=1");
     expect(view.connectionId).toBe(conn.id);
     expect(view.mode).toBe("claude-login");
   });

@@ -156,7 +156,7 @@ export function isClaudeOAuthConnection(conn) {
 }
 
 export function isClaudeSetupTokenConnection(conn) {
-  return isClaudeOAuthConnection(conn) && conn?.providerSpecificData?.claudeLoginMethod === "setup-token";
+  return conn?.providerSpecificData?.claudeLoginMethod === "setup-token";
 }
 
 export function ensureClaudeAgentInstalled() {
