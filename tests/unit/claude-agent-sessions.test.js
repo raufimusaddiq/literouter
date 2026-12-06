@@ -379,6 +379,50 @@ describe("claude agent sessions", () => {
     });
   });
 
+  it("delivers image and document tool results through the MCP result and the PostToolUse hook", async () => {
+    const { sdk, startTurn } = setup();
+    const turn1 = await startTurn({ messages: [{ role: "user", content: "hey" }], tools: [myTool] }, toolUseTurn("tu_1"));
+    await (await turn1).response.text();
+    const query = sdk.state.queries[0];
+    const tool = query.options.mcpServers.literouter.tools[0];
+    await query.options.hooks.PreToolUse[0].hooks[0]({ hook_event_name: "PreToolUse", tool_use_id: "tu_1", tool_name: "my_tool" });
+    const handlerPromise = tool.handler();
+
+    const document = { type: "document", source: { type: "base64", media_type: "application/pdf", data: "PDF" } };
+    const urlImage = { type: "image", source: { type: "url", url: "https://x.test/y.png" } };
+    const turn2 = await startTurn({
+      messages: [
+        { role: "user", content: "hey" },
+        { role: "assistant", content: [{ type: "tool_use", id: "tu_1", name: "my_tool", input: {} }] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", is_error: true, content: [
+          { type: "text", text: "see" },
+          { type: "image", source: { type: "base64", media_type: "image/png", data: "AAA" } },
+          urlImage,
+          document,
+        ] }] },
+      ],
+      tools: [myTool],
+    }, textTurn("msg_2", "hi"));
+    await (await turn2).response.text();
+    expect(await handlerPromise).toEqual({
+      content: [
+        { type: "text", text: "see" },
+        { type: "image", data: "AAA", mimeType: "image/png" },
+        { type: "text", text: "Attached document or image follows." },
+        { type: "text", text: "Attached document or image follows." },
+      ],
+      isError: true,
+    });
+    const hookOut = await query.options.hooks.PostToolUse[0].hooks[0]({ hook_event_name: "PostToolUse", tool_use_id: "tu_1" });
+    expect(hookOut.hookSpecificOutput.updatedMCPToolOutput).toEqual([
+      { type: "text", text: "see" },
+      { type: "image", source: { type: "base64", media_type: "image/png", data: "AAA" } },
+      urlImage,
+      document,
+    ]);
+    expect(await query.options.hooks.PostToolUse[0].hooks[0]({ hook_event_name: "PostToolUse", tool_use_id: "tu_1" })).toEqual({});
+  });
+
   it("queues a concurrent request on the same conversation instead of interleaving", async () => {
     const { sdk, run } = setup();
     const aPromise = run({ messages: [{ role: "user", content: "hey" }] });

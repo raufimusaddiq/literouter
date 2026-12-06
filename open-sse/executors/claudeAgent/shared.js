@@ -7,6 +7,8 @@ import { normalizeString } from "../../utils/proxyFetch.js";
 export const MCP_SERVER_NAME = "literouter";
 export const TOOL_PREFIX = "mcp__literouter__";
 export const TOOL_NAME_LIMIT = 64;
+export const MAX_RESULT_SIZE_CHARS = 500_000;
+export const ATTACHMENT_NOTICE = "Attached document or image follows.";
 export const BILLING_PREFIX = "x-anthropic-billing-header:";
 export const NOT_INSTALLED_MESSAGE = "Claude Agent runtime is not installed yet — installing it now, retry shortly";
 
@@ -59,7 +61,7 @@ export function resultText(content) {
 
 export function renderCheckpoint(messages) {
   const lines = [];
-  const images = [];
+  const media = [];
   for (const message of messages) {
     const role = message?.role === "assistant" ? "assistant" : "user";
     const content = message?.content;
@@ -76,14 +78,14 @@ export function renderCheckpoint(messages) {
         const errorAttr = block.is_error ? " is_error=\"true\"" : "";
         parts.push(`<tool_result id="${block.tool_use_id}"${errorAttr}>${resultText(block.content)}</tool_result>`);
         if (Array.isArray(block.content)) {
-          for (const nested of block.content) if (nested?.type === "image") images.push(nested);
+          for (const nested of block.content) if (nested?.type === "image" || nested?.type === "document") media.push(nested);
         }
-      } else if (block?.type === "image") images.push(block);
+      } else if (block?.type === "image" || block?.type === "document") media.push(block);
     }
     if (parts.length) lines.push(`${role}: ${parts.join("\n")}`);
   }
   const text = lines.length ? `<conversation-checkpoint>\n${lines.join("\n")}\n</conversation-checkpoint>` : "";
-  return { text, images };
+  return { text, media };
 }
 
 export function buildPromptContent(body) {
@@ -94,10 +96,10 @@ export function buildPromptContent(body) {
   }
   const latest = latestIndex >= 0 ? messages[latestIndex] : { role: "user", content: "" };
   const prior = messages.filter((_, i) => i !== latestIndex);
-  const { text: checkpoint, images } = renderCheckpoint(prior);
+  const { text: checkpoint, media } = renderCheckpoint(prior);
   const content = [];
   if (checkpoint) content.push({ type: "text", text: checkpoint });
-  content.push(...images);
+  content.push(...media);
   const latestContent = latest.content;
   if (typeof latestContent === "string") {
     if (latestContent.trim()) content.push({ type: "text", text: latestContent });
@@ -137,13 +139,16 @@ export function jsonSchemaAsZod(inputSchema) {
 
 export function buildToolServer(sdk, tools, pending = null) {
   const nameMap = buildToolNameMap(tools);
-  const definitions = tools.map((tool) => sdk.tool(
-    shortToolName(String(tool.name)),
-    tool.description ?? "",
-    jsonSchemaAsZod(tool.input_schema),
-    pending ? () => pending.handler() : () => new Promise(() => {}),
-    { annotations: { readOnlyHint: false }, alwaysLoad: true },
-  ));
+  const definitions = tools.map((tool) => ({
+    ...sdk.tool(
+      shortToolName(String(tool.name)),
+      tool.description ?? "",
+      jsonSchemaAsZod(tool.input_schema),
+      pending ? () => pending.handler() : () => new Promise(() => {}),
+      { annotations: { readOnlyHint: false }, alwaysLoad: true },
+    ),
+    _meta: { "anthropic/alwaysLoad": true, "anthropic/maxResultSizeChars": MAX_RESULT_SIZE_CHARS },
+  }));
   return { server: sdk.createSdkMcpServer({ name: MCP_SERVER_NAME, tools: definitions }), nameMap };
 }
 
@@ -153,6 +158,15 @@ export function buildToolHooks(pending) {
       hooks: [async (input) => {
         if (input?.hook_event_name === "PreToolUse") pending.hook(input.tool_use_id);
         return {};
+      }],
+    }],
+    PostToolUse: [{
+      hooks: [async (input) => {
+        if (input?.hook_event_name !== "PostToolUse") return {};
+        const replacement = pending.after(input.tool_use_id);
+        return replacement
+          ? { hookSpecificOutput: { hookEventName: "PostToolUse", updatedMCPToolOutput: replacement } }
+          : {};
       }],
     }],
   };
@@ -313,6 +327,7 @@ function canonicalBlock(block) {
   if (block.type === "tool_use") return { type: "tool_use", id: block.id ?? null, name: block.name ?? "", input: block.input ?? {} };
   if (block.type === "tool_result") return { type: "tool_result", tool_use_id: block.tool_use_id ?? null, is_error: block.is_error === true, content: canonicalContent(block.content) };
   if (block.type === "image") return { type: "image", source: block.source ?? null };
+  if (block.type === "document") return { type: "document", source: block.source ?? null };
   if (block.type === "thinking") return { type: "thinking", thinking: block.thinking ?? "" };
   if (block.type === "redacted_thinking") return { type: "redacted_thinking", data: block.data ?? "" };
   return { type: block.type ?? "text", text: typeof block.text === "string" ? block.text : "" };

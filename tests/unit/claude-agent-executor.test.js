@@ -147,6 +147,7 @@ describe("claude agent executor", () => {
     expect(state.mcpServers[0].tools[0].name).toBe("my_tool");
     expect(state.mcpServers[0].tools[0].extras.annotations.readOnlyHint).toBe(false);
     expect(state.mcpServers[0].tools[0].extras.alwaysLoad).toBe(true);
+    expect(state.mcpServers[0].tools[0]._meta["anthropic/maxResultSizeChars"]).toBe(500_000);
   });
 
   it("closes the stream at message_stop after a tool_use even when the session never ends", async () => {
@@ -195,6 +196,28 @@ describe("claude agent executor", () => {
     expect(checkpoint.text).toContain("<tool_call id=\"tu_9\" name=\"my_tool\">{\"a\":1}</tool_call>");
     expect(checkpoint.text).toContain("<tool_result id=\"tu_9\" is_error=\"true\">done</tool_result>");
     expect(content.some((block) => block.type === "image")).toBe(true);
+    expect(content.some((block) => block.type === "text" && block.text === "latest")).toBe(true);
+  });
+
+  it("passes documents from prior tool results through the checkpoint as document blocks", async () => {
+    const result = await runAgent([
+      streamEvent({ type: "message_start", message: { id: "msg_d" } }),
+      streamEvent({ type: "message_stop" }),
+      { type: "result", subtype: "success" },
+    ], {
+      messages: [
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_d", content: [
+          { type: "text", text: "doc" },
+          { type: "document", source: { type: "base64", media_type: "application/pdf", data: "PDF" } },
+        ] }] },
+        { role: "user", content: "latest" },
+      ],
+    });
+    await result.response.text();
+    const promptMessages = [];
+    for await (const message of sdkState.sdk.state.queries[0].prompt) promptMessages.push(message);
+    const content = promptMessages[0].message.content;
+    expect(content.some((block) => block.type === "document" && block.source.data === "PDF")).toBe(true);
     expect(content.some((block) => block.type === "text" && block.text === "latest")).toBe(true);
   });
 
