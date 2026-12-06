@@ -1,6 +1,6 @@
 
 import { describe, it, expect } from "bun:test";
-import { applyCloaking, cloakClaudeTools, decloakStreamChunk } from "../../open-sse/utils/claudeCloaking.js";
+import { applyCloaking, cloakClaudeTools, decloakStreamChunk, decloakToolNames } from "../../open-sse/utils/claudeCloaking.js";
 import { CLAUDE_TOOL_SUFFIX } from "../../open-sse/config/appConstants.js";
 
 it("advertises a Claude Code version accepted by Fable 5.1", () => {
@@ -165,8 +165,15 @@ describe("decloakStreamChunk", () => {
 
   it("tolerates null chunks and missing maps (stream flush path)", () => {
     expect(decloakStreamChunk(null, toolNameMap)).toBeNull();
-    expect(decloakStreamChunk(toolUseStart("run_code" + CLAUDE_TOOL_SUFFIX), null).content_block.name).toBe("run_code");
-    expect(decloakStreamChunk(toolUseStart("run_code" + CLAUDE_TOOL_SUFFIX), new Map()).content_block.name).toBe("run_code");
     expect(decloakStreamChunk(toolUseStart("uncloaked_tool"), null).content_block.name).toBe("uncloaked_tool");
+  });
+
+  it("decloaks only through an explicit map", () => {
+    expect(decloakStreamChunk(toolUseStart("foo_ide"), null).content_block.name).toBe("foo_ide");
+    expect(decloakStreamChunk(toolUseStart("foo_ide"), new Map()).content_block.name).toBe("foo_ide");
+    expect(decloakStreamChunk(toolUseStart("run_code" + CLAUDE_TOOL_SUFFIX), null).content_block.name).toBe("run_code" + CLAUDE_TOOL_SUFFIX);
+    const body = { content: [{ type: "tool_use", id: "t1", name: "foo_ide" }] };
+    expect(decloakToolNames(body, null).content[0].name).toBe("foo_ide");
+    expect(decloakToolNames(body, undefined).content[0].name).toBe("foo_ide");
   });
 });
