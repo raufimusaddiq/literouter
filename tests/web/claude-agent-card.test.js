@@ -87,6 +87,73 @@ describe("ClaudeAgentCard", () => {
     expect(posts).toEqual([{ force: true }]);
   });
 
+  it("offers Update to the newest version, labelled untested above the tested range", async () => {
+    const posts = [];
+    globalThis.fetch = (url, init) => {
+      if (String(url) === "/api/claude-agent/install") {
+        posts.push(JSON.parse(init.body));
+        return statusResponse({ installed: true, sdkVersion: "0.3.400", claudePath: "/x/claude", claudeVersion: "2.1.400", installing: false, logTail: "" })();
+      }
+      return statusResponse({
+        installed: true,
+        sdkVersion: "0.3.337",
+        claudePath: "/x/claude",
+        claudeVersion: "2.1.337",
+        chosenVersion: "0.3.337",
+        tested: { lowest: "0.3.337", highest: "0.3.337" },
+        latest: "0.3.400",
+        claudeCodeVersion: "2.1.400",
+        updateAvailable: true,
+        latestUntested: true,
+        installing: false,
+        logTail: "",
+      })();
+    };
+
+    const { container } = await mountCard();
+
+    expect(container.textContent).toContain("latest v0.3.400");
+    expect(container.textContent).toContain("untested");
+
+    const button = [...container.querySelectorAll("button")].find((b) => b.textContent.includes("Update"));
+    expect(button).toBeDefined();
+    await click(button);
+    await flush();
+    expect(posts).toEqual([{ version: "0.3.400" }]);
+  });
+
+  it("rolls back to the tested pin when the chosen version moved past it", async () => {
+    const posts = [];
+    globalThis.fetch = (url, init) => {
+      if (String(url) === "/api/claude-agent/install") {
+        posts.push(JSON.parse(init.body));
+        return statusResponse({ installed: true, sdkVersion: "0.3.337", claudePath: "/x/claude", claudeVersion: "2.1.337", installing: false, logTail: "" })();
+      }
+      return statusResponse({
+        installed: true,
+        sdkVersion: "0.3.400",
+        claudePath: "/x/claude",
+        claudeVersion: "2.1.400",
+        chosenVersion: "0.3.400",
+        tested: { lowest: "0.3.337", highest: "0.3.337" },
+        latest: "0.3.400",
+        claudeCodeVersion: "2.1.400",
+        updateAvailable: false,
+        latestUntested: true,
+        installing: false,
+        logTail: "",
+      })();
+    };
+
+    const { container } = await mountCard();
+
+    const button = [...container.querySelectorAll("button")].find((b) => b.textContent.includes("Roll back"));
+    expect(button).toBeDefined();
+    await click(button);
+    await flush();
+    expect(posts).toEqual([{ version: "0.3.337" }]);
+  });
+
   it("shows the installing view and polls while the server installs", async () => {
     vi.useFakeTimers();
     fakeTimers = true;
