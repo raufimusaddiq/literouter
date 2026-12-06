@@ -61,14 +61,25 @@ export function getInstallInfo() {
     if (!fs.existsSync(pkgJson)) return { installed: false, sdkVersion: null, claudePath: null, claudeVersion: null };
     const pkg = JSON.parse(fs.readFileSync(pkgJson, "utf8"));
     const claudePath = findClaudeBinary();
+    if (!claudePath) return { installed: false, sdkVersion: null, claudePath: null, claudeVersion: null };
     return {
       installed: true,
       sdkVersion: pkg.version || null,
       claudePath,
-      claudeVersion: claudePath ? readClaudeVersion(claudePath) : null,
+      claudeVersion: readClaudeVersion(claudePath),
     };
   } catch {
     return { installed: false, sdkVersion: null, claudePath: null, claudeVersion: null };
+  }
+}
+
+function isInstallCurrent() {
+  try {
+    const pkgJson = path.join(packageRoot(), "package.json");
+    const pkg = JSON.parse(fs.readFileSync(pkgJson, "utf8"));
+    return pkg.version === CLAUDE_AGENT_VERSION && findClaudeBinary() !== null;
+  } catch {
+    return false;
   }
 }
 
@@ -129,6 +140,7 @@ export function isClaudeOAuthConnection(conn) {
 }
 
 export function ensureClaudeAgentInstalled() {
+  if (isInstallCurrent()) return Promise.resolve(null);
   return installClaudeAgent().catch((err) => {
     console.error("[claude-agent] install failed:", err.message);
     return null;
