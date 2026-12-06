@@ -64,8 +64,7 @@ const buttonWith = (container, text) =>
   [...container.querySelectorAll("button")].find((b) => b.textContent.includes(text));
 
 const setValue = (input, value) => {
-  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
-  setter.call(input, value);
+  input.value = value;
   input.dispatchEvent(new Event("input", { bubbles: true }));
   input.dispatchEvent(new Event("change", { bubbles: true }));
 };
