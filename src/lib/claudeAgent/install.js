@@ -55,7 +55,9 @@ function readClaudeVersion(binary) {
   }
 }
 
-export function getInstallInfo() {
+let installInfoCache = null;
+
+function readInstallInfo() {
   try {
     const pkgJson = path.join(packageRoot(), "package.json");
     if (!fs.existsSync(pkgJson)) return { installed: false, sdkVersion: null, claudePath: null, claudeVersion: null };
@@ -73,6 +75,13 @@ export function getInstallInfo() {
   }
 }
 
+export function getInstallInfo() {
+  if (installInfoCache && isInstallCurrent()) return installInfoCache;
+  const info = readInstallInfo();
+  installInfoCache = info.installed ? info : null;
+  return info;
+}
+
 function isInstallCurrent() {
   try {
     const pkgJson = path.join(packageRoot(), "package.json");
@@ -86,7 +95,8 @@ function isInstallCurrent() {
 export function installClaudeAgent({ force = false } = {}) {
   if (installInFlight) return installInFlight;
   if (!force && isInstallCurrent()) return Promise.resolve(getInstallInfo());
-  installInFlight = runInstall().finally(() => { installInFlight = null; });
+  installInfoCache = null;
+  installInFlight = runInstall().finally(() => { installInFlight = null; installInfoCache = null; });
   return installInFlight;
 }
 
