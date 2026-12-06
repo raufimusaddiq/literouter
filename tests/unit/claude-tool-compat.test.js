@@ -97,8 +97,8 @@ describe("Claude streaming no-argument tool call", () => {
   });
 });
 
-describe("Claude OAuth cloaking keeps the original tool name", () => {
-  it("restores a dotted MCP name through sanitizing and cloaking", () => {
+describe("Claude tool-name sanitizing keeps the original tool name", () => {
+  it("restores a dotted MCP name through sanitizing", () => {
     const body = {
       messages: [{ role: "user", content: "hi" }],
       tools: [fn("mcp.srv.list")],

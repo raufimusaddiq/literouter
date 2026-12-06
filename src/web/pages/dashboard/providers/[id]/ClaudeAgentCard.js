@@ -5,7 +5,6 @@ import Card from "@/shared/components/Card";
 import Button from "@/shared/components/Button";
 
 const INSTALL_POLL_MS = 3000;
-const LOG_LINES = 8;
 
 const STATE_VIEWS = {
   installed: { dot: "bg-ok", label: "Installed" },
@@ -15,12 +14,19 @@ const STATE_VIEWS = {
 
 export default function ClaudeAgentCard() {
   const [status, setStatus] = useState(null);
+  const [statusError, setStatusError] = useState("");
+  const [installError, setInstallError] = useState("");
   const [installing, setInstalling] = useState(false);
-  const [error, setError] = useState("");
 
   const refresh = useCallback(async () => {
-    const res = await fetch("/api/claude-agent/status", { cache: "no-store" });
-    if (res.ok) setStatus(await res.json());
+    try {
+      const res = await fetch("/api/claude-agent/status", { cache: "no-store" });
+      if (!res.ok) throw new Error(`status ${res.status}`);
+      setStatus(await res.json());
+      setStatusError("");
+    } catch {
+      setStatusError("Runtime status unavailable");
+    }
   }, []);
 
   useEffect(() => {
@@ -28,15 +34,16 @@ export default function ClaudeAgentCard() {
   }, [refresh]);
 
   const serverInstalling = Boolean(status?.installing);
+  const poll = serverInstalling || (!status && statusError !== "");
   useEffect(() => {
-    if (!serverInstalling) return;
+    if (!poll) return;
     const timer = setInterval(refresh, INSTALL_POLL_MS);
     return () => clearInterval(timer);
-  }, [serverInstalling, refresh]);
+  }, [poll, refresh]);
 
   const install = useCallback(async () => {
     setInstalling(true);
-    setError("");
+    setInstallError("");
     try {
       const res = await fetch("/api/claude-agent/install", {
         method: "POST",
@@ -45,21 +52,22 @@ export default function ClaudeAgentCard() {
       });
       if (!res.ok) {
         const data = await res.json().catch(() => null);
-        setError(data?.error || "Install failed");
+        setInstallError(data?.error || "Install failed");
       }
-      await refresh();
     } catch {
-      setError("Install failed");
+      setInstallError("Install failed");
     } finally {
       setInstalling(false);
     }
+    await refresh();
   }, [refresh]);
 
-  if (!status) return null;
+  if (!status && !statusError && !installError) return null;
 
-  const busy = installing || Boolean(status.installing);
-  const view = STATE_VIEWS[busy ? "installing" : status.installed ? "installed" : "missing"];
-  const logLines = String(status.logTail || "").split("\n").filter(Boolean).slice(-LOG_LINES);
+  const error = installError || statusError;
+  const busy = installing || serverInstalling;
+  const view = STATE_VIEWS[busy ? "installing" : status?.installed ? "installed" : "missing"];
+  const logTail = String(status?.logTail || "").trim();
 
   return (
     <Card
@@ -68,7 +76,7 @@ export default function ClaudeAgentCard() {
       subtitle="OAuth claude connections are served by the Claude Agent SDK."
       action={
         <Button size="sm" variant="secondary" icon="refresh" loading={busy} onClick={install}>
-          {status.installed ? "Reinstall" : "Install"}
+          {status?.installed ? "Reinstall" : "Install"}
         </Button>
       }
     >
@@ -78,17 +86,17 @@ export default function ClaudeAgentCard() {
             <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${view.dot}`} />
             {view.label}
           </span>
-          {status.installed && status.sdkVersion && (
+          {status?.installed && status.sdkVersion && (
             <span className="text-muted">SDK v{status.sdkVersion}</span>
           )}
-          {status.installed && status.claudeVersion && (
+          {status?.installed && status.claudeVersion && (
             <span className="text-muted">claude {status.claudeVersion}</span>
           )}
         </div>
         {error && <p className="text-xs text-danger">{error}</p>}
-        {logLines.length > 0 && (
+        {logTail && (
           <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md border border-line bg-raise p-3 font-mono text-[11px] leading-5 text-muted">
-            {logLines.join("\n")}
+            {logTail}
           </pre>
         )}
       </div>

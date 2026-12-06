@@ -1,7 +1,7 @@
 import { setClaudeCliFallback } from "../utils/claudeCliVersion.js";
 import { platform, arch } from "os";
 
-export function mapStainlessOs() {
+function mapStainlessOs() {
   switch (platform()) {
     case "darwin": return "MacOS";
     case "win32": return "Windows";
@@ -11,7 +11,7 @@ export function mapStainlessOs() {
   }
 }
 
-export function mapStainlessArch() {
+function mapStainlessArch() {
   switch (arch()) {
     case "x64": return "x64";
     case "arm64": return "arm64";

@@ -34,6 +34,7 @@ export function mockBootCollaborators() {
     CLAUDE_AGENT_DIR: "",
     CLAUDE_AGENT_PACKAGE: "@anthropic-ai/claude-agent-sdk",
     CLAUDE_AGENT_VERSION: "0.3.337",
+    INSTALL_LOG_TAIL_LINES: 8,
     packageRoot: () => "",
     findClaudeBinary: () => null,
     getInstallInfo: () => ({ installed: false, sdkVersion: null, claudePath: null, claudeVersion: null }),
