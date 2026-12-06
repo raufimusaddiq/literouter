@@ -231,7 +231,10 @@ function finishProcess(entry, process) {
   }
   if (!process.keepTranscripts && entry.transcripts.length > 0) {
     const ids = entry.transcripts.splice(0);
+    const previous = process.env.CLAUDE_CONFIG_DIR;
+    process.env.CLAUDE_CONFIG_DIR = process.profile.profileDir(process.connectionId);
     for (const id of ids) process.sdk.deleteSession(id).catch(() => {});
+    process.env.CLAUDE_CONFIG_DIR = previous;
   }
   fs.rmSync(process.cwd, { recursive: true, force: true });
   process.profile.syncProfileCredentials(process.credentials).catch(() => {});
@@ -556,17 +559,15 @@ function captureToolResultUuid(process, message) {
 
 function appendSeen(process, messages, hashes, uuid) {
   for (let index = 0; index < messages.length; index++) {
-    if (uuid != null) {
-      process.seen.push({ hash: hashes[index], uuid });
-      continue;
-    }
     const content = messages[index]?.content;
     const blocks = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
     const toolUseIds = [];
     for (const block of blocks) {
       if (block?.type === "tool_result" && typeof block.tool_use_id === "string") toolUseIds.push(block.tool_use_id);
     }
-    process.seen.push(toolUseIds.length ? { hash: hashes[index], uuid: null, toolUseIds } : { hash: hashes[index], uuid: null });
+    if (uuid != null && index === messages.length - 1) process.seen.push({ hash: hashes[index], uuid });
+    else if (toolUseIds.length) process.seen.push({ hash: hashes[index], uuid: null, toolUseIds });
+    else process.seen.push({ hash: hashes[index], uuid: null });
   }
 }
 

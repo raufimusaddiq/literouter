@@ -76,7 +76,12 @@ function controllableSdk() {
       })();
       return session;
     },
-    deleteSession: async (id) => { state.deletes.push(id); },
+    deleteSession: async (id) => {
+      if (process.env.CLAUDE_CONFIG_DIR !== path.join(install.CLAUDE_AGENT_DIR, "profiles", "conn-sess")) {
+        throw new Error(`Session ${id} not found in any project directory`);
+      }
+      state.deletes.push(id);
+    },
     createSdkMcpServer: (options) => ({ type: "sdk", name: options.name, tools: options.tools }),
     tool: (name, description, inputSchema, handler, extras) => ({
       name,
@@ -503,6 +508,83 @@ describe("claude agent sessions", () => {
     const checkpoint = sdk.state.prompts[3].message.content.find((block) => block.type === "text" && block.text.startsWith("<conversation-checkpoint>"));
     expect(checkpoint.text).toContain("user: hey");
     expect(checkpoint.text).toContain("assistant: one");
+  });
+
+  it("falls back to a checkpoint when a multi-message delta is edited at its last message", async () => {
+    const { sdk, startTurn } = setup();
+    const turn1 = await startTurn({ messages: [{ role: "user", content: "hey" }] }, textTurn("msg_1", "one", FORK_UUID));
+    await (await turn1).response.text();
+
+    const turn2 = await startTurn({
+      messages: [
+        { role: "user", content: "hey" },
+        { role: "assistant", content: [{ type: "text", text: "one" }] },
+        { role: "user", content: "alpha" },
+        { role: "user", content: "beta" },
+      ],
+    }, textTurn("msg_2", "two"));
+    await (await turn2).response.text();
+
+    const turn3 = await startTurn({
+      messages: [
+        { role: "user", content: "hey" },
+        { role: "assistant", content: [{ type: "text", text: "one" }] },
+        { role: "user", content: "alpha" },
+        { role: "user", content: "beta-edited" },
+      ],
+    }, textTurn("msg_3", "three"), 2);
+    const text3 = await (await turn3).response.text();
+    expect(text3).toContain("\"text\":\"three\"");
+    expect(sdk.state.queries[1].options.resume).toBeUndefined();
+    await viHelper.waitFor(() => expect(sdk.state.prompts).toHaveLength(3));
+    const checkpoint = sdk.state.prompts[2].message.content.find((block) => block.type === "text" && block.text.startsWith("<conversation-checkpoint>"));
+    expect(checkpoint.text).toContain("user: hey");
+    expect(checkpoint.text).toContain("assistant: one");
+    expect(checkpoint.text).toContain("user: alpha");
+    expect(checkpoint.text).not.toContain("user: beta");
+  });
+
+  it("patches the tool_result of a mixed delta with the carrier uuid", async () => {
+    const { sdk, run, startTurn } = setup();
+    const turn1 = await startTurn({ messages: [{ role: "user", content: "hey" }], tools: [myTool] }, toolUseTurn("tu_1"));
+    await (await turn1).response.text();
+    const query1 = sdk.state.queries[0];
+    await query1.options.hooks.PreToolUse[0].hooks[0]({ hook_event_name: "PreToolUse", tool_use_id: "tu_1", tool_name: "my_tool" });
+    const held = query1.options.mcpServers.literouter.tools[0].handler();
+
+    const turn2 = run({
+      messages: [
+        { role: "user", content: "hey" },
+        { role: "assistant", content: [{ type: "tool_use", id: "tu_1", name: "my_tool", input: {} }] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", content: "done" }] },
+        { role: "user", content: "thanks" },
+      ],
+      tools: [myTool],
+    });
+    const heldResult = await held;
+    await viHelper.waitFor(() => expect(sdk.state.queries).toHaveLength(1));
+    query1.session.push({
+      type: "user",
+      uuid: "carrier-uuid",
+      parent_tool_use_id: null,
+      message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", content: "done" }] },
+    });
+    for (const message of textTurn("msg_2", "two")) query1.session.push(message);
+    const text2 = await (await turn2).response.text();
+    expect(text2).toContain("\"text\":\"two\"");
+    expect(heldResult).toEqual({ content: [{ type: "text", text: "done" }], isError: false });
+
+    const turn3 = await startTurn({
+      messages: [
+        { role: "user", content: "hey" },
+        { role: "assistant", content: [{ type: "tool_use", id: "tu_1", name: "my_tool", input: {} }] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", content: "done" }] },
+        { role: "user", content: "thanks-edited" },
+      ],
+      tools: [myTool],
+    }, textTurn("msg_3", "three"), 2);
+    await (await turn3).response.text();
+    expect(sdk.state.queries[1].options.resumeSessionAt).toBe("carrier-uuid");
   });
 
   it("stops an idle session after five minutes", async () => {
