@@ -132,7 +132,9 @@ function toolResultFor(block) {
     }
     const notice = attachmentNotice(item);
     if (notice) {
-      content.push({ type: "text", text: notice });
+      const noticeBlock = { type: "text", text: notice };
+      content.push(noticeBlock);
+      replacement.push(noticeBlock);
       continue;
     }
     if (item?.type === "image" && item.source?.type === "base64") {
