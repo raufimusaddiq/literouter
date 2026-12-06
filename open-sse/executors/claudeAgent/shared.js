@@ -36,6 +36,7 @@ export const UNSET_ENV = [
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_AUTH_TOKEN",
   "ANTHROPIC_BASE_URL",
+  "CLAUDE_CODE_OAUTH_TOKEN",
 ];
 
 export function shortToolName(name) {

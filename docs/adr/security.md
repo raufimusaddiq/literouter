@@ -22,6 +22,7 @@ Rules that look like over-engineering until someone removes them. Each bullet: r
 - **Minimal profile hides by prefix; no retained feature may live under a hidden prefix** (the console-log API moved off `/api/translator` for this reason). Where: `src/server/guard.js` `MINIMAL_HIDDEN_PREFIXES`.
 - **Secret compares are constant time.** `safeEqual` hashes both sides first (no length leak); API key lookup compares every row with sha256 + `timingSafeEqual`, no early exit. Where: `src/shared/utils/safeEqual.js`, `src/lib/db/repos/apiKeysRepo.js` `findRowByKey`.
 - **Machine ID and the CLI secret are persisted to files** so CLI, server and guard agree; the CLI token adds a random 0600 secret so it stays unpredictable if the machine ID leaks. Where: `src/shared/utils/machineId.js`.
+- **Claude Code sign-in output is memory-only and its tokens are never logged.** A login job (`auth login` or `setup-token`) accumulates the child's stdout/stderr into a capped per-connection buffer, exposes it masked (`sk-ant-oat01-…` runs become `[token]`), and writes nothing to the logs; the captured setup token lives only on the connection row. Where: `src/lib/claudeAgent/login.js`.
 
 ## API keys
 

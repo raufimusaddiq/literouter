@@ -86,14 +86,14 @@ const requestSignal = new AbortController().signal;
 
 const myTool = { name: "my_tool", description: "d", input_schema: { type: "object", properties: { a: { type: "number" } } } };
 
-async function runAgent(messages, body = {}, { stream = true, hangAtEnd = false, proxyOptions, log } = {}) {
+async function runAgent(messages, body = {}, { stream = true, hangAtEnd = false, proxyOptions, log, credentials } = {}) {
   sdkState.sdk = fakeSdk(messages, { hangAtEnd });
   const executor = new executorModule.ClaudeAgentExecutor();
   return executor.execute({
     model: "claude-sonnet-5",
     body: { messages: [{ role: "user", content: "hey" }], ...body },
     stream,
-    credentials: oauthCredentials(),
+    credentials: credentials || oauthCredentials(),
     signal: requestSignal,
     log,
     proxyOptions,
@@ -289,6 +289,7 @@ describe("claude agent executor", () => {
     expect(options.env.ANTHROPIC_API_KEY).toBeUndefined();
     expect(options.env.ANTHROPIC_AUTH_TOKEN).toBeUndefined();
     expect(options.env.ANTHROPIC_BASE_URL).toBeUndefined();
+    expect(options.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
     expect(options.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS).toBe("512");
     expect(options.settingSources).toEqual([]);
     expect(options.settings).toEqual({ disableAllHooks: true });
@@ -305,6 +306,21 @@ describe("claude agent executor", () => {
     expect(options.systemPrompt).toEqual({ type: "preset", preset: "claude_code", append: "be nice\n\nYour tools are named mcp__literouter__<name>." });
     expect(options.cwd.startsWith(path.join(install.CLAUDE_AGENT_DIR, "runs"))).toBe(true);
     await vi.waitFor(() => expect(fs.existsSync(options.cwd)).toBe(false));
+  });
+
+  it("passes the setup token as CLAUDE_CODE_OAUTH_TOKEN for setup-token connections", async () => {
+    const result = await runAgent(textStream("msg_setup"), {}, {
+      credentials: {
+        connectionId: "conn-setup",
+        authType: "oauth",
+        accessToken: "sk-ant-oat01-setup",
+        providerSpecificData: { claudeLoginMethod: "setup-token" },
+      },
+    });
+    await result.response.text();
+    const env = sdkState.sdk.state.queries[0].options.env;
+    expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe("sk-ant-oat01-setup");
+    expect(env.CLAUDE_CONFIG_DIR).toBe(path.join(install.CLAUDE_AGENT_DIR, "profiles", "conn-setup"));
   });
 
   it("maps a rejected plan limit to 429 with a reset", async () => {

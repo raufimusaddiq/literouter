@@ -45,6 +45,7 @@ class LoginJob {
       this.timedOut = true;
       this.proc.kill("SIGTERM");
     }, LOGIN_TIMEOUT_MS);
+    this.timer.unref?.();
     this.pumping = Promise.all([this.pump(this.proc.stdout), this.pump(this.proc.stderr)]);
     this.exited = this.proc.exited.then((code) => this.settle(code), () => this.settle(-1));
   }

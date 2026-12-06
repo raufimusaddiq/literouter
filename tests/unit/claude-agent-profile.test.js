@@ -244,6 +244,35 @@ describe("claude agent profile", () => {
     expect(profile.isClaudeProfileBusy(conn.id)).toBe(false);
   });
 
+  it("leaves a setup-token connection unrefreshed", async () => {
+    const conn = {
+      id: "setup-token-1",
+      provider: "claude",
+      authType: "oauth",
+      accessToken: "sk-ant-oat01-x",
+      providerSpecificData: { claudeLoginMethod: "setup-token" },
+    };
+    let networkCalls = 0;
+    const result = await profile.refreshClaudeToken(conn, async () => {
+      networkCalls += 1;
+      return { accessToken: "fresh" };
+    });
+    expect(networkCalls).toBe(0);
+    expect(result).toBe(conn);
+  });
+
+  it("seeds no refresh credentials for a setup-token connection", async () => {
+    const conn = {
+      id: "setup-token-2",
+      provider: "claude",
+      authType: "oauth",
+      accessToken: "sk-ant-oat01-x",
+      providerSpecificData: { claudeLoginMethod: "setup-token" },
+    };
+    const dir = await profile.ensureClaudeProfile(conn);
+    expect(fs.existsSync(credentialsFile(dir))).toBe(false);
+  });
+
   it("deleting claude connections removes their profile folders", async () => {
     const single = await createConnection("delete-me");
     const bulk = await createConnection("delete-bulk");
