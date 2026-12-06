@@ -260,7 +260,12 @@ export class DefaultExecutor extends BaseExecutor {
     if (!credentials.refreshToken) return null;
 
     const refreshers = {
-      claude: () => this.refreshFromGrant(credentials, proxyOptions),
+      claude: async () => {
+        const { refreshClaudeViaProfile } = await import("../../src/lib/claudeAgent/profile.js");
+        const synced = await refreshClaudeViaProfile(credentials);
+        if (synced) return synced;
+        return this.refreshFromGrant(credentials, proxyOptions);
+      },
       codex: () => this.refreshFromGrant(credentials, proxyOptions),
       iflow: () => this.refreshIflow(credentials.refreshToken, proxyOptions),
       gemini: () => this.refreshFromGrant(credentials, proxyOptions),

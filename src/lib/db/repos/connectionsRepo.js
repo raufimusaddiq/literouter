@@ -407,14 +407,22 @@ export async function mutateProviderConnection(id, mutate) {
 export async function deleteProviderConnection(id) {
   const db = await getAdapter();
   let ok = false;
+  let provider = null;
   db.transaction(() => {
     const row = db.get(`SELECT provider FROM providerConnections WHERE id = ?`, [id]);
     if (!row) return;
+    provider = row.provider;
     db.run(`DELETE FROM providerConnections WHERE id = ?`, [id]);
     reorderInTx(db, row.provider);
     ok = true;
   });
-  if (ok) await invalidateConnectionCacheEverywhere();
+  if (ok) {
+    if (provider === "claude") {
+      const { removeClaudeProfile } = await import("../../claudeAgent/profile.js");
+      removeClaudeProfile(id);
+    }
+    await invalidateConnectionCacheEverywhere();
+  }
   return ok;
 }
 

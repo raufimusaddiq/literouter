@@ -1,0 +1,154 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { vi } from "#test/vi";
+
+const originalDataDir = process.env.DATA_DIR;
+let tempDir;
+let db;
+let profile;
+
+beforeAll(async () => {
+  tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "lr-claude-profile-"));
+  process.env.DATA_DIR = tempDir;
+  vi.resetModules();
+  db = await import("@/lib/db/index.js");
+  await db.initDb();
+  profile = await import("@/lib/claudeAgent/profile.js");
+});
+
+afterAll(() => {
+  if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  if (originalDataDir === undefined) delete process.env.DATA_DIR;
+  else process.env.DATA_DIR = originalDataDir;
+});
+
+function credentialsFile(dir) {
+  return path.join(dir, ".credentials.json");
+}
+
+function readCredentials(dir) {
+  return JSON.parse(fs.readFileSync(credentialsFile(dir), "utf8"));
+}
+
+async function createConnection(name, fields = {}) {
+  return db.createProviderConnection({
+    provider: "claude",
+    authType: "oauth",
+    name,
+    accessToken: "a1",
+    refreshToken: "r1",
+    expiresAt: "2026-12-06T00:00:00.000Z",
+    scope: "user:inference user:profile",
+    ...fields,
+  });
+}
+
+describe("claude agent profile", () => {
+  it("seeds .credentials.json and .claude.json in the shape Claude Code expects", async () => {
+    const conn = {
+      id: "seed-shape",
+      provider: "claude",
+      authType: "oauth",
+      accessToken: "a1",
+      refreshToken: "r1",
+      expiresAt: "2026-12-06T00:00:00.000Z",
+      scope: "user:inference user:profile",
+    };
+    const dir = await profile.ensureClaudeProfile(conn);
+
+    expect(dir).toBe(path.join(tempDir, "claude-agent", "profiles", "seed-shape"));
+    expect(fs.statSync(dir).mode & 0o777).toBe(0o700);
+    expect(fs.statSync(credentialsFile(dir)).mode & 0o777).toBe(0o600);
+
+    const seeded = readCredentials(dir);
+    expect(seeded.claudeAiOauth.accessToken).toBe("a1");
+    expect(seeded.claudeAiOauth.refreshToken).toBe("r1");
+    expect(seeded.claudeAiOauth.expiresAt).toBe(Date.parse("2026-12-06T00:00:00.000Z"));
+    expect(seeded.claudeAiOauth.scopes).toEqual(["user:inference", "user:profile"]);
+    expect("subscriptionType" in seeded.claudeAiOauth).toBe(false);
+
+    expect(JSON.parse(fs.readFileSync(path.join(dir, ".claude.json"), "utf8")).hasCompletedOnboarding).toBe(true);
+  });
+
+  it("does not clobber tokens Claude Code already rotated", async () => {
+    const conn = await createConnection("rotated", { accessToken: "a1", refreshToken: "r1" });
+    await profile.ensureClaudeProfile(conn);
+
+    const dir = profile.profileDir(conn.id);
+    const rotated = readCredentials(dir);
+    rotated.claudeAiOauth.accessToken = "a2";
+    rotated.claudeAiOauth.refreshToken = "r2";
+    fs.writeFileSync(credentialsFile(dir), JSON.stringify(rotated));
+    const future = new Date(Date.now() + 60000);
+    fs.utimesSync(credentialsFile(dir), future, future);
+
+    await profile.ensureClaudeProfile({ ...conn, accessToken: "a1", refreshToken: "r1" });
+
+    expect(readCredentials(dir).claudeAiOauth.refreshToken).toBe("r2");
+  });
+
+  it("syncProfileCredentials writes the rotated tokens back to the connection", async () => {
+    const conn = await createConnection("sync-back");
+    await profile.ensureClaudeProfile(conn);
+
+    const dir = profile.profileDir(conn.id);
+    const rotated = readCredentials(dir);
+    rotated.claudeAiOauth.accessToken = "a2";
+    rotated.claudeAiOauth.refreshToken = "r2";
+    rotated.claudeAiOauth.expiresAt = Date.now() + 3600 * 1000;
+    fs.writeFileSync(credentialsFile(dir), JSON.stringify(rotated));
+    const future = new Date(Date.now() + 60000);
+    fs.utimesSync(credentialsFile(dir), future, future);
+
+    const synced = await profile.syncProfileCredentials(conn);
+    expect(synced.accessToken).toBe("a2");
+    expect(synced.refreshToken).toBe("r2");
+
+    const stored = await db.getProviderConnectionById(conn.id);
+    expect(stored.accessToken).toBe("a2");
+    expect(stored.refreshToken).toBe("r2");
+    expect(stored.expiresIn).toBeGreaterThan(3500);
+  });
+
+  it("claude refresh skips the network when a profile exists", async () => {
+    const originalFetch = globalThis.fetch;
+    let fetchCalls = 0;
+    globalThis.fetch = (...args) => {
+      fetchCalls += 1;
+      return originalFetch(...args);
+    };
+    try {
+      const creds = await profile.ensureClaudeProfile({
+        id: "net-skip",
+        provider: "claude",
+        authType: "oauth",
+        accessToken: "a1",
+        refreshToken: "r1",
+        expiresAt: "2026-12-06T00:00:00.000Z",
+      });
+      expect(fs.existsSync(credentialsFile(creds))).toBe(true);
+
+      const { getAccessToken } = await import("open-sse/services/tokenRefresh.js");
+      const result = await getAccessToken("claude", { connectionId: "net-skip", refreshToken: "r1", accessToken: "a1" });
+
+      expect(fetchCalls).toBe(0);
+      expect(result.accessToken).toBe("a1");
+      expect(result.refreshToken).toBe("r1");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("deleting a claude connection removes its profile folder", async () => {
+    const conn = await createConnection("delete-me");
+    const dir = profile.profileDir(conn.id);
+    await profile.ensureClaudeProfile(conn);
+    expect(fs.existsSync(dir)).toBe(true);
+
+    await db.deleteProviderConnection(conn.id);
+
+    expect(fs.existsSync(dir)).toBe(false);
+  });
+});
