@@ -34,17 +34,16 @@ function fakeProc() {
   const empty = {
     async *[Symbol.asyncIterator]() {},
   };
-  return {
-    state,
-    resolveExited,
-    proc: {
-      stdin: { write: (text) => state.writes.push(text) },
-      stdout: empty,
-      stderr: empty,
-      exited,
-      kill: (signal) => { state.kills.push(signal); resolveExited(0); },
-    },
+  const proc = {
+    stdin: { write: (text) => state.writes.push(text) },
+    stdout: empty,
+    stderr: empty,
+    exited,
+    exitCode: null,
+    signalCode: null,
+    kill: (signal) => { state.kills.push(signal); proc.exitCode = 0; resolveExited(0); },
   };
+  return { state, proc, finish: (code) => { proc.exitCode = code; resolveExited(code); } };
 }
 
 const post = (route, url, body) =>
@@ -74,7 +73,7 @@ afterAll(() => {
 });
 
 describe("claude agent login routes", () => {
-  it("starts a login job and creates the connection when none is given", async () => {
+  it("starts a login job without creating a connection yet", async () => {
     const fake = fakeProc();
     Bun.spawn = () => fake.proc;
     const res = await post(startRoute, "/api/claude-agent/login", {});
@@ -82,8 +81,9 @@ describe("claude agent login routes", () => {
     expect(res.status).toBe(200);
     expect(view.running).toBe(true);
     expect(view.mode).toBe("claude-login");
-    const created = await db.getProviderConnectionById(view.connectionId);
-    expect(created?.name).toBe("Claude Code");
+    expect(view.connectionId).toMatch(/^pending-/);
+    const connections = await db.getProviderConnections({});
+    expect(connections.some((c) => c.name === "Claude Code")).toBe(false);
   });
 
   it("reports a job's status and an empty status for an unknown connection", async () => {
@@ -117,7 +117,7 @@ describe("claude agent login routes", () => {
     expect(invalid.status).toBe(400);
     expect(fake.state.writes).toEqual(["abc123\n"]);
 
-    fake.resolveExited(0);
+    fake.finish(0);
     await login.__test__.jobs.get(connectionId).exited;
     const finished = await post(codeRoute, "/api/claude-agent/login/code", { connectionId, code: "abc123" });
     expect(finished.status).toBe(409);

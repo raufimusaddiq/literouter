@@ -6,6 +6,7 @@ export async function POST(request) {
     const body = await request.json().catch(() => ({}));
     return json(await startClaudeLogin({ connectionId: body?.connectionId ?? null, mode: body?.mode }));
   } catch (error) {
-    return json({ error: error.message, code: error.code || null }, { status: error.code === "NOT_FOUND" ? 404 : 400 });
+    const status = error.code === "NOT_FOUND" ? 404 : error.code === "PROXY_REQUIRED" ? 502 : 400;
+    return json({ error: error.message, code: error.code || null }, { status });
   }
 }

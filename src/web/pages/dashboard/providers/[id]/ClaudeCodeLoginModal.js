@@ -130,6 +130,23 @@ export default function ClaudeCodeLoginModal({ isOpen, connection, onClose, onDo
     }
   };
 
+  const cancelJobQuietly = async () => {
+    if (!job?.connectionId) return;
+    try {
+      await post("/api/claude-agent/login/cancel", { connectionId: job.connectionId });
+    } catch {}
+  };
+
+  const startOver = async () => {
+    await cancelJobQuietly();
+    setJob(null);
+  };
+
+  const close = () => {
+    cancelJobQuietly();
+    onClose();
+  };
+
   const jobError = job?.error || error;
   const statusText = job
     ? job.signedIn
@@ -146,7 +163,7 @@ export default function ClaudeCodeLoginModal({ isOpen, connection, onClose, onDo
   const runtimeMissing = runtime !== null && !runtime.installed;
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title={translate("Sign in with Claude Code")} size="lg">
+    <Modal isOpen={isOpen} onClose={close} title={translate("Sign in with Claude Code")} size="lg">
       <div className="flex flex-col gap-4">
         {runtime === null ? (
           <p className="text-sm text-muted">{translate("Checking the Claude Code runtime…")}</p>
@@ -239,7 +256,7 @@ export default function ClaudeCodeLoginModal({ isOpen, connection, onClose, onDo
                 {translate("Cancel sign-in")}
               </Button>
             ) : (
-              <Button variant="secondary" onClick={() => setJob(null)} className="w-fit">
+              <Button variant="secondary" onClick={startOver} className="w-fit">
                 {translate("Start over")}
               </Button>
             )}

@@ -34,17 +34,16 @@ function fakeProc({ stdout = [], stderr = [], exitCode = 0 } = {}) {
       for (const chunk of chunks) yield new TextEncoder().encode(chunk);
     },
   });
-  return {
-    state,
-    resolveExited,
-    proc: {
-      stdin: { write: (text) => state.writes.push(text) },
-      stdout: toStream(stdout),
-      stderr: toStream(stderr),
-      exited,
-      kill: (signal) => { state.kills.push(signal); resolveExited(exitCode); },
-    },
+  const proc = {
+    stdin: { write: (text) => state.writes.push(text) },
+    stdout: toStream(stdout),
+    stderr: toStream(stderr),
+    exited,
+    exitCode: null,
+    signalCode: null,
+    kill: (signal) => { state.kills.push(signal); proc.exitCode = exitCode; resolveExited(exitCode); },
   };
+  return { state, proc, finish: (code) => { proc.exitCode = code; resolveExited(code); } };
 }
 
 function stubSpawn(fake) {
@@ -95,6 +94,19 @@ describe("claude agent login", () => {
     expect(view.mode).toBe("claude-login");
   });
 
+  it.each([
+    ["See https://example.com/start\nThen https://claude.ai/oauth/code?x=1\n", "https://claude.ai/oauth/code?x=1"],
+    ["https://claude.ai/first\nhttps://example.com/second\n", "https://claude.ai/first"],
+    ["https://example.com/only\n", "https://example.com/only"],
+  ])("selects the sign-in URL from the printed links", async (stdout, expected) => {
+    const conn = await makeConnection("url-select");
+    const fake = fakeProc({ stdout: [stdout] });
+    stubSpawn(fake);
+    await login.startClaudeLogin({ connectionId: conn.id });
+    await login.__test__.jobs.get(conn.id).pumping;
+    expect(login.getClaudeLogin(conn.id).url).toBe(expected);
+  });
+
   it("writes the pasted code to the job's stdin", async () => {
     const conn = await makeConnection("code-submit");
     const fake = fakeProc();
@@ -103,9 +115,46 @@ describe("claude agent login", () => {
     const view = login.submitClaudeLoginCode(conn.id, "abc123");
     expect(fake.state.writes).toEqual(["abc123\n"]);
     expect(view.running).toBe(true);
-    fake.resolveExited(0);
+    fake.finish(0);
     await login.__test__.jobs.get(conn.id).exited;
     expect(login.submitClaudeLoginCode(conn.id, "late")).toBeNull();
+  });
+
+  it("refuses a code once the job has exited", async () => {
+    const conn = await makeConnection("dead-stdin");
+    const fake = fakeProc();
+    stubSpawn(fake);
+    await login.startClaudeLogin({ connectionId: conn.id });
+    fake.finish(0);
+    expect(login.submitClaudeLoginCode(conn.id, "abc123")).toBeNull();
+    expect(fake.state.writes).toEqual([]);
+  });
+
+  it("keeps a finished sign-in when a cancel lands after claude exited", async () => {
+    const conn = await makeConnection("late-cancel");
+    const fake = fakeProc({ stdout: ["signed in\n"] });
+    stubSpawn(fake);
+    Bun.spawnSync = () => ({ exitCode: 0 });
+    await login.startClaudeLogin({ connectionId: conn.id });
+    fake.finish(0);
+    login.cancelClaudeLogin(conn.id);
+    await login.__test__.jobs.get(conn.id).exited;
+    const view = login.getClaudeLogin(conn.id);
+    expect(view.signedIn).toBe(true);
+    expect(view.stopped).toBe(false);
+  });
+
+  it("rejects a code outside the allowed charset or length", async () => {
+    const conn = await makeConnection("bad-code");
+    const fake = fakeProc();
+    stubSpawn(fake);
+    await login.startClaudeLogin({ connectionId: conn.id });
+    expect(() => login.submitClaudeLoginCode(conn.id, "ab!cd")).toThrow("Invalid sign-in code");
+    expect(() => login.submitClaudeLoginCode(conn.id, "a".repeat(4097))).toThrow("Invalid sign-in code");
+    expect(fake.state.writes).toEqual([]);
+    const view = login.submitClaudeLoginCode(conn.id, "ok#code=1");
+    expect(fake.state.writes).toEqual(["ok#code=1\n"]);
+    expect(view.running).toBe(true);
   });
 
   it("signs in on exit 0 with a passing auth status and syncs the profile credentials", async () => {
@@ -115,7 +164,7 @@ describe("claude agent login", () => {
     Bun.spawnSync = () => ({ exitCode: 0 });
     await login.startClaudeLogin({ connectionId: conn.id });
     writeCredentials(conn.id, { accessToken: "a-new", refreshToken: "r-new", expiresAt: Date.now() + 3_600_000 });
-    fake.resolveExited(0);
+    fake.finish(0);
     await login.__test__.jobs.get(conn.id).exited;
 
     const view = login.getClaudeLogin(conn.id);
@@ -134,7 +183,7 @@ describe("claude agent login", () => {
     const fake = fakeProc({ stderr: ["boom\n"], exitCode: 1 });
     stubSpawn(fake);
     await login.startClaudeLogin({ connectionId: conn.id });
-    fake.resolveExited(1);
+    fake.finish(1);
     await login.__test__.jobs.get(conn.id).exited;
 
     const view = login.getClaudeLogin(conn.id);
@@ -148,7 +197,7 @@ describe("claude agent login", () => {
     stubSpawn(fake);
     Bun.spawnSync = () => ({ exitCode: 1 });
     await login.startClaudeLogin({ connectionId: conn.id });
-    fake.resolveExited(0);
+    fake.finish(0);
     await login.__test__.jobs.get(conn.id).exited;
 
     const view = login.getClaudeLogin(conn.id);
@@ -181,7 +230,6 @@ describe("claude agent login", () => {
     expect(fake.state.kills).toContain("SIGTERM");
     expect(view.stopped).toBe(true);
     expect(view.running).toBe(false);
-    fake.resolveExited(0);
     await login.__test__.jobs.get(conn.id).exited;
     expect(login.getClaudeLogin(conn.id).signedIn).toBe(false);
   });
@@ -193,7 +241,7 @@ describe("claude agent login", () => {
     stubSpawn(fake);
     Bun.spawnSync = () => ({ exitCode: 0 });
     await login.startClaudeLogin({ connectionId: conn.id, mode: "setup-token" });
-    fake.resolveExited(0);
+    fake.finish(0);
     await login.__test__.jobs.get(conn.id).exited;
 
     const stored = await db.getProviderConnectionById(conn.id);
@@ -213,7 +261,7 @@ describe("claude agent login", () => {
     stubSpawn(fake);
     Bun.spawnSync = () => ({ exitCode: 0 });
     await login.startClaudeLogin({ connectionId: conn.id, mode: "setup-token" });
-    fake.resolveExited(0);
+    fake.finish(0);
     await login.__test__.jobs.get(conn.id).exited;
 
     const view = login.getClaudeLogin(conn.id);
@@ -221,17 +269,41 @@ describe("claude agent login", () => {
     expect(view.error).toBe("claude printed no setup token");
   });
 
-  it("rejects a code outside the allowed charset or length", async () => {
-    const conn = await makeConnection("bad-code");
+  it("creates no connection until the sign-in succeeds", async () => {
+    const fake = fakeProc({ stdout: ["signed in\n"] });
+    stubSpawn(fake);
+    Bun.spawnSync = () => ({ exitCode: 0 });
+    const view = await login.startClaudeLogin({});
+    expect(view.running).toBe(true);
+    expect(view.connectionId).toMatch(/^pending-/);
+    const before = await db.getProviderConnections({});
+    writeCredentials(view.connectionId, { accessToken: "a-new", refreshToken: "r-new", expiresAt: Date.now() + 3_600_000 });
+    fake.finish(0);
+    await login.__test__.jobs.get(view.connectionId).exited;
+
+    const after = await db.getProviderConnections({});
+    expect(after).toHaveLength(before.length + 1);
+    const created = after.find((c) => !before.some((b) => b.id === c.id));
+    expect(created?.provider).toBe("claude");
+    expect(created?.name).toBe("Claude Code");
+    expect(created?.accessToken).toBe("a-new");
+    expect(created?.providerSpecificData.claudeLoginMethod).toBe("claude-login");
+    const tempDir = path.join(install.CLAUDE_AGENT_DIR, "profiles", view.connectionId);
+    expect(fs.existsSync(tempDir)).toBe(false);
+    expect(fs.existsSync(path.join(install.CLAUDE_AGENT_DIR, "profiles", created.id))).toBe(true);
+  });
+
+  it("removes the temporary profile when a new sign-in is cancelled", async () => {
     const fake = fakeProc();
     stubSpawn(fake);
-    await login.startClaudeLogin({ connectionId: conn.id });
-    expect(() => login.submitClaudeLoginCode(conn.id, "ab!cd")).toThrow("Invalid sign-in code");
-    expect(() => login.submitClaudeLoginCode(conn.id, "a".repeat(4097))).toThrow("Invalid sign-in code");
-    expect(fake.state.writes).toEqual([]);
-    const view = login.submitClaudeLoginCode(conn.id, "ok#code=1");
-    expect(fake.state.writes).toEqual(["ok#code=1\n"]);
-    expect(view.running).toBe(true);
+    const before = (await db.getProviderConnections({})).length;
+    const view = await login.startClaudeLogin({});
+    const tempDir = path.join(install.CLAUDE_AGENT_DIR, "profiles", view.connectionId);
+    expect(fs.existsSync(tempDir)).toBe(true);
+    login.cancelClaudeLogin(view.connectionId);
+    await login.__test__.jobs.get(view.connectionId).exited;
+    expect(fs.existsSync(tempDir)).toBe(false);
+    expect((await db.getProviderConnections({})).length).toBe(before);
   });
 
   it("keeps one job per connection and replaces a running one", async () => {
@@ -249,14 +321,37 @@ describe("claude agent login", () => {
     expect(view.connectionId).toBe(conn.id);
   });
 
-  it("creates a connection for a sign-in started without one", async () => {
+  it("applies the connection proxy posture to the login child", async () => {
+    const conn = await db.createProviderConnection({
+      provider: "claude",
+      authType: "oauth",
+      name: "proxy-login",
+      providerSpecificData: { connectionProxyEnabled: true, connectionProxyUrl: "http://proxy.internal:8080" },
+    });
     const fake = fakeProc();
-    stubSpawn(fake);
-    const view = await login.startClaudeLogin({});
-    expect(view.running).toBe(true);
-    const created = (await db.getProviderConnections({})).find((c) => c.id === view.connectionId);
-    expect(created?.provider).toBe("claude");
-    expect(created?.name).toBe("Claude Code");
+    const envs = [];
+    Bun.spawn = (argv, opts) => { envs.push(opts.env); return fake.proc; };
+    await login.startClaudeLogin({ connectionId: conn.id });
+    expect(envs[0].HTTPS_PROXY).toBe("http://proxy.internal:8080");
+    expect(envs[0].HTTP_PROXY).toBe("http://proxy.internal:8080");
+    expect(envs[0].CLAUDE_CONFIG_DIR).toBe(path.join(install.CLAUDE_AGENT_DIR, "profiles", conn.id));
+  });
+
+  it("fails closed under strictProxy when no proxy resolves", async () => {
+    const conn = await db.createProviderConnection({
+      provider: "claude",
+      authType: "oauth",
+      name: "strict-login",
+      providerSpecificData: { strictProxy: true, connectionProxyPoolId: "pool-1" },
+    });
+    vi.stubEnv("HTTPS_PROXY", undefined);
+    vi.stubEnv("HTTP_PROXY", undefined);
+    vi.stubEnv("ALL_PROXY", undefined);
+    try {
+      await expect(login.startClaudeLogin({ connectionId: conn.id })).rejects.toThrow("Proxy required but none resolved");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("reports the runtime installing when nothing is installed", async () => {

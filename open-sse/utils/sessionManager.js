@@ -126,16 +126,17 @@ function accumulateAssistantText(body) {
     return text;
 }
 
-function assistantTextSessionId(scope, body) {
+function assistantTextSessionId(seedKey, body) {
     const text = accumulateAssistantText(body);
     if (text.length < ASSISTANT_MIN_LEN) return null;
-    const hash = sha16(`${scope}:${text.slice(0, ASSISTANT_CAP_LEN)}`);
-    const existing = assistantSessionStore.get(hash);
+    const hash = sha16(text.slice(0, ASSISTANT_CAP_LEN));
+    const key = `${seedKey}:${hash}`;
+    const existing = assistantSessionStore.get(key);
     if (existing) {
         return existing;
     }
     const sessionId = generateBinaryStyleId();
-    assistantSessionStore.set(hash, sessionId);
+    assistantSessionStore.set(key, sessionId);
     return sessionId;
 }
 
