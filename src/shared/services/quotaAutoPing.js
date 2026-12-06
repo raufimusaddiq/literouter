@@ -4,14 +4,12 @@ import { getSettings, getProviderConnections, updateProviderConnection } from "@
 import { getClaudeUsage } from "open-sse/services/usage/claude.js";
 import { getCodexUsage } from "open-sse/services/usage/codex.js";
 import { getExecutor } from "open-sse/executors/index.js";
-import { CLAUDE_CLI_SPOOF_HEADERS } from "open-sse/providers/shared.js";
-import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { refreshAndUpdateCredentials } from "@/app/api/usage/[connectionId]/route.js";
 import { QUOTA_AUTOPING_CONFIG } from "@/shared/constants/config";
 
 const C = QUOTA_AUTOPING_CONFIG;
-const CLAUDE_PING_URL = "https://api.anthropic.com/v1/messages?beta=true";
+const CLAUDE_PING_TIMEOUT_MS = 60_000;
 
 const providerHandlers = {
   claude: {
@@ -102,20 +100,27 @@ function buildProxyOptions(cfg) {
 }
 
 async function sendClaudePing(connection, providerConfig, proxyOptions, deps) {
-  const res = await deps.proxyAwareFetch(CLAUDE_PING_URL, {
-    method: "POST",
-    headers: {
-      ...CLAUDE_CLI_SPOOF_HEADERS,
-      "Authorization": `Bearer ${connection.accessToken}`,
-      "content-type": "application/json",
-    },
-    body: JSON.stringify({
+  const executor = deps.getExecutor("claude");
+  const { response } = await executor.execute({
+    model: providerConfig.pingModel,
+    stream: false,
+    credentials: connection,
+    proxyOptions,
+    log: console,
+    signal: AbortSignal.timeout(CLAUDE_PING_TIMEOUT_MS),
+    body: {
       model: providerConfig.pingModel,
       max_tokens: providerConfig.pingMaxTokens,
       messages: [{ role: "user", content: providerConfig.pingText }],
-    }),
-  }, proxyOptions);
-  return res.ok;
+    },
+  });
+  if (!response.ok) {
+    try { await response.body?.cancel?.(); } catch {}
+    return false;
+  }
+
+  await drainResponseBody(response);
+  return true;
 }
 
 function buildCodexPingInput(text) {
@@ -256,7 +261,6 @@ function createDefaultDeps() {
     updateProviderConnection,
     resolveConnectionProxyConfig,
     refreshAndUpdateCredentials,
-    proxyAwareFetch,
     getExecutor,
   };
 }

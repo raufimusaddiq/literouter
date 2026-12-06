@@ -1,5 +1,3 @@
-import { CLAUDE_CLI_VERSION, CLAUDE_CODE_ENTRYPOINT } from "../shared.js";
-
 export default {
   id: "claude",
   priority: 10,
@@ -24,17 +22,6 @@ export default {
     headers: {
       "Anthropic-Version": "2023-06-01",
       "Anthropic-Beta": "claude-code-20250219,interleaved-thinking-2025-05-14,context-management-2025-06-27,per-turn-control-2026-07-01,mid-conversation-tool-changes-2026-07-01,inline-tools-2026-09-15,advisor-tool-2026-03-01,thinking-token-count-2026-05-13,advanced-tool-use-2025-11-20,effort-2025-11-24",
-      "Anthropic-Dangerous-Direct-Browser-Access": "true",
-      "User-Agent": `claude-cli/${CLAUDE_CLI_VERSION} (external, ${CLAUDE_CODE_ENTRYPOINT})`,
-      "X-App": "cli",
-      "X-Stainless-Retry-Count": "0",
-      "X-Stainless-Runtime-Version": "v26.12.1",
-      "X-Stainless-Package-Version": "0.128.0",
-      "X-Stainless-Runtime": "node",
-      "X-Stainless-Lang": "js",
-      "X-Stainless-Arch": "arm64",
-      "X-Stainless-Os": "MacOS",
-      "X-Stainless-Timeout": "600",
     },
     retry: {
       502: { attempts: 1, delayMs: 0 },

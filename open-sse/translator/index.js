@@ -2,7 +2,6 @@ import { FORMATS } from "./formats.js";
 import { ensureToolCallIds, fixMissingToolResponses } from "./concerns/toolCall.js";
 import { prepareClaudeRequest, ensureTrailingUserTurn } from "./formats/claude.js";
 import { normalizeResponsesRequest } from "./formats/responsesApi.js";
-import { cloakClaudeTools, decloakStreamChunk } from "../utils/claudeCloaking.js";
 import { restoreToolNames } from "../utils/opencodeFingerprint.js";
 import { filterToOpenAIFormat } from "./formats/openai.js";
 import { normalizeThinkingConfig } from "../services/provider.js";
@@ -114,21 +113,8 @@ export function translateRequest(sourceFormat, targetFormat, model, body, stream
   }
 
   if (targetFormat === FORMATS.CLAUDE) {
-    const apiKey = credentials?.accessToken || credentials?.apiKey || null;
-    result = prepareClaudeRequest(result, provider, apiKey, connectionId, credentials?.rawHeaders, clientSessionId);
+    result = prepareClaudeRequest(result, provider);
     if (Array.isArray(result?.messages)) result.messages = ensureTrailingUserTurn(result.messages, clientLastRole);
-  }
-
-  if (PROVIDERS[provider]?.quirks?.cloakToolsOnOAuth) {
-    const apiKey = credentials?.accessToken || credentials?.apiKey || null;
-    if (apiKey?.includes("sk-ant-oat")) {
-      const sanitizedNames = result._toolNameMap;
-      const { body: cloakedBody, toolNameMap } = cloakClaudeTools(result);
-      result = cloakedBody;
-      if (toolNameMap?.size > 0) {
-        result._toolNameMap = new Map([...toolNameMap].map(([cloaked, name]) => [cloaked, sanitizedNames?.get(name) ?? name]));
-      }
-    }
   }
 
   return result;
@@ -140,7 +126,7 @@ export function translateResponse(targetFormat, sourceFormat, chunk, state) {
       if (!state.streamToolCallIds) state.streamToolCallIds = new Map();
       ensureStreamToolCallIds(chunk, state.streamToolCallIds);
     }
-    return [restoreToolNames(decloakStreamChunk(chunk, state?.toolNameMap), state?.toolNameMap)];
+    return [restoreToolNames(chunk, state?.toolNameMap)];
   }
 
   let results = [chunk];

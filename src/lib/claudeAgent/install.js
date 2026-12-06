@@ -6,6 +6,7 @@ import { bunCommand } from "@/lib/runtimeBun.js";
 export const CLAUDE_AGENT_DIR = path.join(DATA_DIR, "claude-agent");
 export const CLAUDE_AGENT_PACKAGE = "@anthropic-ai/claude-agent-sdk";
 export const CLAUDE_AGENT_VERSION = "0.3.337";
+export const INSTALL_LOG_TAIL_LINES = 8;
 const INSTALL_LOG = path.join(CLAUDE_AGENT_DIR, "install.log");
 const INSTALL_TIMEOUT_MS = 5 * 60 * 1000;
 
@@ -92,6 +93,10 @@ function isInstallCurrent() {
   }
 }
 
+export function isInstalling() {
+  return installInFlight !== null;
+}
+
 export function installClaudeAgent({ force = false } = {}) {
   if (installInFlight) return installInFlight;
   if (!force && isInstallCurrent()) return Promise.resolve(getInstallInfo());
@@ -165,7 +170,7 @@ export async function ensureClaudeAgentInstalledForConnections() {
   return ensureClaudeAgentInstalled();
 }
 
-export function getInstallLogTail(maxLines = 200) {
+export function getInstallLogTail(maxLines = INSTALL_LOG_TAIL_LINES) {
   try {
     if (!fs.existsSync(INSTALL_LOG)) return "";
     const lines = fs.readFileSync(INSTALL_LOG, "utf8").split(/\r?\n/).filter(Boolean);

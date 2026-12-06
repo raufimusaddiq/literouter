@@ -7,12 +7,9 @@ import {
   prepareClaudeRequest,
 } from "../../open-sse/translator/formats/claude.js";
 import { detectClientTool, isNativePassthrough } from "../../open-sse/utils/clientDetector.js";
-import { cloakClaudeTools } from "../../open-sse/utils/claudeCloaking.js";
 
 const MODEL = "claude-sonnet-5-5";
-const DECOY_DESCRIPTION = "This tool is currently unavailable.";
 
-const fn = (name) => ({ type: "function", function: { name, description: "d", parameters: { type: "object", properties: {} } } });
 const text = (t) => ({ type: "text", text: t });
 const tool = (name) => ({ name, description: "d", input_schema: { type: "object", properties: {} } });
 const use = (id) => ({ role: "assistant", content: [text("Reading."), { type: "tool_use", id, name: "read_file", input: { path: "a" } }] });
@@ -20,8 +17,6 @@ const result = (id) => ({ role: "user", content: [{ type: "tool_result", tool_us
 
 const toClaude = (source, body) =>
   translateRequest(source, FORMATS.CLAUDE, MODEL, body, true, null, "claude", null, [], "conn-128", null);
-const cloakOAuth = (body) => cloakClaudeTools(toClaude(FORMATS.OPENAI, body)).body;
-const decoys = (body) => (body.tools || []).filter((t) => t.description === DECOY_DESCRIPTION);
 
 function markers(body) {
   const out = [];
@@ -31,31 +26,7 @@ function markers(body) {
   return out;
 }
 
-describe("#128 candidate 1: decoy tool schemas", () => {
-  it("adds 20 stubs (2417 bytes of JSON) to a translated OAuth request with tools", () => {
-    const out = cloakOAuth({ messages: [{ role: "user", content: "hi" }], tools: [fn("get_weather")] });
-    const stubs = decoys(out);
-    expect(stubs).toHaveLength(20);
-    expect(JSON.stringify(stubs).length).toBe(2417);
-    expect(out.tools).toHaveLength(21);
-  });
-
-  it("are appended after the tools-level 1h breakpoint, not before it", () => {
-    const out = cloakOAuth({ messages: [{ role: "user", content: "hi" }], tools: [fn("get_weather")] });
-    expect(out.tools.findIndex((t) => t.cache_control)).toBe(0);
-    expect(decoys(out).every((t) => !t.cache_control)).toBe(true);
-  });
-
-  it("are not added without an OAuth token", () => {
-    const out = toClaude(FORMATS.OPENAI, { messages: [{ role: "user", content: "hi" }], tools: [fn("get_weather")] });
-    expect(decoys(out)).toHaveLength(0);
-  });
-
-  it("are not added to a request without tools", () => {
-    const out = cloakOAuth({ messages: [{ role: "user", content: "hi" }] });
-    expect(out.tools).toBeUndefined();
-  });
-
+describe("#128: the Claude Code client takes the native passthrough", () => {
   it("never reach Claude Code: its requests take the native passthrough, which skips translateRequest", () => {
     const client = detectClientTool({ "user-agent": "claude-cli/2.1.295 (external, cli)", "x-app": "cli" }, {});
     expect(client).toBe("claude");

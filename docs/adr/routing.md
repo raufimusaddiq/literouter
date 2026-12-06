@@ -32,7 +32,7 @@
 - **Strip translator-internal continuity fields (reasoning `encrypted_content` stash) before sending**; chat-native proxies answer a literal "400". Where: `chatCore.js` `stripContinuityFields`.
 - **Order: cache breakpoints after every token saver; model quirks last**, just before the executor (clients send `temperature` by default, probes use tiny budgets; an earlier quirk would be undone). Where: `chatCore.js`.
 - **Header hooks run before `applyAuth`** so an overlay cannot clobber the token. Where: `open-sse/executors/default.js` `buildHeaders`.
-- **`getExecutor` stays synchronous** (public API) with lazily constructed specialized executors; `claudeCliVersion` resolves proxy-aware fetch lazily to avoid a cycle; pxpipe's `opts.transform` is injected by `src/` so `open-sse` stays free of filesystem concerns. Where: `open-sse/executors/index.js`.
+- **`getExecutor` stays synchronous** (public API) with lazily constructed specialized executors; pxpipe's `opts.transform` is injected by `src/` so `open-sse` stays free of filesystem concerns. Where: `open-sse/executors/index.js`.
 - **Cursor's executor already emits OpenAI-compatible output**; chatCore must not treat it as its registry format. Where: `chatCore.js`.
 - **`retry-after` in `unavailableResponse` is deliberately lower-case** (prevents duplicate headers). Where: `open-sse/utils/error.js`.
 - **No retry for 504.** `DEFAULT_RETRY_CONFIG`: 408 once, 502/503 up to three times; pre-send and connect failures use the 502 entry. Where: `open-sse/config/runtimeConfig.js`.

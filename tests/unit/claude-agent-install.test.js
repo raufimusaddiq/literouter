@@ -70,6 +70,18 @@ describe("claude agent install", () => {
     });
   });
 
+  it("reports installing only while an install is in flight", async () => {
+    expect(install.isInstalling()).toBe(false);
+    let release;
+    await withFakeSpawn(() => new Promise((r) => { release = () => r(0); }), async () => {
+      const pending = install.installClaudeAgent({ force: true });
+      expect(install.isInstalling()).toBe(true);
+      release();
+      await pending;
+    });
+    expect(install.isInstalling()).toBe(false);
+  });
+
   it("reports a non-zero exit as an install failure", async () => {
     await withFakeSpawn(() => Promise.resolve(3), async () => {
       await expect(install.installClaudeAgent()).rejects.toThrow("bun add exited with code 3");

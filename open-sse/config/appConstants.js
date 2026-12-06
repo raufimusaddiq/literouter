@@ -67,31 +67,6 @@ export const INTERNAL_REQUEST_HEADER = { name: "x-request-source", value: "local
 
 export const AG_TOOL_SUFFIX = "_ide";
 
-export const CLAUDE_TOOL_SUFFIX = "_ide";
-
-export const CC_DEFAULT_TOOLS = new Set([
-  "Task",
-  "TaskOutput",
-  "TaskStop",
-  "TaskCreate",
-  "TaskGet",
-  "TaskUpdate",
-  "TaskList",
-  "Bash",
-  "Glob",
-  "Grep",
-  "Read",
-  "Edit",
-  "Write",
-  "NotebookEdit",
-  "WebFetch",
-  "WebSearch",
-  "AskUserQuestion",
-  "Skill",
-  "EnterPlanMode",
-  "ExitPlanMode",
-]);
-
 export const AG_DEFAULT_TOOLS = new Set([
   "browser_subagent",
   "command_status",

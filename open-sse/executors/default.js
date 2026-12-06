@@ -10,7 +10,7 @@ import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import { refreshSignal } from "../utils/requestTimeouts.js";
 import { injectReasoningContent } from "../utils/reasoningContentInjector.js";
 import { stripUnsupportedParams } from "../translator/concerns/paramSupport.js";
-import { extractClaudeSessionIdFromUserId, finalizeClaudeRequest, applyClaudeRequestHeaders, isOfficialAnthropicBase, needsClaudeIdentity, ensureClaudeAccountIdentity } from "../utils/claudeCloaking.js";
+import { finalizeClaudeRequest, applyClaudeRequestHeaders, isOfficialAnthropicBase } from "../utils/claudeCloaking.js";
 import { wantsGeminiLongDecode, withGeminiLongDecode } from "../utils/geminiLongDecode.js";
 
 const BEARER = { combined: true, header: "Authorization", scheme: "bearer" };
@@ -96,9 +96,6 @@ export class DefaultExecutor extends BaseExecutor {
   }
 
   async execute(args) {
-    if (needsClaudeIdentity(this.provider, this.config.format, args.credentials)) {
-      await ensureClaudeAccountIdentity(args.credentials, args.proxyOptions, args.log);
-    }
     const result = await super.execute(args);
     if (this.config.format !== "gemini" || !result?.response?.ok) return result;
     if (!wantsGeminiLongDecode(this.provider, args.model, result.transformedBody?.generationConfig)) return result;
@@ -206,14 +203,6 @@ export class DefaultExecutor extends BaseExecutor {
       headers["Anthropic-Beta"] = mergeAnthropicBeta(headers["Anthropic-Beta"], clientBeta);
     } else {
       applyClaudeRequestHeaders(headers, this.provider, model, body, credentials);
-    }
-
-    if (this.provider === "claude" && !headers["x-claude-code-session-id"]) {
-      const token = credentials?.accessToken || credentials?.apiKey || "";
-      if (token.includes("sk-ant-oat")) {
-        const sid = extractClaudeSessionIdFromUserId(body?.metadata?.user_id);
-        if (sid) headers["x-claude-code-session-id"] = sid;
-      }
     }
 
     if (this.provider?.startsWith?.("anthropic-compatible-")) {
