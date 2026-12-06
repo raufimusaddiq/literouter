@@ -188,9 +188,9 @@ class LoginJob {
     if (this.isNew) {
       const created = await createProviderConnection({ provider: "claude", authType: "oauth", name: "Claude Code" });
       id = created.id;
+      this.createdRowId = id;
       fs.renameSync(this.dir, profileDir(id));
       this.connection = created;
-      this.createdRowId = id;
       jobs.set(id, this);
     }
     const stored = await getProviderConnectionById(id);
