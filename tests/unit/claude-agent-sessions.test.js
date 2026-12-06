@@ -140,6 +140,13 @@ const toolUseTurn = (id) => [
   streamEvent({ type: "message_stop" }),
 ];
 
+const BIG_IMAGE = { type: "image", source: { type: "base64", media_type: "image/png", data: "A".repeat(8_000_000) } };
+const BIG_PDF = { type: "document", source: { type: "base64", media_type: "application/pdf", data: "B".repeat(45_000_000) } };
+const SMALL_PDF = { type: "document", source: { type: "base64", media_type: "application/pdf", data: "PDF" } };
+const IMAGE_NOTICE = "[image omitted: 5.7 MB exceeds the 5 MB limit]";
+const DOCUMENT_NOTICE = "[document omitted: 32.2 MB exceeds the 32 MB limit]";
+const ATTACHMENT = "Attached document or image follows.";
+
 function setup() {
   const sdk = controllableSdk();
   sdkState.sdk = sdk;
@@ -425,11 +432,35 @@ describe("claude agent sessions", () => {
       { type: "image", source: { type: "base64", media_type: "image/png", data: "AAA" } },
       urlImage,
       document,
+      { type: "text", text: "Attached document or image follows." },
     ]);
     expect(await query.options.hooks.PostToolUse[0].hooks[0]({ hook_event_name: "PostToolUse", tool_use_id: "tu_1" })).toEqual({});
   });
 
-  it("keeps the omission notice in the replacement when a result mixes an oversized binary with a document", async () => {
+  it.each([
+    {
+      title: "oversized image and document results become size notices",
+      result: [BIG_IMAGE, BIG_PDF],
+      mcp: [
+        { type: "text", text: IMAGE_NOTICE },
+        { type: "text", text: DOCUMENT_NOTICE },
+      ],
+      replacement: undefined,
+    },
+    {
+      title: "an oversized binary mixed with a document keeps every block and notice in the replacement",
+      result: [BIG_IMAGE, SMALL_PDF],
+      mcp: [
+        { type: "text", text: IMAGE_NOTICE },
+        { type: "text", text: ATTACHMENT },
+      ],
+      replacement: [
+        { type: "text", text: IMAGE_NOTICE },
+        SMALL_PDF,
+        { type: "text", text: ATTACHMENT },
+      ],
+    },
+  ])("$title", async (_case) => {
     const { sdk, startTurn } = setup();
     const turn1 = await startTurn({ messages: [{ role: "user", content: "hey" }], tools: [myTool] }, toolUseTurn("tu_1"));
     await (await turn1).response.text();
@@ -438,59 +469,22 @@ describe("claude agent sessions", () => {
     await query.options.hooks.PreToolUse[0].hooks[0]({ hook_event_name: "PreToolUse", tool_use_id: "tu_1", tool_name: "my_tool" });
     const handlerPromise = tool.handler();
 
-    const bigImage = { type: "image", source: { type: "base64", media_type: "image/png", data: "A".repeat(8_000_000) } };
-    const document = { type: "document", source: { type: "base64", media_type: "application/pdf", data: "PDF" } };
     const turn2 = await startTurn({
       messages: [
         { role: "user", content: "hey" },
         { role: "assistant", content: [{ type: "tool_use", id: "tu_1", name: "my_tool", input: {} }] },
-        { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", content: [bigImage, document] }] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", content: _case.result }] },
       ],
       tools: [myTool],
     }, textTurn("msg_2", "hi"));
     await (await turn2).response.text();
-    expect(await handlerPromise).toEqual({
-      content: [
-        { type: "text", text: "[image omitted: 5.7 MB exceeds the 5 MB limit]" },
-        { type: "text", text: "Attached document or image follows." },
-      ],
-      isError: false,
-    });
+    expect(await handlerPromise).toEqual({ content: _case.mcp, isError: false });
     const hookOut = await query.options.hooks.PostToolUse[0].hooks[0]({ hook_event_name: "PostToolUse", tool_use_id: "tu_1" });
-    expect(hookOut.hookSpecificOutput.updatedMCPToolOutput).toEqual([
-      { type: "text", text: "[image omitted: 5.7 MB exceeds the 5 MB limit]" },
-      document,
-    ]);
-  });
-
-  it("replaces an oversized image or PDF tool result with a size notice", async () => {
-    const { sdk, startTurn } = setup();
-    const turn1 = await startTurn({ messages: [{ role: "user", content: "hey" }], tools: [myTool] }, toolUseTurn("tu_1"));
-    await (await turn1).response.text();
-    const query = sdk.state.queries[0];
-    const tool = query.options.mcpServers.literouter.tools[0];
-    await query.options.hooks.PreToolUse[0].hooks[0]({ hook_event_name: "PreToolUse", tool_use_id: "tu_1", tool_name: "my_tool" });
-    const handlerPromise = tool.handler();
-
-    const bigImage = { type: "image", source: { type: "base64", media_type: "image/png", data: "A".repeat(8_000_000) } };
-    const bigPdf = { type: "document", source: { type: "base64", media_type: "application/pdf", data: "B".repeat(45_000_000) } };
-    const turn2 = await startTurn({
-      messages: [
-        { role: "user", content: "hey" },
-        { role: "assistant", content: [{ type: "tool_use", id: "tu_1", name: "my_tool", input: {} }] },
-        { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", content: [bigImage, bigPdf] }] },
-      ],
-      tools: [myTool],
-    }, textTurn("msg_2", "hi"));
-    await (await turn2).response.text();
-    expect(await handlerPromise).toEqual({
-      content: [
-        { type: "text", text: "[image omitted: 5.7 MB exceeds the 5 MB limit]" },
-        { type: "text", text: "[document omitted: 32.2 MB exceeds the 32 MB limit]" },
-      ],
-      isError: false,
-    });
-    expect(await query.options.hooks.PostToolUse[0].hooks[0]({ hook_event_name: "PostToolUse", tool_use_id: "tu_1" })).toEqual({});
+    expect(hookOut).toEqual(
+      _case.replacement
+        ? { hookSpecificOutput: { hookEventName: "PostToolUse", updatedMCPToolOutput: _case.replacement } }
+        : {},
+    );
   });
 
   it("queues a concurrent request on the same conversation instead of interleaving", async () => {

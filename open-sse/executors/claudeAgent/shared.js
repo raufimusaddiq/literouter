@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { errorResponse } from "../../utils/error.js";
 import { FORMATS } from "../../translator/formats.js";
 import { HTTP_STATUS } from "../../config/runtimeConfig.js";
-import { ANTHROPIC_IMAGE_MAX_BYTES, ANTHROPIC_PDF_MAX_BYTES } from "../../config/mediaConfig.js";
+import { ANTHROPIC_IMAGE_MAX_BYTES, ANTHROPIC_DOCUMENT_MAX_BYTES } from "../../config/mediaConfig.js";
 import { normalizeString } from "../../utils/proxyFetch.js";
 
 export const MCP_SERVER_NAME = "literouter";
@@ -64,7 +64,7 @@ export function attachmentNotice(block) {
   if (block?.type !== "image" && block?.type !== "document") return null;
   const source = block.source;
   if (source?.type !== "base64" || typeof source.data !== "string") return null;
-  const limit = block.type === "image" ? ANTHROPIC_IMAGE_MAX_BYTES : ANTHROPIC_PDF_MAX_BYTES;
+  const limit = block.type === "image" ? ANTHROPIC_IMAGE_MAX_BYTES : ANTHROPIC_DOCUMENT_MAX_BYTES;
   const bytes = Math.floor((source.data.length * 3) / 4);
   if (bytes <= limit) return null;
   const mb = Number((bytes / (1024 * 1024)).toFixed(1));

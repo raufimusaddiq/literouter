@@ -145,7 +145,10 @@ function toolResultFor(block) {
     attachment = true;
     replacement.push(item);
   }
-  if (attachment) content.push({ type: "text", text: ATTACHMENT_NOTICE });
+  if (attachment) {
+    content.push({ type: "text", text: ATTACHMENT_NOTICE });
+    replacement.push({ type: "text", text: ATTACHMENT_NOTICE });
+  }
   return { mcp: { content, isError: block.is_error === true }, replacement: attachment ? replacement : undefined };
 }
 
