@@ -105,6 +105,24 @@ describe("claude agent profile", () => {
     expect(stored.refreshToken).toBe("r2");
   });
 
+  it("reconnect rewrites the stale profile file from the DB", async () => {
+    const conn = await createConnection("reconnect", { accessToken: "a1", refreshToken: "r1" });
+    await profile.ensureClaudeProfile(conn);
+
+    const dir = profile.profileDir(conn.id);
+    const rotated = readCredentials(dir);
+    rotated.claudeAiOauth.refreshToken = "r2";
+    fs.writeFileSync(credentialsFile(dir), JSON.stringify(rotated));
+
+    await db.updateProviderConnection(conn.id, { accessToken: "a3", refreshToken: "r3" });
+    const synced = await profile.syncProfileCredentials(conn);
+
+    expect(readCredentials(dir).claudeAiOauth.refreshToken).toBe("r3");
+    expect(synced.refreshToken).toBe("r3");
+    const stored = await db.getProviderConnectionById(conn.id);
+    expect(stored.refreshToken).toBe("r3");
+  });
+
   it("syncProfileCredentials writes the rotated tokens back to the connection", async () => {
     const conn = await createConnection("sync-back");
     await profile.ensureClaudeProfile(conn);

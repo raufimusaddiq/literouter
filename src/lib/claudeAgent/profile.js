@@ -55,6 +55,7 @@ export async function ensureClaudeProfile(connection) {
   const credentialsFile = path.join(dir, ".credentials.json");
   if (conn.refreshToken && !fs.existsSync(credentialsFile)) {
     writePrivateJson(credentialsFile, buildSeed(conn));
+    writeSyncMarker(dir, conn.refreshToken);
   }
 
   const claudeJson = path.join(dir, ".claude.json");
@@ -75,32 +76,58 @@ function toSyncedCredentials(oauth) {
   };
 }
 
+function syncMarkerFile(dir) {
+  return path.join(dir, ".literouter-sync.json");
+}
+
+function readSyncMarker(dir) {
+  return readJson(syncMarkerFile(dir))?.refreshToken || null;
+}
+
+function writeSyncMarker(dir, refreshToken) {
+  writePrivateJson(syncMarkerFile(dir), { refreshToken });
+}
+
 export async function syncProfileCredentials(connection) {
   const id = connectionIdOf(connection);
   if (!id) return null;
   const oauth = readProfileCredentials(id);
   if (!oauth?.accessToken || !oauth?.refreshToken) return null;
 
-  const changed = connection?.accessToken !== oauth.accessToken || connection?.refreshToken !== oauth.refreshToken;
-  if (!changed) return toSyncedCredentials(oauth);
+  const dir = profileDir(id);
+  const stored = await getProviderConnectionById(id).catch(() => null);
+  const dbConn = stored || connection;
+  const dbRefresh = dbConn?.refreshToken;
+  const marker = readSyncMarker(dir);
 
-  await updateProviderConnection(id, {
-    accessToken: oauth.accessToken,
-    refreshToken: oauth.refreshToken,
-    ...(oauth.expiresAt
-      ? {
-          expiresAt: new Date(oauth.expiresAt).toISOString(),
-          expiresIn: Math.max(1, Math.floor((oauth.expiresAt - Date.now()) / 1000)),
-        }
-      : {}),
-    lastRefreshAt: new Date().toISOString(),
-  });
+  const fileWins = oauth.refreshToken === dbRefresh || !marker || marker === dbRefresh;
+  if (fileWins) {
+    if (oauth.refreshToken !== dbRefresh) {
+      await updateProviderConnection(id, {
+        accessToken: oauth.accessToken,
+        refreshToken: oauth.refreshToken,
+        ...(oauth.expiresAt
+          ? {
+              expiresAt: new Date(oauth.expiresAt).toISOString(),
+              expiresIn: Math.max(1, Math.floor((oauth.expiresAt - Date.now()) / 1000)),
+            }
+          : {}),
+        lastRefreshAt: new Date().toISOString(),
+      });
+    }
+    writeSyncMarker(dir, oauth.refreshToken);
+    return toSyncedCredentials(oauth);
+  }
 
-  return toSyncedCredentials(oauth);
+  const seed = buildSeed(dbConn);
+  writePrivateJson(path.join(dir, ".credentials.json"), seed);
+  writeSyncMarker(dir, seed.claudeAiOauth.refreshToken);
+  return toSyncedCredentials(seed.claudeAiOauth);
 }
 
 function writeProfileCredentials(connectionId, refreshed) {
-  const file = path.join(profileDir(connectionId), ".credentials.json");
+  const dir = profileDir(connectionId);
+  const file = path.join(dir, ".credentials.json");
   const data = readJson(file);
   if (!data?.claudeAiOauth) return;
   const oauth = data.claudeAiOauth;
@@ -113,6 +140,7 @@ function writeProfileCredentials(connectionId, refreshed) {
       : null;
   if (expiresAtMs) oauth.expiresAt = expiresAtMs;
   writePrivateJson(file, data);
+  writeSyncMarker(dir, oauth.refreshToken);
 }
 
 function tokenNeedsRefresh(credentials) {
