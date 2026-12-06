@@ -38,6 +38,7 @@ export default function ModelRow({ model, fullModel, alias, copied, onCopy, test
           </code>
           <span className="flex min-w-0 items-center gap-1.5 text-[11px]">
             {model.name && <span className="truncate text-[11px] text-muted">{model.name}</span>}
+            {model.deprecated && <span className="shrink-0 text-[11px] text-warning">deprecated</span>}
             <CapacityBadges focusable caps={caps} colorOverride="text-faint" size={13} />
           </span>
           {!!testedAt && (
