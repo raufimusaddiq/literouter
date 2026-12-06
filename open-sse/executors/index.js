@@ -23,7 +23,7 @@ import { CodeBuddyExecutor } from "./codebuddy-cn.js";
 import { CodeBuddyIntlExecutor } from "./codebuddy-intl.js";
 import ZedExecutor from "./zed.js";
 import { DevinCliExecutor } from "./devin-cli.js";
-import { ClaudeAgentExecutor, ClaudeDispatchExecutor } from "./claude-agent.js";
+import { ClaudeDispatchExecutor } from "./claude-agent.js";
 import { DefaultExecutor } from "./default.js";
 
 const factories = {
