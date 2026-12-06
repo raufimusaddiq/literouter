@@ -407,22 +407,39 @@ export async function mutateProviderConnection(id, mutate) {
 export async function deleteProviderConnection(id) {
   const db = await getAdapter();
   let ok = false;
+  let provider = null;
   db.transaction(() => {
     const row = db.get(`SELECT provider FROM providerConnections WHERE id = ?`, [id]);
     if (!row) return;
+    provider = row.provider;
     db.run(`DELETE FROM providerConnections WHERE id = ?`, [id]);
     reorderInTx(db, row.provider);
     ok = true;
   });
-  if (ok) await invalidateConnectionCacheEverywhere();
+  if (ok) {
+    if (provider === "claude") {
+      const { removeClaudeProfile } = await import("../../claudeAgent/profile.js");
+      removeClaudeProfile(id);
+    }
+    await invalidateConnectionCacheEverywhere();
+  }
   return ok;
 }
 
 export async function deleteProviderConnectionsByProvider(providerId) {
   const db = await getAdapter();
   const before = db.get(`SELECT COUNT(*) AS n FROM providerConnections WHERE provider = ?`, [providerId]);
+  const claudeIds = providerId === "claude"
+    ? db.all(`SELECT id FROM providerConnections WHERE provider = ?`, [providerId]).map((row) => row.id)
+    : [];
   db.run(`DELETE FROM providerConnections WHERE provider = ?`, [providerId]);
-  if (before?.n) await invalidateConnectionCacheEverywhere();
+  if (before?.n) {
+    if (providerId === "claude") {
+      const { removeClaudeProfile } = await import("../../claudeAgent/profile.js");
+      for (const id of claudeIds) removeClaudeProfile(id);
+    }
+    await invalidateConnectionCacheEverywhere();
+  }
   return before?.n || 0;
 }
 
