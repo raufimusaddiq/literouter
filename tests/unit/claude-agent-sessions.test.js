@@ -405,7 +405,7 @@ describe("claude agent sessions", () => {
   });
 
   it("drops a crashed process and falls back to a checkpoint restart", async () => {
-    const { sdk, run } = setup();
+    const { sdk, run, startTurn } = setup();
     const turnPromise = run({ messages: [{ role: "user", content: "hey" }] });
     await viHelper.waitFor(() => expect(sdk.state.queries).toHaveLength(1));
     const query = sdk.state.queries[0];

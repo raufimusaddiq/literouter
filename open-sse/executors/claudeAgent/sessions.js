@@ -90,7 +90,9 @@ function createPendingTools() {
     handler: () => {
       const id = hookId;
       hookId = null;
-      return call(id).promise;
+      const entry = call(id);
+      entry.promise.then(() => { calls.delete(id); });
+      return entry.promise;
     },
     resolve: (id, result) => { call(id).resolve(result); },
     clear: () => {
