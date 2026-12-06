@@ -231,10 +231,11 @@ function finishProcess(entry, process) {
   }
   if (!process.keepTranscripts && entry.transcripts.length > 0) {
     const ids = entry.transcripts.splice(0);
-    const previous = process.env.CLAUDE_CONFIG_DIR;
-    process.env.CLAUDE_CONFIG_DIR = process.profile.profileDir(process.connectionId);
+    const env = globalThis.process.env;
+    const previous = env.CLAUDE_CONFIG_DIR;
+    env.CLAUDE_CONFIG_DIR = process.profile.profileDir(process.connectionId);
     for (const id of ids) process.sdk.deleteSession(id).catch(() => {});
-    process.env.CLAUDE_CONFIG_DIR = previous;
+    env.CLAUDE_CONFIG_DIR = previous;
   }
   fs.rmSync(process.cwd, { recursive: true, force: true });
   process.profile.syncProfileCredentials(process.credentials).catch(() => {});
