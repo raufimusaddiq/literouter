@@ -4,9 +4,10 @@ import { useState, useEffect, useRef } from "react";
 import { getStatusVariant as getConnectionStatusVariant } from "@/shared/utils/connectionStatus";
 import PropTypes from "prop-types";
 import { Badge, Toggle, Tooltip } from "@/shared/components";
+import { translate } from "@/i18n/runtime";
 import CooldownTimer from "./CooldownTimer";
 
-export default function ConnectionRow({ connection, proxyPools, isOAuth, isFirst, isLast, onMoveUp, onMoveDown, onToggleActive, onUpdateProxy, onEdit, onDelete, oneByOneStatus = null, autoPing = null }) {
+export default function ConnectionRow({ connection, proxyPools, isOAuth, isFirst, isLast, onMoveUp, onMoveDown, onToggleActive, onUpdateProxy, onEdit, onDelete, onSignInAgain, oneByOneStatus = null, autoPing = null }) {
   const [showProxyDropdown, setShowProxyDropdown] = useState(false);
   const [updatingProxy, setUpdatingProxy] = useState(false);
   const proxyDropdownRef = useRef(null);
@@ -84,6 +85,7 @@ export default function ConnectionRow({ connection, proxyPools, isOAuth, isFirst
       : null;
 
   const [isCooldown, setIsCooldown] = useState(false);
+  const actionCount = ((proxyPools || []).length > 0 ? 1 : 0) + (autoPing ? 1 : 0) + 2 + (onSignInAgain ? 1 : 0);
 
   const modelLockUntil = Object.entries(connection)
     .filter(([k]) => k.startsWith("modelLock_"))
@@ -210,7 +212,7 @@ export default function ConnectionRow({ connection, proxyPools, isOAuth, isFirst
         </div>
       </div>
       <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-end">
-        <div className="grid flex-1 grid-cols-3 gap-1 sm:flex sm:flex-none">
+        <div className={`grid flex-1 gap-1 sm:flex sm:flex-none ${actionCount >= 4 ? "grid-cols-4" : "grid-cols-3"}`}>
           {(proxyPools || []).length > 0 && (
             <div className="relative" ref={proxyDropdownRef}>
               <button
@@ -258,6 +260,17 @@ export default function ConnectionRow({ connection, proxyPools, isOAuth, isFirst
                 <span className="text-[11px] leading-tight">Auto-ping</span>
               </button>
             </Tooltip>
+          )}
+          {onSignInAgain && (
+            <button
+              type="button"
+              onClick={onSignInAgain}
+              title={translate("Sign in again with Claude Code")}
+              className="flex flex-col items-center rounded-md px-2 py-1 text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+            >
+              <span aria-hidden="true" className="material-symbols-outlined text-[18px]">login</span>
+              <span className="text-[11px] leading-tight">{translate("Sign in")}</span>
+            </button>
           )}
           <button
             type="button"
@@ -317,6 +330,7 @@ ConnectionRow.propTypes = {
   onUpdateProxy: PropTypes.func,
   onEdit: PropTypes.func.isRequired,
   onDelete: PropTypes.func.isRequired,
+  onSignInAgain: PropTypes.func,
   oneByOneStatus: PropTypes.shape({
     state: PropTypes.string,
     error: PropTypes.string,

@@ -4,6 +4,7 @@ import { FORMATS } from "../../translator/formats.js";
 import { HTTP_STATUS } from "../../config/runtimeConfig.js";
 import { ANTHROPIC_IMAGE_MAX_BYTES, ANTHROPIC_DOCUMENT_MAX_BYTES } from "../../config/mediaConfig.js";
 import { normalizeString } from "../../utils/proxyFetch.js";
+import { isClaudeSetupTokenConnection } from "@/lib/claudeAgent/install.js";
 
 export const MCP_SERVER_NAME = "literouter";
 export const TOOL_PREFIX = "mcp__literouter__";
@@ -35,6 +36,7 @@ export const UNSET_ENV = [
   "ANTHROPIC_API_KEY",
   "ANTHROPIC_AUTH_TOKEN",
   "ANTHROPIC_BASE_URL",
+  "CLAUDE_CODE_OAUTH_TOKEN",
 ];
 
 export function shortToolName(name) {
@@ -199,9 +201,10 @@ export function buildSystemPrompt(body, toolCount) {
     : { type: "preset", preset: "claude_code" };
 }
 
-export function buildOptions({ info, profileDir, body, model, toolServer, pending, cwd, signal, proxyOptions, proxyUrl, persist }) {
+export function buildOptions({ info, profileDir, body, model, toolServer, pending, cwd, signal, proxyOptions, proxyUrl, persist, credentials }) {
   const env = { ...process.env, CLAUDE_CONFIG_DIR: profileDir, ...ISOLATION_ENV };
   for (const name of UNSET_ENV) env[name] = undefined;
+  if (isClaudeSetupTokenConnection(credentials) && credentials.accessToken) env.CLAUDE_CODE_OAUTH_TOKEN = credentials.accessToken;
   if (persist) env.CLAUDE_CODE_POLISHED_DEWDROP = "drop";
   if (proxyUrl) {
     env.HTTPS_PROXY = proxyUrl;

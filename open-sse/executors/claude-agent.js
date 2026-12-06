@@ -113,7 +113,7 @@ export class ClaudeAgentExecutor extends BaseExecutor {
       const tools = Array.isArray(body.tools) ? body.tools : [];
       const toolServer = tools.length > 0 ? buildToolServer(sdk, tools) : null;
       const nameMap = toolServer?.nameMap ?? new Map();
-      const options = buildOptions({ info, profileDir, body, model, toolServer, cwd, signal, proxyOptions, proxyUrl });
+      const options = buildOptions({ info, profileDir, body, model, toolServer, cwd, signal, proxyOptions, proxyUrl, credentials });
       session = sdk.query({ prompt: promptFor(body), options });
       const iterator = session[Symbol.asyncIterator]();
 

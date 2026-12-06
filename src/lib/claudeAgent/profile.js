@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { CLAUDE_AGENT_DIR } from "@/lib/claudeAgent/install.js";
+import { CLAUDE_AGENT_DIR, isClaudeSetupTokenConnection } from "@/lib/claudeAgent/install.js";
 import { getProviderConnectionById, updateProviderConnection } from "@/lib/db/index.js";
 
 export function profileDir(connectionId) {
@@ -162,6 +162,7 @@ export function isClaudeProfileBusy(connectionId) {
 }
 
 export async function refreshClaudeToken(connection, networkRefresh) {
+  if (isClaudeSetupTokenConnection(connection)) return connection;
   const id = connectionIdOf(connection);
   if (!id || !connection?.refreshToken) return networkRefresh ? networkRefresh(connection) : null;
   if (!isClaudeProfileBusy(id)) await ensureClaudeProfile(connection);
