@@ -51,6 +51,7 @@ services:
         aliases:
           # Keep in-network callers working while they migrate to `literouter`.
           - 9router
+      nouride-edge: {}
     # 512m -> 768m (#147). Observed steady RSS ~124 MiB; host MemAvailable ~3.7 GiB
     # with swap exhausted, so +256 MiB is the most this raises worst-case host load.
     mem_limit: 768m
@@ -79,3 +80,6 @@ networks:
   idx-edge:
     external: true
     name: 9router_edge
+  nouride-edge:
+    external: true
+    name: nouride_edge
