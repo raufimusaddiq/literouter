@@ -1,10 +1,24 @@
 import { beforeAll, describe, expect, it } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
 import { useTempDataDirAtLoad } from "#test/tempDataDir";
 
 useTempDataDirAtLoad("claude-routing-");
 
+let install;
 let db;
 let auth;
+
+function seedInstall() {
+  fs.mkdirSync(install.packageRoot(), { recursive: true });
+  fs.writeFileSync(
+    path.join(install.packageRoot(), "package.json"),
+    JSON.stringify({ name: install.CLAUDE_AGENT_PACKAGE, version: install.CLAUDE_AGENT_VERSION }),
+  );
+  const binary = install.findClaudeBinary({ exists: () => true });
+  fs.mkdirSync(path.dirname(binary), { recursive: true });
+  fs.writeFileSync(binary, "");
+}
 
 async function claudeConnection(name, models) {
   const created = await db.createProviderConnection({
@@ -19,6 +33,8 @@ async function claudeConnection(name, models) {
 }
 
 beforeAll(async () => {
+  install = await import("@/lib/claudeAgent/install.js");
+  seedInstall();
   db = await import("@/lib/db/index.js");
   await db.initDb();
   auth = await import("../../src/sse/services/auth.js");
