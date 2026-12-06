@@ -317,4 +317,13 @@ describe("real-socket trust", () => {
       delete process.env.TRUST_LOOPBACK_AS_LOCAL;
     }
   });
+
+  it("claude-agent login routes are local-only", async () => {
+    const login = "/api/claude-agent/login";
+    const remote = { "x-forwarded-for": "203.0.113.9" };
+    expect((await post(`${base}${login}`, remote)).status).toBe(403);
+    expect((await fetch(`${base}${login}/status`, { headers: remote })).status).toBe(403);
+    expect((await post(`${base}${login}`)).status).toBe(200);
+    expect((await fetch(`${base}${login}/status`)).status).toBe(200);
+  });
 });

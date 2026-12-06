@@ -113,6 +113,10 @@ describe("claude agent login routes", () => {
     const empty = await post(codeRoute, "/api/claude-agent/login/code", { connectionId, code: "  " });
     expect(empty.status).toBe(400);
 
+    const invalid = await post(codeRoute, "/api/claude-agent/login/code", { connectionId, code: "ab!cd" });
+    expect(invalid.status).toBe(400);
+    expect(fake.state.writes).toEqual(["abc123\n"]);
+
     fake.resolveExited(0);
     await login.__test__.jobs.get(connectionId).exited;
     const finished = await post(codeRoute, "/api/claude-agent/login/code", { connectionId, code: "abc123" });

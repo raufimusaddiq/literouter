@@ -473,6 +473,7 @@ async function startProcess(entry, ctx) {
       proxyOptions: ctx.proxyOptions,
       proxyUrl: ctx.proxyUrl,
       persist: true,
+      credentials: ctx.credentials,
     });
     let inputController;
     const prompt = new ReadableStream({ start(controller) { inputController = controller; } });
@@ -544,7 +545,7 @@ export async function runConversation(ctx) {
         clearTimeout(process.idleTimer);
         process.idleTimer = null;
       }
-      if (process.ended || process.stopping || process.launch !== full.launch) {
+      if (process.ended || process.stopping || process.launch !== full.launch || process.credentials?.accessToken !== full.credentials?.accessToken) {
         await stopProcess(entry, process);
         process = undefined;
       }

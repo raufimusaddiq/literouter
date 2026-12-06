@@ -221,6 +221,19 @@ describe("claude agent login", () => {
     expect(view.error).toBe("claude printed no setup token");
   });
 
+  it("rejects a code outside the allowed charset or length", async () => {
+    const conn = await makeConnection("bad-code");
+    const fake = fakeProc();
+    stubSpawn(fake);
+    await login.startClaudeLogin({ connectionId: conn.id });
+    expect(() => login.submitClaudeLoginCode(conn.id, "ab!cd")).toThrow("Invalid sign-in code");
+    expect(() => login.submitClaudeLoginCode(conn.id, "a".repeat(4097))).toThrow("Invalid sign-in code");
+    expect(fake.state.writes).toEqual([]);
+    const view = login.submitClaudeLoginCode(conn.id, "ok#code=1");
+    expect(fake.state.writes).toEqual(["ok#code=1\n"]);
+    expect(view.running).toBe(true);
+  });
+
   it("keeps one job per connection and replaces a running one", async () => {
     const conn = await makeConnection("one-job");
     const first = fakeProc();

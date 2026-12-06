@@ -5,6 +5,7 @@ import { createProviderConnection, getProviderConnectionById, updateProviderConn
 export const LOGIN_TIMEOUT_MS = 10 * 60 * 1000;
 const OUTPUT_LIMIT_CHARS = 32 * 1024;
 const VIEW_TAIL_CHARS = 4000;
+const CODE = /^[A-Za-z0-9._~+\/=#-]{1,4096}$/;
 const LINK = /https?:\/\/[^\s"'<>`]+/g;
 const TOKEN = /sk-ant-oat01-[A-Za-z0-9_-]+/g;
 export const LOGIN_MODES = {
@@ -190,7 +191,13 @@ export function getClaudeLogin(connectionId) {
 export function submitClaudeLoginCode(connectionId, code) {
   const job = jobs.get(String(connectionId));
   if (!job || job.exitCode !== null || job.stopped) return null;
-  job.submit(code);
+  const line = String(code).trim();
+  if (!CODE.test(line)) {
+    const err = new Error("Invalid sign-in code");
+    err.code = "INVALID_CODE";
+    throw err;
+  }
+  job.submit(line);
   return job.view();
 }
 
