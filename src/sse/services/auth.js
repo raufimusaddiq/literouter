@@ -4,6 +4,8 @@ import { formatRetryAfter, checkFallbackError, shouldRotateAccount, isModelLockA
 import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
 import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
+import { isClaudeOAuthConnection } from "@/lib/claudeAgent/install.js";
+import { catalogListsModel, readClaudeCatalog } from "open-sse/services/claudeCatalog.js";
 import { getAntigravityQuotaCache } from "./antigravityQuota.js";
 import { extractClientApiKey } from "./keyAccess.js";
 import { recoverCodexRateLimitLocks } from "./codexQuotaRecovery.js";
@@ -120,9 +122,20 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
     const azurePoolOwnsModel = isAzureDeployment && connections.some((conn) =>
       getAzureDeploymentPool(conn.providerSpecificData).includes(model));
 
+    const claudeListsModelByConnection = new Map();
+    if (providerId === "claude" && model) {
+      for (const conn of connections) {
+        if (!isClaudeOAuthConnection(conn)) continue;
+        const catalog = readClaudeCatalog(conn);
+        if (catalog?.models?.length) claudeListsModelByConnection.set(conn.id, catalogListsModel(catalog, model));
+      }
+    }
+    const anyClaudeListsModel = [...claudeListsModelByConnection.values()].includes(true);
+
     const availableConnections = connections.filter(c => {
       if (excludeSet.has(c.id)) return false;
       if (isModelLockActive(c, model)) return false;
+      if (anyClaudeListsModel && claudeListsModelByConnection.get(c.id) === false) return false;
       if (isAzureDeployment) {
         const data = c.providerSpecificData;
         if (data?.deploymentMode === "pool" && !getAzureDeploymentPool(data).includes(model)) return false;

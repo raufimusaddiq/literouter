@@ -5,6 +5,8 @@ import { GEMINI_CONFIG, ZED_HOSTED_CONFIG } from "@/lib/oauth/constants/oauth";
 import { refreshGoogleToken, refreshCodexToken, updateProviderCredentials } from "@/sse/services/tokenRefresh";
 import { resolveOllamaLocalHost } from "open-sse/config/providers.js";
 import { getModelsByProviderId } from "open-sse/config/providerModels.js";
+import { isClaudeOAuthConnection } from "@/lib/claudeAgent/install.js";
+import { probeClaudeModels } from "open-sse/executors/claudeAgent/probe.js";
 import { ANTIGRAVITY_IDE_BASE_URL, ANTIGRAVITY_IDE_USER_AGENT, ANTIGRAVITY_IDE_VERSION } from "open-sse/providers/shared.js";
 import { resolveKiroModels } from "open-sse/services/kiroModels.js";
 import { resolveKimchiModels } from "open-sse/services/kimchiModels.js";
@@ -90,6 +92,30 @@ const getStaticProviderModels = (providerId) =>
     name: model.name || model.id,
   }));
 
+const fetchAnthropicApiModels = async (connection) => {
+  const token = connection.providerSpecificData?.copilotToken || connection.accessToken || connection.apiKey;
+  if (!token) return { models: getStaticProviderModels("claude") };
+  try {
+    const response = await fetch("https://api.anthropic.com/v1/models?limit=1000", {
+      method: "GET",
+      headers: {
+        "Anthropic-Version": "2023-06-01",
+        "Anthropic-Beta": "oauth-2025-04-20",
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    if (!response.ok) {
+      return { models: getStaticProviderModels("claude"), warning: `Anthropic models API returned ${response.status}` };
+    }
+    const data = await response.json();
+    const models = (data.data || []).map((m) => ({ id: m.id, name: m.display_name || m.id }));
+    return models.length ? { models } : { models: getStaticProviderModels("claude") };
+  } catch (error) {
+    return { models: getStaticProviderModels("claude"), warning: `Failed to fetch Anthropic models: ${error.message}` };
+  }
+};
+
 const buildOAuthResolver = ({ refreshFn, fetchFn, parseFn, errorLabel }) => async (connection) => {
   const { accessToken, refreshToken } = connection;
   if (!accessToken) {
@@ -129,16 +155,29 @@ const buildOAuthResolver = ({ refreshFn, fetchFn, parseFn, errorLabel }) => asyn
 
 const PROVIDER_MODELS_CONFIG = {
   claude: {
-    url: "https://api.anthropic.com/v1/models?limit=1000",
-    method: "GET",
-    headers: {
-      "Anthropic-Version": "2023-06-01",
-      "Anthropic-Beta": "oauth-2025-04-20",
-      "Content-Type": "application/json"
+    customResolver: async (connection, { refresh } = {}) => {
+      if (isClaudeOAuthConnection(connection)) {
+        const catalog = await probeClaudeModels(connection, { force: refresh === true });
+        if (catalog?.models?.length) {
+          return {
+            models: catalog.models.map((model) => ({
+              id: model.id,
+              name: model.name || model.id,
+              ...(Number.isFinite(model.contextWindow) ? { contextLength: model.contextWindow } : {}),
+              ...(model.resolvedModel ? { resolvedModel: model.resolvedModel } : {}),
+              ...(model.hidden ? { deprecated: true } : {}),
+            })),
+          };
+        }
+        return {
+          models: getStaticProviderModels("claude"),
+          warning: catalog?.probeSkipped === "busy"
+            ? "Probe skipped: the connection is busy."
+            : "Claude Code reported no models; falling back to static catalog.",
+        };
+      }
+      return fetchAnthropicApiModels(connection);
     },
-    authHeader: "Authorization",
-    authPrefix: "Bearer ",
-    parseResponse: (data) => (data.data || []).map((m) => ({ id: m.id, name: m.display_name || m.id }))
   },
   gemini: {
     url: "https://generativelanguage.googleapis.com/v1beta/models",
@@ -568,7 +607,7 @@ export async function GET(request, { params }) {
   const hit = modelsCache.get(connection.id);
   const refresh = new URL(request.url).searchParams.has("refresh");
   if (!refresh && hit?.key === key && Date.now() - hit.at < MODELS_CACHE_TTL_MS) return json(hit.body);
-  const res = await listModels(connection);
+  const res = await listModels(connection, { refresh });
   if (res.status === 200) {
     const body = await res.clone().json().catch(() => null);
     if (Array.isArray(body?.models) && body.models.length > 0 && !body.warning) {
@@ -580,7 +619,7 @@ export async function GET(request, { params }) {
   return res;
 }
 
-async function listModels(connection) {
+async function listModels(connection, { refresh } = {}) {
   try {
     if (isOpenAICompatibleProvider(connection.provider)) {
       const baseUrl = connection.providerSpecificData?.baseUrl;
@@ -665,7 +704,7 @@ async function listModels(connection) {
     }
 
     if (typeof config.customResolver === "function") {
-      const result = await config.customResolver(connection);
+      const result = await config.customResolver(connection, { refresh });
       if (result.error) {
         return json({ error: result.error }, { status: result.status || 500 });
       }

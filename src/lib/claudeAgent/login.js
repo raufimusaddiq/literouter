@@ -22,6 +22,18 @@ export const LOGIN_MODES = {
 
 const jobs = new Map();
 
+function scheduleCatalogProbe(connectionId) {
+  Promise.all([
+    import("open-sse/executors/claudeAgent/probe.js"),
+    getProviderConnectionById(connectionId),
+  ])
+    .then(([{ probeClaudeModels }, connection]) => {
+      if (connection) return probeClaudeModels(connection, { force: true });
+      return null;
+    })
+    .catch(() => {});
+}
+
 function scheduleEviction(job) {
   const timer = setTimeout(() => {
     for (const [key, current] of jobs) {
@@ -205,10 +217,12 @@ class LoginJob {
         expiresIn: null,
         providerSpecificData,
       });
+      scheduleCatalogProbe(id);
       return;
     }
     await syncProfileCredentials(conn);
     await updateProviderConnection(id, { providerSpecificData });
+    scheduleCatalogProbe(id);
   }
 
   submit(code) {

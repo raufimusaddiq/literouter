@@ -77,6 +77,7 @@ export default function ProviderDetailPage() {
   const [suggestedModels, setSuggestedModels] = useState([]);
   const [liveModels, setLiveModels] = useState([]);
   const [liveModelsError, setLiveModelsError] = useState(null);
+  const [refreshingClaudeModels, setRefreshingClaudeModels] = useState(false);
   const [kiloFreeModels, setKiloFreeModels] = useState([]);
   const [disabledModelIds, setDisabledModelIds] = useState([]);
   const [confirmState, setConfirmState] = useState(null);
@@ -692,6 +693,25 @@ export default function ProviderDetailPage() {
       alert(translate("Error fetching models") + ": " + error.message);
     } finally {
       setImportingClineModels(false);
+    }
+  };
+
+  const handleRefreshClaudeModels = async () => {
+    if (refreshingClaudeModels) return;
+    const connection = connections.find((item) => item.isActive !== false);
+    if (!connection) return;
+    setRefreshingClaudeModels(true);
+    try {
+      const res = await fetch(`/api/providers/${connection.id}/models?refresh=1`, { cache: "no-store" });
+      const data = await res.json().catch(() => null);
+      if (res.ok && Array.isArray(data?.models) && data.models.length > 0) {
+        setLiveModels(data.models);
+        setLiveModelsError(data.warning || null);
+      }
+    } catch {
+      setLiveModelsError("Failed to refresh the Claude Code model list.");
+    } finally {
+      setRefreshingClaudeModels(false);
     }
   };
 
@@ -1827,6 +1847,19 @@ export default function ProviderDetailPage() {
             const activeIds = allIds.filter((id) => !disabledModelIds.includes(id));
             return (
               <div className="flex flex-wrap gap-2">
+                {providerId === "claude" && connections.some((conn) => conn.isActive !== false) && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon="refresh"
+                    loading={refreshingClaudeModels}
+                    disabled={refreshingClaudeModels}
+                    onClick={handleRefreshClaudeModels}
+                    className="whitespace-nowrap"
+                  >
+                    {refreshingClaudeModels ? translate("Refreshing...") : translate("Refresh")}
+                  </Button>
+                )}
                 {disabledModelIds.length > 0 && (
                   <Button size="sm" variant="secondary" icon="restart_alt" onClick={handleEnableAll} className="whitespace-nowrap">
                     Active All

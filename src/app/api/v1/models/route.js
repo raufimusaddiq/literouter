@@ -25,6 +25,8 @@ import { resolveCommandCodeModels } from "open-sse/services/commandcodeModels.js
 import { resolveOpencodeFreeModels } from "open-sse/services/opencodeFreeModels.js";
 import { getModelsByProviderId } from "open-sse/config/providerModels.js";
 import { noteUntrackedModel } from "open-sse/providers/trackingGaps.js";
+import { isClaudeOAuthConnection } from "@/lib/claudeAgent/install.js";
+import { readClaudeCatalog, unionClaudeCatalogs } from "open-sse/services/claudeCatalog.js";
 import { updateProviderCredentials } from "@/sse/services/tokenRefresh";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import {
@@ -197,6 +199,20 @@ const LIVE_MODEL_RESOLVERS = {
     const result = await resolveCommandCodeModels();
     if (!result?.models?.length) return null;
     return { models: result.models.map(({ id, name }) => ({ id, name })) };
+  },
+  claude: async () => {
+    const claudeConnections = await getProviderConnections({ provider: "claude", isActive: true });
+    const catalogs = claudeConnections
+      .filter(isClaudeOAuthConnection)
+      .map(readClaudeCatalog)
+      .filter((catalog) => catalog?.models?.length);
+    if (!catalogs.length) return null;
+    const union = unionClaudeCatalogs(catalogs);
+    const unionIds = new Set(union.map((model) => model.id));
+    const staticExtras = getModelsByProviderId("claude")
+      .filter((model) => !unionIds.has(model.id))
+      .map((model) => ({ id: model.id, name: model.name || model.id, deprecated: true }));
+    return { models: [...union, ...staticExtras] };
   },
 };
 
@@ -486,6 +502,8 @@ export async function buildModelsList(kindFilter, options = {}) {
       );
       let liveModelKindById = new Map();
       let liveCapabilitiesById = new Map();
+      let liveContextById = new Map();
+      let liveDeprecatedIds = new Set();
 
       let rawModelIds = hasExplicitEnabledModels
         ? Array.from(
@@ -517,6 +535,14 @@ export async function buildModelsList(kindFilter, options = {}) {
               live.models
                 .filter((m) => m?.id && m.capabilities)
                 .map((m) => [m.id, m.capabilities])
+            );
+            liveContextById = new Map(
+              live.models
+                .filter((m) => m?.id && Number.isFinite(m.contextWindow))
+                .map((m) => [m.id, m.contextWindow])
+            );
+            liveDeprecatedIds = new Set(
+              live.models.filter((m) => m?.deprecated).map((m) => m.id)
             );
           }
         } catch (err) {
@@ -598,7 +624,7 @@ export async function buildModelsList(kindFilter, options = {}) {
           || (kind === LLM_KIND ? getCapabilitiesForModel(providerId, modelId, catalogProvider) : null);
         if (caps) model.capabilities = caps;
         if (kind === LLM_KIND || allowAsLlm) {
-          let contextWindow = caps?.contextWindow;
+          let contextWindow = liveContextById.get(modelId) ?? caps?.contextWindow;
           let maxOutput = caps?.maxOutput;
           if (!Number.isFinite(contextWindow) || !Number.isFinite(maxOutput)) {
             const fallback = getCapabilitiesForModel(providerId, modelId, catalogProvider);
@@ -612,6 +638,7 @@ export async function buildModelsList(kindFilter, options = {}) {
           const thinkingLevels = getThinkingLevels(providerId, modelId);
           if (Array.isArray(thinkingLevels) && thinkingLevels.length > 0) model.thinking_levels = thinkingLevels;
         }
+        if (liveDeprecatedIds.has(modelId)) model.deprecated = true;
         models.push(model);
       }
 
