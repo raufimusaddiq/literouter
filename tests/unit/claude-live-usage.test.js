@@ -115,6 +115,18 @@ describe("claude live usage windows", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it("applies live windows when the poll result carries no quota windows", async () => {
+    fetchMock.mockResolvedValue({ ok: false, status: 500, text: async () => "boom", json: async () => ({}) });
+    const failed = await claudeUsage.getClaudeUsage("tok-f", null, { connectionId: "conn-6" });
+    expect(failed.quotas).toBeUndefined();
+    expect(failed.message).toBeTruthy();
+
+    live.recordClaudeLiveRateLimit("conn-6", { rateLimitType: "five_hour", utilization: 0.3, status: "allowed" }, Date.now());
+    const merged = await claudeUsage.getClaudeUsage("tok-f", null, { connectionId: "conn-6" });
+    expect(merged.quotas["session (5h)"]).toMatchObject({ used: 30, source: "live" });
+    expect(merged.message).toBeTruthy();
+  });
+
   it("a rejected window puts the account on cooldown until its reset so fallback skips it", async () => {
     const a = await db.createProviderConnection({ provider: "claude", authType: "oauth", accessToken: "t1", name: "claude-live-a" });
     const b = await db.createProviderConnection({ provider: "claude", authType: "oauth", accessToken: "t2", name: "claude-live-b" });

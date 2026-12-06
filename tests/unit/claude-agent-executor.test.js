@@ -350,6 +350,30 @@ describe("claude agent executor", () => {
     expect(merged.quotas["session (5h)"]).toMatchObject({ used: 50, source: "live", status: "allowed_warning" });
   });
 
+  it("a rejected rate_limit_event locks the account until its reset while another connection stays available", async () => {
+    const auth = await import("../../src/sse/services/auth.js");
+    const db = await import("@/lib/db/index.js");
+    const { classifyClaudeError } = await import("../../open-sse/utils/claudeCloaking.js");
+    const a = await db.createProviderConnection({ provider: "claude", authType: "oauth", accessToken: "t1", name: "e2e-a" });
+    const b = await db.createProviderConnection({ provider: "claude", authType: "oauth", accessToken: "t2", name: "e2e-b" });
+    const resetsAtSec = Math.floor(Date.now() / 1000) + 3600;
+    const result = await runAgent(
+      [{ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt: resetsAtSec } }],
+      {},
+      { credentials: { connectionId: a.id, authType: "oauth", accessToken: "t1" } },
+    );
+    expect(result.response.status).toBe(429);
+    const claudeError = classifyClaudeError(result.response.status, "Claude Code plan limit reached", result.response.headers);
+    expect(claudeError?.requestScoped).toBe(false);
+    expect(claudeError?.resetsAtMs).toBeGreaterThan(Date.now());
+    const decision = await auth.markAccountUnavailable(a.id, result.response.status, "Claude Code plan limit reached", "claude", "m", claudeError.resetsAtMs);
+    expect(decision.shouldFallback).toBe(true);
+    const locked = await db.getProviderConnectionById(a.id);
+    expect(Math.abs(new Date(locked.modelLock_m).getTime() - claudeError.resetsAtMs)).toBeLessThan(2_000);
+    const credentials = await auth.getProviderCredentials("claude", null, "m");
+    expect(credentials.connectionId).toBe(b.id);
+  });
+
   it("maps an authentication failure to 401", async () => {
     const result = await runAgent([
       { type: "assistant", parent_tool_use_id: null, error: "authentication_failed" },

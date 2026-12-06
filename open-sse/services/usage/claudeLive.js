@@ -42,7 +42,8 @@ export function recordClaudeLiveRateLimit(connectionId, info, now = Date.now()) 
 export function applyClaudeLiveUsage(result, connectionId) {
   const windows = connectionId ? liveStore.get(connectionId) : null;
   if (!result || typeof result !== "object" || !windows?.size) return result;
-  const fetchedAt = typeof result.fetchedAt === "number" ? result.fetchedAt : 0;
+  const hasQuotaWindows = Boolean(result.quotas) && Object.keys(result.quotas).length > 0;
+  const fetchedAt = hasQuotaWindows && typeof result.fetchedAt === "number" ? result.fetchedAt : 0;
   let quotas = null;
   for (const [name, record] of windows) {
     if (record.observedAt <= fetchedAt || record.used === null) continue;

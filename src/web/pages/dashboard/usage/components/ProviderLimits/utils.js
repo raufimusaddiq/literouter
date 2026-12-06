@@ -445,15 +445,7 @@ export function parseQuotaData(provider, data) {
         break;
 
       case "claude":
-        if (data.message) {
-          normalizedQuotas.push({
-            name: "error",
-            used: 0,
-            total: 0,
-            resetAt: null,
-            message: data.message,
-          });
-        } else if (data.quotas) {
+        if (data.quotas) {
           Object.entries(data.quotas).forEach(([name, quota]) => {
             normalizedQuotas.push({
               name,
@@ -466,6 +458,14 @@ export function parseQuotaData(provider, data) {
               updatedAt: quota.updatedAt || null,
               status: quota.status || null,
             });
+          });
+        } else if (data.message) {
+          normalizedQuotas.push({
+            name: "error",
+            used: 0,
+            total: 0,
+            resetAt: null,
+            message: data.message,
           });
         }
         break;
