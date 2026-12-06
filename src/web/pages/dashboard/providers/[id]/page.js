@@ -24,6 +24,7 @@ import BulkImportCodexModal from "./BulkImportCodexModal";
 import BulkImportGrokCliModal from "./BulkImportGrokCliModal";
 
 const ClaudeAgentCard = lazy(() => import("./ClaudeAgentCard"));
+const ClaudeCodeLoginModal = lazy(() => import("./ClaudeCodeLoginModal"));
 
 const ONE_BY_ONE_DELAY_MS = 1000;
 
@@ -88,6 +89,7 @@ export default function ProviderDetailPage() {
   const stopOneByOneRef = useRef(false);
   const [importingQoderModels, setImportingQoderModels] = useState(false);
   const [importingClineModels, setImportingClineModels] = useState(false);
+  const [claudeLogin, setClaudeLogin] = useState(null);
   const { copied, copy } = useCopyToClipboard();
 
   const AG_RISK_STORAGE_KEY = "ag_risk_confirmed";
@@ -1060,6 +1062,7 @@ export default function ProviderDetailPage() {
                   setShowEditModal(true);
                 }}
                 onDelete={() => handleDelete(conn.id)}
+                onSignInAgain={providerId === "claude" ? () => setClaudeLogin({ connection: conn }) : undefined}
                 oneByOneStatus={oneByOneResults[conn.id] || null}
               />
             </div>
@@ -1662,6 +1665,17 @@ export default function ProviderDetailPage() {
                     >
                       {isCompatible ? "Add API Key" : (providerId === "iflow" ? "OAuth" : "Add Connection")}
                     </Button>
+                    {providerId === "claude" && (
+                      <Button
+                        size="sm"
+                        icon="login"
+                        variant="secondary"
+                        onClick={() => setClaudeLogin({ connection: null })}
+                        className="whitespace-nowrap"
+                      >
+                        {translate("Add with Claude Code")}
+                      </Button>
+                    )}
                   </>
                 )}
               </div>
@@ -1757,14 +1771,27 @@ export default function ProviderDetailPage() {
                       </Button>
                     </>
                   ) : (
-                    <Button
-                      size="sm"
-                      icon="add"
-                      onClick={triggerAddConnection}
-                      className="whitespace-nowrap"
-                    >
-                      Add
-                    </Button>
+                    <>
+                      <Button
+                        size="sm"
+                        icon="add"
+                        onClick={triggerAddConnection}
+                        className="whitespace-nowrap"
+                      >
+                        Add
+                      </Button>
+                      {providerId === "claude" && (
+                        <Button
+                          size="sm"
+                          icon="login"
+                          variant="secondary"
+                          onClick={() => setClaudeLogin({ connection: null })}
+                          className="whitespace-nowrap"
+                        >
+                          {translate("Add with Claude Code")}
+                        </Button>
+                      )}
+                    </>
                   )}
                 </div>
               )}
@@ -1949,6 +1976,17 @@ export default function ProviderDetailPage() {
         message={confirmState?.message}
         variant="danger"
       />
+
+      {providerId === "claude" && claudeLogin && (
+        <Suspense fallback={null}>
+          <ClaudeCodeLoginModal
+            isOpen
+            connection={claudeLogin.connection}
+            onClose={() => setClaudeLogin(null)}
+            onDone={fetchConnections}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }
