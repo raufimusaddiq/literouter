@@ -34,7 +34,7 @@ function seedInstall() {
   fs.writeFileSync(binary, "");
 }
 
-function fakeSdk(messages) {
+function fakeSdk(messages, { hangAtEnd = false } = {}) {
   const state = { queries: [], mcpServers: [], interrupts: 0, closes: 0 };
   const sdk = {
     state,
@@ -44,9 +44,11 @@ function fakeSdk(messages) {
       return {
         [Symbol.asyncIterator]() {
           return {
-            next: async () => (index < messages.length
-              ? { value: messages[index++], done: false }
-              : { value: undefined, done: true }),
+            next: async () => {
+              if (index < messages.length) return { value: messages[index++], done: false };
+              if (hangAtEnd) return new Promise(() => {});
+              return { value: undefined, done: true };
+            },
           };
         },
         interrupt: async () => { state.interrupts += 1; },
@@ -77,8 +79,8 @@ const requestSignal = new AbortController().signal;
 
 const myTool = { name: "my_tool", description: "d", input_schema: { type: "object", properties: { a: { type: "number" } } } };
 
-async function runAgent(messages, body = {}, { stream = true } = {}) {
-  sdkState.sdk = fakeSdk(messages);
+async function runAgent(messages, body = {}, { stream = true, hangAtEnd = false } = {}) {
+  sdkState.sdk = fakeSdk(messages, { hangAtEnd });
   const executor = new executorModule.ClaudeAgentExecutor();
   return executor.execute({
     model: "claude-sonnet-5",
@@ -145,6 +147,27 @@ describe("claude agent executor", () => {
     expect(state.mcpServers[0].tools[0].extras.alwaysLoad).toBe(true);
   });
 
+  it("closes the stream at message_stop after a tool_use even when the session never ends", async () => {
+    const result = await runAgent([
+      streamEvent({ type: "message_start", message: { id: "msg_t" } }),
+      streamEvent({ type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "tu_t", name: "mcp__literouter__my_tool", input: {} } }),
+      streamEvent({ type: "content_block_delta", index: 0, delta: { type: "input_json_delta", partial_json: "{\"a\":1}" } }),
+      streamEvent({ type: "content_block_stop", index: 0 }),
+      streamEvent({ type: "message_delta", delta: { stop_reason: "tool_use" } }),
+      streamEvent({ type: "message_stop" }),
+    ], { tools: [myTool] }, { hangAtEnd: true });
+    const text = await result.response.text();
+    expect(text).toContain("event: message_stop");
+    expect(text).toContain("\"stop_reason\":\"tool_use\"");
+    expect(text).toContain("\"name\":\"my_tool\"");
+    expect(text).not.toContain("mcp__literouter__my_tool");
+    expect(sdkState.sdk.state.interrupts).toBe(1);
+    expect(sdkState.sdk.state.closes).toBe(1);
+    expect(executorModule.__test__.runningCounts().total).toBe(0);
+    const { isClaudeProfileBusy } = await import("@/lib/claudeAgent/profile.js");
+    expect(isClaudeProfileBusy("conn-1")).toBe(false);
+  });
+
   it("renders prior turns as a conversation checkpoint", async () => {
     const result = await runAgent([
       streamEvent({ type: "message_start", message: { id: "msg_3" } }),
@@ -154,7 +177,7 @@ describe("claude agent executor", () => {
       messages: [
         { role: "user", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: "AAA" } }, { type: "text", text: "see attached" }] },
         { role: "assistant", content: [{ type: "tool_use", id: "tu_9", name: "my_tool", input: { a: 1 } }] },
-        { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_9", content: "done" }] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_9", content: "done", is_error: true }] },
         { role: "user", content: "latest" },
       ],
     });
@@ -168,7 +191,7 @@ describe("claude agent executor", () => {
     const checkpoint = content.find((block) => block.type === "text" && block.text.startsWith("<conversation-checkpoint>"));
     expect(checkpoint.text).toContain("user: see attached");
     expect(checkpoint.text).toContain("<tool_call id=\"tu_9\" name=\"my_tool\">{\"a\":1}</tool_call>");
-    expect(checkpoint.text).toContain("<tool_result id=\"tu_9\">done</tool_result>");
+    expect(checkpoint.text).toContain("<tool_result id=\"tu_9\" is_error=\"true\">done</tool_result>");
     expect(content.some((block) => block.type === "image")).toBe(true);
     expect(content.some((block) => block.type === "text" && block.text === "latest")).toBe(true);
   });
@@ -224,7 +247,7 @@ describe("claude agent executor", () => {
     expect(options.thinking).toEqual({ type: "adaptive", display: "summarized" });
     expect(options.effort).toBe("high");
     expect(options.systemPrompt).toEqual({ type: "preset", preset: "claude_code", append: "be nice\n\nYour tools are named mcp__literouter__<name>." });
-    expect(options.cwd.startsWith(path.join(install.CLAUDE_AGENT_DIR, "work"))).toBe(true);
+    expect(options.cwd.startsWith(path.join(install.CLAUDE_AGENT_DIR, "runs"))).toBe(true);
     await vi.waitFor(() => expect(fs.existsSync(options.cwd)).toBe(false));
   });
 

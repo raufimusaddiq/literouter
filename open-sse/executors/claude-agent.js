@@ -141,7 +141,8 @@ function renderCheckpoint(messages) {
       if (block?.type === "text" && typeof block.text === "string" && block.text.trim()) parts.push(block.text);
       else if (block?.type === "tool_use") parts.push(`<tool_call id="${block.id}" name="${block.name}">${JSON.stringify(block.input ?? {})}</tool_call>`);
       else if (block?.type === "tool_result") {
-        parts.push(`<tool_result id="${block.tool_use_id}">${resultText(block.content)}</tool_result>`);
+        const errorAttr = block.is_error ? " is_error=\"true\"" : "";
+        parts.push(`<tool_result id="${block.tool_use_id}"${errorAttr}>${resultText(block.content)}</tool_result>`);
         if (Array.isArray(block.content)) {
           for (const nested of block.content) if (nested?.type === "image") images.push(nested);
         }
@@ -367,37 +368,36 @@ export class ClaudeAgentExecutor extends BaseExecutor {
     const { ensureClaudeProfile, syncProfileCredentials, markClaudeProfileBusy } = await import("@/lib/claudeAgent/profile.js");
     const profileDir = await ensureClaudeProfile(credentials);
     const connectionId = credentials?.connectionId || credentials?.id || null;
-    const releaseRunSlot = await acquireRunSlot(connectionId, signal);
-    markClaudeProfileBusy(connectionId, 1);
-    const workRoot = path.join(CLAUDE_AGENT_DIR, "work");
-    fs.mkdirSync(workRoot, { recursive: true });
-    const cwd = fs.mkdtempSync(path.join(workRoot, "run-"));
+    let session = null;
+    let cwd = null;
+    let releaseRunSlot = null;
+    let markedBusy = false;
     let finished = false;
-    const basicCleanup = async () => {
-      fs.rmSync(cwd, { recursive: true, force: true });
-      markClaudeProfileBusy(connectionId, -1);
-      releaseRunSlot();
-      await syncProfileCredentials(credentials).catch(() => {});
-    };
-    let finish = async () => {
+    const finish = async () => {
       if (finished) return;
       finished = true;
-      await basicCleanup();
+      if (session) await closeSession(session);
+      if (cwd) fs.rmSync(cwd, { recursive: true, force: true });
+      if (markedBusy) {
+        markClaudeProfileBusy(connectionId, -1);
+        markedBusy = false;
+        if (releaseRunSlot) { releaseRunSlot(); releaseRunSlot = null; }
+        await syncProfileCredentials(credentials).catch(() => {});
+      }
     };
     try {
+      releaseRunSlot = await acquireRunSlot(connectionId, signal);
+      markClaudeProfileBusy(connectionId, 1);
+      markedBusy = true;
+      const workRoot = path.join(CLAUDE_AGENT_DIR, "runs");
+      fs.mkdirSync(workRoot, { recursive: true });
+      cwd = fs.mkdtempSync(path.join(workRoot, "run-"));
       const tools = Array.isArray(body.tools) ? body.tools : [];
       const toolServer = tools.length > 0 ? buildToolServer(sdk, tools) : null;
       const nameMap = toolServer?.nameMap ?? new Map();
       const options = buildOptions({ info, profileDir, body, model, toolServer, cwd, signal });
-      const session = sdk.query({ prompt: promptFor(body), options });
+      session = sdk.query({ prompt: promptFor(body), options });
       const iterator = session[Symbol.asyncIterator]();
-
-      finish = async () => {
-        if (finished) return;
-        finished = true;
-        await closeSession(session);
-        await basicCleanup();
-      };
 
       if (!stream) {
         let lastAssistant = null;
@@ -430,6 +430,7 @@ export class ClaudeAgentExecutor extends BaseExecutor {
         return {
           response: new Response(JSON.stringify(message), { headers: { "Content-Type": "application/json" } }),
           url: `claude-agent://${model}`,
+          headers: { "content-type": "application/json", "x-claude-agent-entrypoint": "literouter" },
           transformedBody: body,
         };
       }
@@ -457,9 +458,9 @@ export class ClaudeAgentExecutor extends BaseExecutor {
         async start(controller) {
           let sawOurToolUse = false;
           const emit = (message) => {
-            const event = rewriteEventNames(message.event, nameMap);
-            if (isOurToolUseEvent(event, nameMap)) sawOurToolUse = true;
-            controller.enqueue(encoder.encode(sseFrame(event)));
+            const raw = message.event;
+            if (isOurToolUseEvent(raw, nameMap)) sawOurToolUse = true;
+            controller.enqueue(encoder.encode(sseFrame(rewriteEventNames(raw, nameMap))));
           };
           try {
             for (const message of primed) {
@@ -489,6 +490,7 @@ export class ClaudeAgentExecutor extends BaseExecutor {
       return {
         response: new Response(bodyStream, { headers: { "Content-Type": "text/event-stream" } }),
         url: `claude-agent://${model}`,
+        headers: { "content-type": "text/event-stream", "x-claude-agent-entrypoint": "literouter" },
         transformedBody: body,
       };
     } catch (error) {
@@ -530,3 +532,10 @@ export class ClaudeDispatchExecutor {
     return { status: response.status, message };
   }
 }
+
+export const __test__ = {
+  runningCounts: () => ({
+    total: totalRunning,
+    perConnection: Object.fromEntries(runningByConnection),
+  }),
+};
