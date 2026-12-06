@@ -12,7 +12,15 @@ const claudeConnection = (id, models) => ({
   },
 });
 
-const connections = [
+const apiKeyConnection = {
+  id: "key-conn",
+  provider: "claude",
+  authType: "apikey",
+  isActive: true,
+  apiKey: "sk-ant-api-1",
+};
+
+let activeConnections = [
   claudeConnection("conn-a", [
     { id: "claude-opus-5", name: "Claude Opus 5" },
     { id: "opus", name: "Opus", resolvedModel: "claude-opus-5" },
@@ -29,8 +37,8 @@ vi.mock("@/lib/localDb", async () => ({
   ...(await import("@/lib/localDb.js?actual")),
   getProviderConnections: async (filter = {}) => {
     const list = filter.provider
-      ? connections.filter((c) => c.provider === filter.provider)
-      : connections;
+      ? activeConnections.filter((c) => c.provider === filter.provider)
+      : activeConnections;
     return filter.isActive === undefined ? list : list.filter((c) => c.isActive === filter.isActive);
   },
   getCombos: async () => [],
@@ -67,5 +75,14 @@ describe("claude catalog in /v1/models", () => {
     expect(findModel(models, "cc/claude-fable-5").deprecated).toBe(true);
     expect(findModel(models, "cc/claude-haiku-4-5-20251001").deprecated).toBe(true);
     expect(findModel(models, "cc/claude-opus-5").deprecated).toBeUndefined();
+  });
+
+  it("unions the OAuth catalogs even when an API-key connection leads the provider", async () => {
+    activeConnections = [apiKeyConnection, ...activeConnections];
+    const models = await buildModelsList(["llm"], { skipDynamicFetch: true });
+    expect(findModel(models, "cc/claude-opus-5")).toMatchObject({ owned_by: "cc" });
+    expect(findModel(models, "cc/claude-opus-5").deprecated).toBeUndefined();
+    expect(findModel(models, "cc/claude-haiku-5-5")).toBeDefined();
+    activeConnections = activeConnections.slice(1);
   });
 });

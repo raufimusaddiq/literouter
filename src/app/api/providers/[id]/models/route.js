@@ -171,7 +171,9 @@ const PROVIDER_MODELS_CONFIG = {
         }
         return {
           models: getStaticProviderModels("claude"),
-          warning: "Claude Code reported no models; falling back to static catalog.",
+          warning: catalog?.probeSkipped === "busy"
+            ? "Probe skipped: the connection is busy."
+            : "Claude Code reported no models; falling back to static catalog.",
         };
       }
       return fetchAnthropicApiModels(connection);

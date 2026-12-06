@@ -5,7 +5,7 @@ import { loadClaudeAgentSdk } from "@/lib/claudeAgent/loader.js";
 import { getProviderConnectionById, mutateProviderConnection } from "@/lib/db/index.js";
 import { PROVIDERS } from "../../config/providers.js";
 import { resolveProxyUrl, proxyIntended } from "../../utils/proxyFetch.js";
-import { acquireRunSlot } from "./runSlots.js";
+import { acquireRunSlot, canStartRun } from "./runSlots.js";
 import { buildOptions, closeSession } from "./shared.js";
 import {
   isClaudeCatalogFresh,
@@ -16,6 +16,7 @@ import {
 
 export const PROBE_TIMEOUT_MS = 60 * 1000;
 const CONTEXT_DISCOVERY_VERSION = "2.1.257";
+const probeAttempts = new Map();
 
 function connectionIdOf(connection) {
   return connection?.id || connection?.connectionId || null;
@@ -90,7 +91,11 @@ export async function probeClaudeModels(connection, { force = false } = {}) {
   if (!connectionId) return readClaudeCatalog(connection);
   const current = (await getProviderConnectionById(connectionId, { clone: false })) || connection;
   const saved = readClaudeCatalog(current);
-  if (!force && isClaudeCatalogFresh(saved)) return saved;
+  if (!force) {
+    if (isClaudeCatalogFresh(saved)) return saved;
+    if (Date.now() - (probeAttempts.get(connectionId) || 0) < CLAUDE_CATALOG_TTL_MS) return saved;
+  }
+  probeAttempts.set(connectionId, Date.now());
 
   const info = getInstallInfo();
   if (!info.installed) return saved;
@@ -106,7 +111,16 @@ export async function probeClaudeModels(connection, { force = false } = {}) {
 
   const profile = await import("@/lib/claudeAgent/profile.js");
   const profileDir = await profile.ensureClaudeProfile(current);
-  const release = await acquireRunSlot(connectionId);
+  if (!canStartRun(connectionId)) return saved ? { ...saved, probeSkipped: "busy" } : null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+  timer.unref?.();
+  let release;
+  try {
+    release = await acquireRunSlot(connectionId, controller.signal);
+  } catch {
+    return saved ? { ...saved, probeSkipped: "busy" } : null;
+  }
   profile.markClaudeProfileBusy(connectionId, 1);
   let cwd = null;
   try {
@@ -123,7 +137,7 @@ export async function probeClaudeModels(connection, { force = false } = {}) {
       model: undefined,
       toolServer: null,
       cwd,
-      signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+      signal: controller.signal,
       proxyOptions,
       proxyUrl: proxyUrl || "",
       credentials: current,
@@ -146,6 +160,7 @@ export async function probeClaudeModels(connection, { force = false } = {}) {
   } catch {
     return saved;
   } finally {
+    clearTimeout(timer);
     if (cwd) fs.rmSync(cwd, { recursive: true, force: true });
     profile.markClaudeProfileBusy(connectionId, -1);
     release();

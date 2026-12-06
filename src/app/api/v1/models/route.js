@@ -200,8 +200,7 @@ const LIVE_MODEL_RESOLVERS = {
     if (!result?.models?.length) return null;
     return { models: result.models.map(({ id, name }) => ({ id, name })) };
   },
-  claude: async (conn) => {
-    if (!isClaudeOAuthConnection(conn)) return null;
+  claude: async () => {
     const claudeConnections = await getProviderConnections({ provider: "claude", isActive: true });
     const catalogs = claudeConnections
       .filter(isClaudeOAuthConnection)

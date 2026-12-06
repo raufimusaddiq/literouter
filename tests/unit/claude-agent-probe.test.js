@@ -125,6 +125,32 @@ describe("claude model probe", () => {
     expect(catalog.models.every((model) => model.contextWindow === undefined)).toBe(true);
   });
 
+  it("does not respawn after a failed probe within ten minutes", async () => {
+    const connection = await claudeConnection("Acc G");
+    sdkState.sdk = fakeSdk({ models: listedModels, failInit: true });
+    await probe.probeClaudeModels(connection);
+    const afterFail = sdkState.queries;
+    expect(afterFail).toBeGreaterThan(0);
+    await probe.probeClaudeModels(connection);
+    expect(sdkState.queries).toBe(afterFail);
+    await probe.probeClaudeModels(connection, { force: true });
+    expect(sdkState.queries).toBe(afterFail + 1);
+  });
+
+  it("returns the saved catalog with a busy note when every run slot is taken", async () => {
+    const connection = await claudeConnection("Acc H");
+    sdkState.sdk = fakeSdk({ models: listedModels });
+    const first = await probe.probeClaudeModels(connection);
+    const { beginRun, endRun } = await import("../../open-sse/executors/claudeAgent/runSlots.js");
+    for (let i = 0; i < 4; i += 1) beginRun(connection.id);
+    const skipped = await probe.probeClaudeModels(connection, { force: true });
+    for (let i = 0; i < 4; i += 1) endRun(connection.id);
+    expect(skipped.probeSkipped).toBe("busy");
+    expect(skipped.models).toEqual(first.models);
+    const stored = await storedCatalog(connection.id);
+    expect(stored.probeSkipped).toBeUndefined();
+  });
+
   it("captureClaudeInit stores the init catalog of a running session", async () => {
     const connection = await claudeConnection("Acc E");
     sdkState.sdk = fakeSdk({ models: listedModels });
