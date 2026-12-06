@@ -174,6 +174,30 @@ describe("claude agent profile", () => {
     }
   });
 
+  it("network refresh receives the synced token, not the consumed one", async () => {
+    const conn = await createConnection("net-synced", {
+      accessToken: "a1",
+      refreshToken: "r1",
+      expiresAt: "2027-01-01T00:00:00.000Z",
+    });
+    await profile.ensureClaudeProfile(conn);
+
+    const dir = profile.profileDir(conn.id);
+    const rotated = readCredentials(dir);
+    rotated.claudeAiOauth.refreshToken = "r2";
+    rotated.claudeAiOauth.expiresAt = Date.now() - 1000;
+    fs.writeFileSync(credentialsFile(dir), JSON.stringify(rotated));
+
+    let seen;
+    const result = await profile.refreshClaudeToken(conn, async (creds) => {
+      seen = creds;
+      return { accessToken: "a3", refreshToken: "r3", expiresIn: 3600 };
+    });
+
+    expect(seen.refreshToken).toBe("r2");
+    expect(result.refreshToken).toBe("r3");
+  });
+
   it("network refresh for a profiled connection writes the new tokens back", async () => {
     const conn = {
       id: "write-back",

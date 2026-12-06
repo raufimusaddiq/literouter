@@ -163,12 +163,12 @@ export function isClaudeProfileBusy(connectionId) {
 
 export async function refreshClaudeToken(connection, networkRefresh) {
   const id = connectionIdOf(connection);
-  if (!id || !connection?.refreshToken) return networkRefresh ? networkRefresh() : null;
+  if (!id || !connection?.refreshToken) return networkRefresh ? networkRefresh(connection) : null;
   if (!isClaudeProfileBusy(id)) await ensureClaudeProfile(connection);
   const synced = await syncProfileCredentials(connection);
   if (synced && !tokenNeedsRefresh(synced)) return synced;
   if (isClaudeProfileBusy(id)) return synced || null;
-  const result = await networkRefresh?.();
+  const result = await networkRefresh?.(synced || connection);
   if (result) writeProfileCredentials(id, result);
   return result || synced || null;
 }

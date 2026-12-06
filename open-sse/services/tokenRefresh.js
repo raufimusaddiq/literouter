@@ -132,7 +132,7 @@ const REFRESH_HANDLERS = {
   antigravity: (c, log) => refreshGoogleToken(c.refreshToken, PROVIDERS.antigravity.clientId, PROVIDERS.antigravity.clientSecret, log),
   claude: async (c, log) => {
     const { refreshClaudeToken } = await import("../../src/lib/claudeAgent/profile.js");
-    return refreshClaudeToken(c, () => refreshClaudeOAuthToken(c.refreshToken, log));
+    return refreshClaudeToken(c, (creds) => refreshClaudeOAuthToken(creds?.refreshToken || c.refreshToken, log));
   },
   codex: (c, log) => refreshCodexToken(c.refreshToken, log),
   iflow: (c, log) => refreshIflowToken(c.refreshToken, log),
