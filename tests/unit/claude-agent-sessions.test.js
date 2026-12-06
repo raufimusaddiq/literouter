@@ -34,7 +34,6 @@ function controllableSdk() {
   const sdk = {
     state,
     query({ prompt, options }) {
-      state.queries.push({ prompt, options });
       const queue = [];
       let wake = null;
       let closed = false;
@@ -62,6 +61,7 @@ function controllableSdk() {
         interrupt: async () => { state.interrupts += 1; },
         close() { state.closes += 1; session.end(); },
       };
+      state.queries.push({ prompt, options, session });
       (async () => {
         const reader = prompt.getReader();
         for (;;) {
@@ -240,10 +240,17 @@ describe("claude agent sessions", () => {
   });
 
   it("stops an idle session after five minutes", async () => {
-    const { sdk, startTurn } = setup();
+    const { sdk, run } = setup();
     viHelper.useFakeTimers();
-    const turn = await startTurn({ messages: [{ role: "user", content: "hey" }] }, textTurn("msg_1", "hi"));
-    await (await turn).response.text();
+    const turnPromise = run({ messages: [{ role: "user", content: "hey" }] });
+    for (let i = 0; i < 100 && sdk.state.queries.length === 0; i++) {
+      await viHelper.advanceTimersByTimeAsync(1);
+    }
+    expect(sdk.state.queries).toHaveLength(1);
+    const query = sdk.state.queries[0];
+    for (const message of textTurn("msg_1", "hi")) query.session.push(message);
+    const turn = await turnPromise;
+    await turn.response.text();
     expect(sdk.state.closes).toBe(0);
     expect(profileModule.isClaudeProfileBusy("conn-sess")).toBe(true);
 
