@@ -122,7 +122,10 @@ describe("ClaudeCodeLoginModal", () => {
     expect(input.value).toBe("abc123");
     expect(buttonWith(container, "Send code").disabled).toBe(false);
     const form = container.querySelector("form");
-    await act(async () => { reactPropsOf(form).onSubmit({ preventDefault() {} }); });
+    await act(async () => {
+      if (typeof form.requestSubmit === "function") form.requestSubmit();
+      else form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
     await flush();
 
     expect(posts).toEqual([{ connectionId: "c-1", code: "abc123" }]);
