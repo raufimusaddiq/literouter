@@ -1,9 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import { DATA_DIR } from "@/lib/dataDir.js";
+import { CLAUDE_AGENT_DIR } from "@/lib/claudeAgent/install.js";
 import { getProviderConnectionById, updateProviderConnection } from "@/lib/db/index.js";
-
-export const CLAUDE_AGENT_DIR = path.join(DATA_DIR, "claude-agent");
 
 export function profileDir(connectionId) {
   return path.join(CLAUDE_AGENT_DIR, "profiles", String(connectionId));
@@ -22,8 +20,10 @@ function readJson(file) {
 }
 
 function writePrivateJson(file, data) {
-  fs.writeFileSync(file, JSON.stringify(data, null, 2) + "\n");
-  fs.chmodSync(file, 0o600);
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n");
+  fs.chmodSync(tmp, 0o600);
+  fs.renameSync(tmp, file);
 }
 
 function expiresAtMs(connection) {
@@ -44,15 +44,6 @@ function buildSeed(connection) {
   return { claudeAiOauth: oauth };
 }
 
-function shouldSeed(file, connection) {
-  const existing = readJson(file)?.claudeAiOauth;
-  if (!existing?.refreshToken) return true;
-  if (existing.refreshToken === connection?.refreshToken) return false;
-  const dbMs = Date.parse(connection?.lastRefreshAt || connection?.updatedAt || "");
-  if (!Number.isFinite(dbMs)) return false;
-  return fs.statSync(file).mtimeMs < dbMs;
-}
-
 export async function ensureClaudeProfile(connection) {
   const id = connectionIdOf(connection);
   const stored = id ? await getProviderConnectionById(id).catch(() => null) : null;
@@ -62,7 +53,7 @@ export async function ensureClaudeProfile(connection) {
   fs.chmodSync(dir, 0o700);
 
   const credentialsFile = path.join(dir, ".credentials.json");
-  if (conn.refreshToken && shouldSeed(credentialsFile, conn)) {
+  if (conn.refreshToken && !fs.existsSync(credentialsFile)) {
     writePrivateJson(credentialsFile, buildSeed(conn));
   }
 
@@ -93,11 +84,6 @@ export async function syncProfileCredentials(connection) {
   const changed = connection?.accessToken !== oauth.accessToken || connection?.refreshToken !== oauth.refreshToken;
   if (!changed) return toSyncedCredentials(oauth);
 
-  const file = path.join(profileDir(id), ".credentials.json");
-  const fileMs = fs.existsSync(file) ? fs.statSync(file).mtimeMs : 0;
-  const dbMs = Date.parse(connection?.lastRefreshAt || connection?.updatedAt || "");
-  if (Number.isFinite(dbMs) && fileMs < dbMs) return toSyncedCredentials(oauth);
-
   await updateProviderConnection(id, {
     accessToken: oauth.accessToken,
     refreshToken: oauth.refreshToken,
@@ -113,7 +99,7 @@ export async function syncProfileCredentials(connection) {
   return toSyncedCredentials(oauth);
 }
 
-export function writeProfileCredentials(connectionId, refreshed) {
+function writeProfileCredentials(connectionId, refreshed) {
   const file = path.join(profileDir(connectionId), ".credentials.json");
   const data = readJson(file);
   if (!data?.claudeAiOauth) return;
@@ -126,10 +112,7 @@ export function writeProfileCredentials(connectionId, refreshed) {
       ? Date.now() + refreshed.expiresIn * 1000
       : null;
   if (expiresAtMs) oauth.expiresAt = expiresAtMs;
-  const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n");
-  fs.chmodSync(tmp, 0o600);
-  fs.renameSync(tmp, file);
+  writePrivateJson(file, data);
 }
 
 function tokenNeedsRefresh(credentials) {
@@ -153,7 +136,7 @@ export function isClaudeProfileBusy(connectionId) {
 export async function refreshClaudeToken(connection, networkRefresh) {
   const id = connectionIdOf(connection);
   if (!id || !connection?.refreshToken) return networkRefresh ? networkRefresh() : null;
-  await ensureClaudeProfile(connection);
+  if (!isClaudeProfileBusy(id)) await ensureClaudeProfile(connection);
   const synced = await syncProfileCredentials(connection);
   if (synced && !tokenNeedsRefresh(synced)) return synced;
   if (isClaudeProfileBusy(id)) return synced || null;

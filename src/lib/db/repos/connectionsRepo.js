@@ -434,7 +434,10 @@ export async function deleteProviderConnectionsByProvider(providerId) {
     : [];
   db.run(`DELETE FROM providerConnections WHERE provider = ?`, [providerId]);
   if (before?.n) {
-    for (const id of claudeIds) removeClaudeProfile(id);
+    if (providerId === "claude") {
+      const { removeClaudeProfile } = await import("../../claudeAgent/profile.js");
+      for (const id of claudeIds) removeClaudeProfile(id);
+    }
     await invalidateConnectionCacheEverywhere();
   }
   return before?.n || 0;

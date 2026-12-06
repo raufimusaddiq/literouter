@@ -81,12 +81,28 @@ describe("claude agent profile", () => {
     rotated.claudeAiOauth.accessToken = "a2";
     rotated.claudeAiOauth.refreshToken = "r2";
     fs.writeFileSync(credentialsFile(dir), JSON.stringify(rotated));
-    const future = new Date(Date.now() + 60000);
-    fs.utimesSync(credentialsFile(dir), future, future);
 
     await profile.ensureClaudeProfile({ ...conn, accessToken: "a1", refreshToken: "r1" });
 
     expect(readCredentials(dir).claudeAiOauth.refreshToken).toBe("r2");
+  });
+
+  it("keeps the rotated file token across an unrelated DB update and syncs it into the DB", async () => {
+    const conn = await createConnection("unrelated-update", { accessToken: "a1", refreshToken: "r1" });
+    await profile.ensureClaudeProfile(conn);
+
+    const dir = profile.profileDir(conn.id);
+    const rotated = readCredentials(dir);
+    rotated.claudeAiOauth.refreshToken = "r2";
+    fs.writeFileSync(credentialsFile(dir), JSON.stringify(rotated));
+
+    await db.updateProviderConnection(conn.id, { testStatus: "active" });
+    await profile.ensureClaudeProfile(conn);
+    expect(readCredentials(dir).claudeAiOauth.refreshToken).toBe("r2");
+
+    await profile.syncProfileCredentials(conn);
+    const stored = await db.getProviderConnectionById(conn.id);
+    expect(stored.refreshToken).toBe("r2");
   });
 
   it("syncProfileCredentials writes the rotated tokens back to the connection", async () => {
@@ -99,8 +115,6 @@ describe("claude agent profile", () => {
     rotated.claudeAiOauth.refreshToken = "r2";
     rotated.claudeAiOauth.expiresAt = Date.now() + 3600 * 1000;
     fs.writeFileSync(credentialsFile(dir), JSON.stringify(rotated));
-    const future = new Date(Date.now() + 60000);
-    fs.utimesSync(credentialsFile(dir), future, future);
 
     const synced = await profile.syncProfileCredentials(conn);
     expect(synced.accessToken).toBe("a2");
