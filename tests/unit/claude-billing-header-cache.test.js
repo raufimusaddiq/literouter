@@ -1,6 +1,5 @@
 import { describe, expect, it } from "bun:test";
 import { openaiToClaudeRequest } from "../../open-sse/translator/request/openai-to-claude.js";
-import { applyCloaking } from "../../open-sse/utils/claudeCloaking.js";
 
 const header = "x-anthropic-billing-header: cc_version=2.1.322; cc_entrypoint=cli;";
 const instructions = "Follow the project instructions.\nKeep answers concise.";
@@ -64,13 +63,5 @@ describe("OpenAI to Claude billing header cache stability (#5739)", () => {
     const extra = { response_format: { type: "json_object" } };
     expect(convert(header, extra).system).toEqual(convert(undefined, extra).system);
     expect(convert(header, extra).system[1].text).toContain("Respond ONLY with a JSON object");
-  });
-
-  it("keeps the proxy OAuth billing header as the only billing system block", () => {
-    const result = applyCloaking(convert(`${header}\n${instructions}`), "sk-ant-oat-test", "session-id");
-    expect(result.system[0].text).toMatch(/^x-anthropic-billing-header:/);
-    expect(result.system[0].cache_control).toBeUndefined();
-    expect(result.system.slice(1).some(block => block.text.includes("x-anthropic-billing-header:"))).toBe(false);
-    expect(result.system.at(-1).text).toBe(instructions);
   });
 });

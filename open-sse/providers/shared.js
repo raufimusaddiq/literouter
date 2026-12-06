@@ -22,7 +22,6 @@ export function mapStainlessArch() {
 
 export const ANTHROPIC_API_VERSION = "2023-06-01";
 export const CLAUDE_CLI_VERSION = "2.1.337";
-export const CLAUDE_CODE_ENTRYPOINT = "cli";
 setClaudeCliFallback(CLAUDE_CLI_VERSION);
 
 export const CLAUDE_API_HEADERS = {

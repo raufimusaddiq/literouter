@@ -2,9 +2,8 @@ import { describe, it, expect } from "bun:test";
 import "./registerAll.js";
 import { translateResponse } from "../../open-sse/translator/index.js";
 import { FORMATS } from "../../open-sse/translator/formats.js";
-import { CLAUDE_TOOL_SUFFIX } from "../../open-sse/config/appConstants.js";
 
-const CLOAKED = "run_code" + CLAUDE_TOOL_SUFFIX;
+const CLOAKED = "run_code_ide";
 
 const toolUseStart = (name) => ({
   type: "content_block_start",
@@ -12,7 +11,7 @@ const toolUseStart = (name) => ({
   content_block: { type: "tool_use", id: "toolu_01XYZ", name, input: {} }
 });
 
-describe("Claude → Claude streaming passthrough (OAuth tool cloak)", () => {
+describe("Claude → Claude streaming passthrough (tool name map)", () => {
   const state = { toolNameMap: new Map([[CLOAKED, "run_code"]]) };
 
   it("restores the original tool name on tool_use content_block_start", () => {
@@ -30,7 +29,7 @@ describe("Claude → Claude streaming passthrough (OAuth tool cloak)", () => {
     expect(outText).toBe(textChunk);
   });
 
-  it("keeps the name unchanged when no cloak map is present", () => {
+  it("keeps the name unchanged when no name map is present", () => {
     const chunk = toolUseStart(CLOAKED);
     const [out] = translateResponse(FORMATS.CLAUDE, FORMATS.CLAUDE, chunk, {});
     expect(out.content_block.name).toBe(CLOAKED);
