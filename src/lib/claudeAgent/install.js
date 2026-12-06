@@ -15,6 +15,7 @@ const STATE_FILE = path.join(CLAUDE_AGENT_DIR, "state.json");
 const INSTALL_TIMEOUT_MS = 5 * 60 * 1000;
 const REGISTRY_URL = `https://registry.npmjs.org/${CLAUDE_AGENT_PACKAGE}`;
 const LATEST_CACHE_MS = 6 * 60 * 60 * 1000;
+const LATEST_FAILURE_CACHE_MS = 15 * 60 * 1000;
 const LATEST_TIMEOUT_MS = 10 * 1000;
 
 let installInFlight = null;
@@ -143,7 +144,10 @@ export function installClaudeAgent({ version, force = false } = {}) {
   }
   if (installInFlight) return installInFlight;
   const target = version || chosenVersion();
-  if (!force && isInstallCurrent(target)) return Promise.resolve(getInstallInfo());
+  if (!force && isInstallCurrent(target)) {
+    if (version) saveChosenVersion(version);
+    return Promise.resolve(getInstallInfo());
+  }
   installInfoCache = null;
   installInFlight = runInstall(target)
     .then((info) => {
@@ -236,7 +240,7 @@ export function clearLatestCache() {
 }
 
 export async function getLatestSdkInfo({ fresh = false } = {}) {
-  if (!fresh && latestCache && Date.now() - latestCache.at < LATEST_CACHE_MS) return latestCache.info;
+  if (!fresh && latestCache && Date.now() - latestCache.at < latestCache.ttl) return latestCache.info;
   try {
     const res = await proxyAwareFetch(REGISTRY_URL, {
       headers: { accept: "application/json" },
@@ -248,9 +252,10 @@ export async function getLatestSdkInfo({ fresh = false } = {}) {
     if (!isVersion(latest)) throw new Error("registry has no usable dist-tags.latest");
     const bundled = body?.versions?.[latest]?.claudeCodeVersion;
     const info = { latest, claudeCodeVersion: isVersion(bundled) ? bundled : null };
-    latestCache = { at: Date.now(), info };
+    latestCache = { at: Date.now(), info, ttl: LATEST_CACHE_MS };
     return info;
   } catch {
+    latestCache = { at: Date.now(), info: null, ttl: LATEST_FAILURE_CACHE_MS };
     return null;
   }
 }
