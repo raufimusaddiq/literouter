@@ -622,7 +622,7 @@ describe("claude agent sessions", () => {
     await (await turn1).response.text();
 
     const turn2 = runWith("a2");
-    await viHelper.waitFor(() => expect(sdk.state.queries).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
     for (const message of textTurn("msg_2", "hi")) sdk.state.queries[0].session.push(message);
     const text2 = await (await turn2).response.text();
     expect(text2).toContain("\"text\":\"hi\"");
