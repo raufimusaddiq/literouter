@@ -7,7 +7,7 @@ Code comments are banned. Non-obvious decisions live here, one short bullet each
 - [outbound.md](outbound.md): patched fetch, proxies, relay pools, stale sockets
 - [streaming.md](streaming.md): timeouts, stall watchdogs, SSE framing
 - [routing.md](routing.md): account fallback, combos, chatCore, token refresh
-- [translator.md](translator.md): format translation, Claude cache and cloaking, thinking, Responses, Gemini, RTK
+- [translator.md](translator.md): format translation, Claude cache and identity, thinking, Responses, Gemini, RTK
 - [models-usage.md](models-usage.md): token accounting, capabilities, catalog, probes, quota
 - [pricing.md](pricing.md): rate rows, zero and unpublished rates, IDR-only vendors, adding a rate
 - [providers.md](providers.md): per-provider quirks and OAuth flows
