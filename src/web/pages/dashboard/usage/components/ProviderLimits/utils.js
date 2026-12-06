@@ -445,15 +445,7 @@ export function parseQuotaData(provider, data) {
         break;
 
       case "claude":
-        if (data.message) {
-          normalizedQuotas.push({
-            name: "error",
-            used: 0,
-            total: 0,
-            resetAt: null,
-            message: data.message,
-          });
-        } else if (data.quotas) {
+        if (data.quotas) {
           Object.entries(data.quotas).forEach(([name, quota]) => {
             normalizedQuotas.push({
               name,
@@ -462,7 +454,18 @@ export function parseQuotaData(provider, data) {
               remaining: quota.remaining !== undefined ? quota.remaining : Math.max(0, (quota.total || 100) - (quota.used || 0)),
               remainingPercentage: quota.remainingPercentage !== undefined ? quota.remainingPercentage : calculatePercentage(quota.used, quota.total),
               resetAt: quota.resetAt || null,
+              source: quota.source || null,
+              updatedAt: quota.updatedAt || null,
+              status: quota.status || null,
             });
+          });
+        } else if (data.message) {
+          normalizedQuotas.push({
+            name: "error",
+            used: 0,
+            total: 0,
+            resetAt: null,
+            message: data.message,
           });
         }
         break;

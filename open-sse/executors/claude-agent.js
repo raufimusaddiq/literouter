@@ -10,6 +10,7 @@ import { throwIfAborted } from "../utils/requestTimeouts.js";
 import { CLAUDE_AGENT_DIR, getInstallInfo, ensureClaudeAgentInstalled, isClaudeOAuthConnection } from "@/lib/claudeAgent/install.js";
 import { loadClaudeAgentSdk } from "@/lib/claudeAgent/loader.js";
 import { resolveProxyUrl, proxyIntended, normalizeString } from "../utils/proxyFetch.js";
+import { recordingIterator } from "../services/usage/claudeLive.js";
 import { acquireRunSlot, runningCounts } from "./claudeAgent/runSlots.js";
 import {
   authResponse,
@@ -115,7 +116,7 @@ export class ClaudeAgentExecutor extends BaseExecutor {
       const nameMap = toolServer?.nameMap ?? new Map();
       const options = buildOptions({ info, profileDir, body, model, toolServer, cwd, signal, proxyOptions, proxyUrl, credentials });
       session = sdk.query({ prompt: promptFor(body), options });
-      const iterator = session[Symbol.asyncIterator]();
+      const iterator = recordingIterator(session[Symbol.asyncIterator](), connectionId);
 
       if (!stream) {
         let lastAssistant = null;

@@ -145,6 +145,16 @@ export default function QuotaTable({
                 <span className={`${nameText} font-medium text-ink truncate`}>
                   {quota.name}
                 </span>
+                {quota.source && quota.updatedAt && (
+                  <span
+                    className={`shrink-0 font-mono ${compact ? "text-[10px]" : "text-[11px]"} text-faint`}
+                    title={quota.source === "live"
+                      ? `Live from Claude Code · ${quota.updatedAt}`
+                      : `Quota poll · ${quota.updatedAt}`}
+                  >
+                    {quota.source === "live" ? "live" : "poll"} {formatTime(new Date(quota.updatedAt), undefined, { hour: "numeric", minute: "2-digit", hour12: true })}
+                  </span>
+                )}
               </div>
 
               <div className={`min-w-0 flex-1 ${compact ? "space-y-1" : "space-y-1.5"}`}>
