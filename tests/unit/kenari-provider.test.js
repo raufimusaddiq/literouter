@@ -2,6 +2,9 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { vi } from "#test/vi";
 
 vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
+  resolveProxyUrl: () => null,
+  proxyIntended: () => false,
+  normalizeString: (value) => (value === undefined || value === null ? "" : String(value).trim()),
   proxyAwareFetch: vi.fn(),
 }));
 

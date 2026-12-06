@@ -25,7 +25,10 @@ vi.mock("@/sse/services/auth.js", () => ({
   extractApiKey: mocks.extractApiKey,
   isValidApiKey: mocks.isValidApiKey,
 }));
-vi.mock("open-sse/utils/proxyFetch.js", () => ({ proxyAwareFetch: mocks.proxyAwareFetch }));
+vi.mock("open-sse/utils/proxyFetch.js", () => ({
+  resolveProxyUrl: () => null,
+  proxyIntended: () => false,
+  normalizeString: (value) => (value === undefined || value === null ? "" : String(value).trim()), proxyAwareFetch: mocks.proxyAwareFetch }));
 vi.mock("open-sse/handlers/chatCore/requestDetail.js", async () => {
   const actual = await import("open-sse/handlers/chatCore/requestDetail.js?actual");
   return { ...actual, saveUsageStats: mocks.saveUsageStats };

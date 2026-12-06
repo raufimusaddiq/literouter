@@ -409,6 +409,21 @@ export const cases = [
     expectText: "devin-cli-ok",
   },
   {
+    provider: "claude",
+    wire: "anthropic",
+    model: "claude-sonnet-5",
+    credentials: { apiKey: "cl-key", authType: "apikey" },
+    body: { model: "claude-sonnet-5", max_tokens: 16, stream: true, messages: PING.map((msg) => ({ ...msg })) },
+    path: "/claude/messages",
+    auth: { header: "x-api-key", pattern: /^cl-key$/ },
+    prepare: (executor, m) => {
+      executor.direct.buildUrl = () => `${m.url}/claude/messages`;
+      return () => { delete executor.direct.buildUrl; };
+    },
+    mock: (m) => m.on("POST", "/claude/messages", () => anthropicSse("claude-ok")),
+    expectText: "claude-ok",
+  },
+  {
     provider: "default",
     wire: "openai-json",
     executorKey: "openai",

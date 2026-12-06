@@ -114,6 +114,9 @@ describe("Kiro external_idp (CLIProxyAPI) import and refresh", () => {
   it("sends TokenType for external_idp Kiro usage probes", async () => {
     const calls = [];
     vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
+      resolveProxyUrl: () => null,
+      proxyIntended: () => false,
+      normalizeString: (value) => (value === undefined || value === null ? "" : String(value).trim()),
       proxyAwareFetch: vi.fn(async (url, init) => {
         calls.push({ url, init });
         return {

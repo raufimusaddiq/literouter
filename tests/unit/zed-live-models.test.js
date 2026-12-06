@@ -7,6 +7,9 @@ const stub = vi.hoisted(() => {
   return { mode: "ok", calls: [], nativeFetch };
 });
 vi.mock("open-sse/utils/proxyFetch.js", () => ({
+  resolveProxyUrl: () => null,
+  proxyIntended: () => false,
+  normalizeString: (value) => (value === undefined || value === null ? "" : String(value).trim()),
   proxyAwareFetch: async (url, options) => {
     const u = String(url);
     stub.calls.push(u);

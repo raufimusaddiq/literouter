@@ -4,6 +4,9 @@ import { proxyAwareFetch } from "../../open-sse/utils/proxyFetch.js";
 import { clearQoderCatalog, resolveQoderModels } from "../../open-sse/services/qoderModels.js";
 
 vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
+  resolveProxyUrl: () => null,
+  proxyIntended: () => false,
+  normalizeString: (value) => (value === undefined || value === null ? "" : String(value).trim()),
   proxyAwareFetch: vi.fn(),
 }));
 

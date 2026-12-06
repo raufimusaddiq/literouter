@@ -147,4 +147,22 @@ describe("claude agent install", () => {
     const { loadClaudeAgentSdk } = await import("../../src/lib/claudeAgent/loader.js");
     await expect(loadClaudeAgentSdk()).rejects.toThrow("Claude Agent SDK is not installed");
   });
+
+  it("memoizes the install info so --version runs once", () => {
+    const realSpawnSync = Bun.spawnSync;
+    let spawns = 0;
+    Bun.spawnSync = (...args) => { spawns += 1; return realSpawnSync(...args); };
+    try {
+      rmSync(join(install.CLAUDE_AGENT_DIR, "node_modules"), { recursive: true, force: true });
+      expect(install.getInstallInfo().installed).toBe(false);
+      seedInstall();
+      const first = install.getInstallInfo();
+      const second = install.getInstallInfo();
+      expect(first.installed).toBe(true);
+      expect(second).toEqual(first);
+      expect(spawns).toBe(1);
+    } finally {
+      Bun.spawnSync = realSpawnSync;
+    }
+  });
 });

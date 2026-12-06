@@ -12,6 +12,9 @@ vi.mock("@/lib/db/helpers/kvStore.js", async () => ({
   }),
 }));
 vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
+  resolveProxyUrl: () => null,
+  proxyIntended: () => false,
+  normalizeString: (value) => (value === undefined || value === null ? "" : String(value).trim()),
   proxyAwareFetch: vi.fn(async () => new Response("{}")),
 }));
 

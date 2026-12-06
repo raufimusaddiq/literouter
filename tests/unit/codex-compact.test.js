@@ -5,7 +5,10 @@ const { fetchMock, saveDetail } = vi.hoisted(() => ({
   fetchMock: vi.fn(),
   saveDetail: vi.fn(async () => {}),
 }));
-vi.mock("../../open-sse/utils/proxyFetch.js", () => ({ proxyAwareFetch: fetchMock }));
+vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
+  resolveProxyUrl: () => null,
+  proxyIntended: () => false,
+  normalizeString: (value) => (value === undefined || value === null ? "" : String(value).trim()), proxyAwareFetch: fetchMock }));
 vi.mock("../../open-sse/utils/requestLogger.js", () => ({
   createRequestLogger: async () => ({
     logClientRawRequest() {}, logRawRequest() {}, logTargetRequest() {},

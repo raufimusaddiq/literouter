@@ -852,22 +852,12 @@ export function cloakClaudeTools(body) {
   };
 }
 
-function stripCloakSuffix(name) {
-  if (typeof name !== "string" || !name.endsWith(CLAUDE_TOOL_SUFFIX)) return null;
-  if (CC_DEFAULT_TOOLS.has(name)) return null;
-  const original = name.slice(0, -CLAUDE_TOOL_SUFFIX.length);
-  return original.length > 0 ? original : null;
-}
-
 export function decloakToolNames(body, toolNameMap) {
   if (!Array.isArray(body?.content)) return body;
   const content = body.content.map(block => {
     if (block?.type !== "tool_use") return block;
-    if (toolNameMap?.has(block.name)) {
-      return { ...block, name: toolNameMap.get(block.name) };
-    }
-    const fallback = stripCloakSuffix(block.name);
-    return fallback ? { ...block, name: fallback } : block;
+    const original = toolNameMap?.get(block.name);
+    return original ? { ...block, name: original } : block;
   });
   return { ...body, content };
 }
@@ -877,7 +867,7 @@ export function decloakStreamChunk(chunk, toolNameMap) {
   if (chunk.type !== CLAUDE_EVENT.CONTENT_BLOCK_START) return chunk;
   const block = chunk.content_block;
   if (block?.type !== "tool_use" || typeof block.name !== "string") return chunk;
-  const original = toolNameMap?.get(block.name) || stripCloakSuffix(block.name);
+  const original = toolNameMap?.get(block.name);
   if (!original) return chunk;
   return { ...chunk, content_block: { ...block, name: original } };
 }

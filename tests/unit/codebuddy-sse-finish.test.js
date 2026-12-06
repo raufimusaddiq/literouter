@@ -3,7 +3,10 @@ import { vi } from "#test/vi";
 import { CodeBuddyExecutor } from "../../open-sse/executors/codebuddy-cn.js";
 import { proxyAwareFetch } from "../../open-sse/utils/proxyFetch.js";
 
-vi.mock("../../open-sse/utils/proxyFetch.js", () => ({ proxyAwareFetch: vi.fn() }));
+vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
+  resolveProxyUrl: () => null,
+  proxyIntended: () => false,
+  normalizeString: (value) => (value === undefined || value === null ? "" : String(value).trim()), proxyAwareFetch: vi.fn() }));
 
 const data = (value) => `data: ${JSON.stringify(value)}\n\n`;
 const done = "data: [DONE]\n\n";

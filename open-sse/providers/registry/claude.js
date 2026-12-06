@@ -36,9 +36,6 @@ export default {
       "X-Stainless-Os": "MacOS",
       "X-Stainless-Timeout": "600",
     },
-    quirks: {
-      cloakToolsOnOAuth: true,
-    },
     retry: {
       502: { attempts: 1, delayMs: 0 },
     },

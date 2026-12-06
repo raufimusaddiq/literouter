@@ -54,6 +54,9 @@ vi.mock("../../open-sse/translator/index.js", () => ({
 }));
 
 vi.mock("../../open-sse/utils/proxyFetch.js", () => ({
+  resolveProxyUrl: () => null,
+  proxyIntended: () => false,
+  normalizeString: (value) => (value === undefined || value === null ? "" : String(value).trim()),
   default: vi.fn(),
   proxyAwareFetch: vi.fn(),
 }));
