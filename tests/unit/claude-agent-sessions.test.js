@@ -393,7 +393,7 @@ describe("claude agent sessions", () => {
     expect(sdk.state.prompts[1].message.content.some((block) => block.type === "text" && block.text === "more-edited")).toBe(true);
   });
 
-  it("names a tool_result entry with its carrier uuid so a fork keeps the tool output", async () => {
+  it("falls back to a checkpoint when the fork point is a text-plus-tool_result turn", async () => {
     const { sdk, run, startTurn } = setup();
     const turn1 = await startTurn({ messages: [{ role: "user", content: "hey" }], tools: [myTool] }, toolUseTurn("tu_1"));
     await (await turn1).response.text();
@@ -405,19 +405,12 @@ describe("claude agent sessions", () => {
       messages: [
         { role: "user", content: "hey" },
         { role: "assistant", content: [{ type: "tool_use", id: "tu_1", name: "my_tool", input: {} }] },
-        { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", content: "done" }] },
+        { role: "user", content: [{ type: "text", text: "ok" }, { type: "tool_result", tool_use_id: "tu_1", content: "done" }] },
       ],
       tools: [myTool],
     });
     const heldResult = await held;
-    await viHelper.waitFor(() => expect(sdk.state.queries).toHaveLength(1));
-    query1.session.push({
-      type: "user",
-      uuid: "carrier-uuid",
-      parent_tool_use_id: null,
-      message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", content: "done" }] },
-    });
-    for (const message of textTurn("msg_2", "two")) query1.session.push(message);
+    for (const message of textTurn("msg_2", "two", "a2-uuid")) query1.session.push(message);
     const text2 = await (await turn2).response.text();
     expect(text2).toContain("\"text\":\"two\"");
     expect(heldResult).toEqual({ content: [{ type: "text", text: "done" }], isError: false });
@@ -426,14 +419,17 @@ describe("claude agent sessions", () => {
       messages: [
         { role: "user", content: "hey" },
         { role: "assistant", content: [{ type: "tool_use", id: "tu_1", name: "my_tool", input: {} }] },
-        { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", content: "done" }] },
+        { role: "user", content: [{ type: "text", text: "ok" }, { type: "tool_result", tool_use_id: "tu_1", content: "done" }] },
         { role: "assistant", content: [{ type: "text", text: "two-edited" }] },
       ],
       tools: [myTool],
     }, textTurn("msg_3", "three"), 2);
     const text3 = await (await turn3).response.text();
     expect(text3).toContain("\"text\":\"three\"");
-    expect(sdk.state.queries[1].options.resumeSessionAt).toBe("carrier-uuid");
+    expect(sdk.state.queries[1].options.resume).toBeUndefined();
+    await viHelper.waitFor(() => expect(sdk.state.prompts).toHaveLength(3));
+    const checkpoint = sdk.state.prompts[2].message.content.find((block) => block.type === "text" && block.text.startsWith("<conversation-checkpoint>"));
+    expect(checkpoint.text).toContain("user: hey");
   });
 
   it("falls back to a checkpoint restart when the forked session fails during boot", async () => {
@@ -545,7 +541,7 @@ describe("claude agent sessions", () => {
     expect(checkpoint.text).not.toContain("user: beta");
   });
 
-  it("patches the tool_result of a mixed delta with the carrier uuid", async () => {
+  it("falls back to a checkpoint when the fork point is a tool_result-only turn", async () => {
     const { sdk, run, startTurn } = setup();
     const turn1 = await startTurn({ messages: [{ role: "user", content: "hey" }], tools: [myTool] }, toolUseTurn("tu_1"));
     await (await turn1).response.text();
@@ -558,19 +554,11 @@ describe("claude agent sessions", () => {
         { role: "user", content: "hey" },
         { role: "assistant", content: [{ type: "tool_use", id: "tu_1", name: "my_tool", input: {} }] },
         { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", content: "done" }] },
-        { role: "user", content: "thanks" },
       ],
       tools: [myTool],
     });
     const heldResult = await held;
-    await viHelper.waitFor(() => expect(sdk.state.queries).toHaveLength(1));
-    query1.session.push({
-      type: "user",
-      uuid: "carrier-uuid",
-      parent_tool_use_id: null,
-      message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", content: "done" }] },
-    });
-    for (const message of textTurn("msg_2", "two")) query1.session.push(message);
+    for (const message of textTurn("msg_2", "two", "a2-uuid")) query1.session.push(message);
     const text2 = await (await turn2).response.text();
     expect(text2).toContain("\"text\":\"two\"");
     expect(heldResult).toEqual({ content: [{ type: "text", text: "done" }], isError: false });
@@ -580,12 +568,72 @@ describe("claude agent sessions", () => {
         { role: "user", content: "hey" },
         { role: "assistant", content: [{ type: "tool_use", id: "tu_1", name: "my_tool", input: {} }] },
         { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", content: "done" }] },
-        { role: "user", content: "thanks-edited" },
+        { role: "assistant", content: [{ type: "text", text: "two-edited" }] },
       ],
       tools: [myTool],
     }, textTurn("msg_3", "three"), 2);
-    await (await turn3).response.text();
-    expect(sdk.state.queries[1].options.resumeSessionAt).toBe("carrier-uuid");
+    const text3 = await (await turn3).response.text();
+    expect(text3).toContain("\"text\":\"three\"");
+    expect(sdk.state.queries[1].options.resume).toBeUndefined();
+  });
+
+  it("forks at a named single-text turn when the edit replaces what follows it", async () => {
+    const { sdk, startTurn } = setup();
+    const turn1 = await startTurn({ messages: [{ role: "user", content: "hey" }] }, textTurn("msg_1", "one", "a1-uuid"));
+    await (await turn1).response.text();
+    const turn2 = await startTurn({
+      messages: [
+        { role: "user", content: "hey" },
+        { role: "assistant", content: [{ type: "text", text: "one" }] },
+        { role: "user", content: "alpha" },
+      ],
+    }, textTurn("msg_2", "two", "a2-uuid"));
+    await (await turn2).response.text();
+
+    const turn3 = await startTurn({
+      messages: [
+        { role: "user", content: "hey" },
+        { role: "assistant", content: [{ type: "text", text: "one" }] },
+        { role: "user", content: "alpha" },
+        { role: "user", content: "beta" },
+      ],
+    }, textTurn("msg_3", "three", "a3-uuid"), 2);
+    const text3 = await (await turn3).response.text();
+    expect(text3).toContain("\"text\":\"three\"");
+    const forked = sdk.state.queries[1];
+    expect(forked.options.resume).toBe(sdk.state.queries[0].options.sessionId);
+    expect(forked.options.resumeSessionAt).toBe(sdk.state.prompts[1].uuid);
+  });
+
+  it("removes the run cwd and syncs credentials when the SDK has no deleteSession", async () => {
+    const sdk = controllableSdk();
+    delete sdk.deleteSession;
+    sdkState.sdk = sdk;
+    const executor = new executorModule.ClaudeAgentExecutor();
+    const turn = executor.execute({
+      model: "claude-sonnet-5",
+      body: {
+        messages: [{ role: "user", content: "hey" }],
+        metadata: { user_id: `user_abc_session_${CONVERSATION}` },
+      },
+      stream: true,
+      credentials: {
+        connectionId: "conn-sess",
+        authType: "oauth",
+        accessToken: "sk-ant-oat01-test",
+        refreshToken: "r1",
+        rawHeaders: {},
+      },
+      signal: new AbortController().signal,
+    });
+    await viHelper.waitFor(() => expect(sdk.state.queries.length).toBe(1));
+    const runsDir = path.join(install.CLAUDE_AGENT_DIR, "runs");
+    expect(fs.readdirSync(runsDir)).toHaveLength(1);
+    const marker = path.join(profileModule.profileDir("conn-sess"), ".literouter-sync.json");
+    fs.rmSync(marker, { force: true });
+    await executorModule.__test__.stopAllSessions();
+    expect(fs.readdirSync(runsDir)).toHaveLength(0);
+    await viHelper.waitFor(() => expect(fs.existsSync(marker)).toBe(true));
   });
 
   it("stops an idle session after five minutes", async () => {

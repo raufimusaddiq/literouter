@@ -229,20 +229,22 @@ function finishProcess(entry, process) {
     process.releaseSlot = null;
     release();
   }
-  if (!process.keepTranscripts && entry.transcripts.length > 0) {
-    const ids = entry.transcripts.splice(0);
-    const env = globalThis.process.env;
-    const previous = env.CLAUDE_CONFIG_DIR;
-    try {
+  const env = globalThis.process.env;
+  const previous = env.CLAUDE_CONFIG_DIR;
+  try {
+    if (!process.keepTranscripts && entry.transcripts.length > 0) {
+      const ids = entry.transcripts.splice(0);
       env.CLAUDE_CONFIG_DIR = process.profile.profileDir(process.connectionId);
-      for (const id of ids) process.sdk.deleteSession(id).catch(() => {});
-    } finally {
-      if (previous === undefined) delete env.CLAUDE_CONFIG_DIR;
-      else env.CLAUDE_CONFIG_DIR = previous;
+      for (const id of ids) {
+        try { process.sdk.deleteSession?.(id)?.catch?.(() => {}); } catch {}
+      }
     }
+  } finally {
+    if (previous === undefined) delete env.CLAUDE_CONFIG_DIR;
+    else env.CLAUDE_CONFIG_DIR = previous;
+    fs.rmSync(process.cwd, { recursive: true, force: true });
+    process.profile.syncProfileCredentials(process.credentials).catch(() => {});
   }
-  fs.rmSync(process.cwd, { recursive: true, force: true });
-  process.profile.syncProfileCredentials(process.credentials).catch(() => {});
 }
 
 async function stopProcess(entry, process) {
@@ -530,7 +532,6 @@ async function startProcess(entry, ctx, fork = null) {
         for (;;) {
           const { value, done } = await iterator.next();
           if (done) break;
-          if (value?.type === "user" && value.uuid) captureToolResultUuid(process, value);
           if (process.turn) {
             process.turn.messages.push(value);
             process.turn.wake?.();
@@ -551,28 +552,23 @@ async function startProcess(entry, ctx, fork = null) {
   }
 }
 
-function captureToolResultUuid(process, message) {
-  const content = message.message?.content;
-  if (!Array.isArray(content)) return;
-  for (const block of content) {
-    if (block?.type !== "tool_result" || typeof block.tool_use_id !== "string") continue;
-    for (const entry of process.seen) {
-      if (entry.uuid == null && entry.toolUseIds?.includes(block.tool_use_id)) entry.uuid = message.uuid;
-    }
-  }
+function plainTextContent(message) {
+  const content = message?.content;
+  if (typeof content === "string") return true;
+  if (!Array.isArray(content)) return false;
+  return content.every((block) => block?.type === "text");
+}
+
+function packSeen(process, messages, hashes, uuid) {
+  const last = messages[messages.length - 1];
+  const named = last?.role === "user" && plainTextContent(last);
+  process.seen = hashes.map((hash, index) => ({ hash, uuid: index === hashes.length - 1 && named ? uuid : null }));
 }
 
 function appendSeen(process, messages, hashes, uuid) {
+  const named = messages.length === 1 && messages[0]?.role === "user" && plainTextContent(messages[0]);
   for (let index = 0; index < messages.length; index++) {
-    const content = messages[index]?.content;
-    const blocks = typeof content === "string" ? [{ type: "text", text: content }] : Array.isArray(content) ? content : [];
-    const toolUseIds = [];
-    for (const block of blocks) {
-      if (block?.type === "tool_result" && typeof block.tool_use_id === "string") toolUseIds.push(block.tool_use_id);
-    }
-    if (uuid != null && index === messages.length - 1) process.seen.push({ hash: hashes[index], uuid });
-    else if (toolUseIds.length) process.seen.push({ hash: hashes[index], uuid: null, toolUseIds });
-    else process.seen.push({ hash: hashes[index], uuid: null });
+    process.seen.push({ hash: hashes[index], uuid: named ? uuid : null });
   }
 }
 
@@ -632,7 +628,7 @@ export async function runConversation(ctx) {
     if (!process) {
       process = await startProcess(entry, full);
       const uuid = pushUser(process, buildPromptContent(ctx.body));
-      process.seen = hashes.map((hash, index) => ({ hash, uuid: index === hashes.length - 1 ? uuid : null }));
+      packSeen(process, messages, hashes, uuid);
     }
     beginTurn(process);
     let result;
@@ -645,7 +641,7 @@ export async function runConversation(ctx) {
       await stopProcess(entry, process);
       process = await startProcess(entry, full);
       const uuid = pushUser(process, buildPromptContent(ctx.body));
-      process.seen = hashes.map((hash, index) => ({ hash, uuid: index === hashes.length - 1 ? uuid : null }));
+      packSeen(process, messages, hashes, uuid);
       beginTurn(process);
       result = ctx.stream === true
         ? await streamTurn(entry, process, full)
