@@ -8,6 +8,8 @@ import {
 import { dbg } from "./debugLog.js";
 
 const nativeFetch = globalThis.fetch;
+const NATIVE_FETCH = Symbol.for("literouter.nativeFetch");
+if (!globalThis[NATIVE_FETCH]) globalThis[NATIVE_FETCH] = nativeFetch;
 const SYSTEM_CA = Symbol.for("literouter.systemCaList");
 
 export const NODE_FETCH_DEFAULT_HEADERS = Object.freeze({
@@ -280,7 +282,7 @@ async function patchedFetch(url, options = {}) {
   return proxyAwareFetch(url, options, null);
 }
 
-if (globalThis.fetch !== patchedFetch) {
+if (globalThis.fetch === globalThis[NATIVE_FETCH] || globalThis.fetch === patchedFetch) {
   globalThis.fetch = patchedFetch;
 }
 
