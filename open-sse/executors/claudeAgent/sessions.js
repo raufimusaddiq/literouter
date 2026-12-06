@@ -6,6 +6,7 @@ import { resolveSessionId } from "../../utils/sessionManager.js";
 import { throwIfAborted } from "../../utils/requestTimeouts.js";
 import { acquireRunSlot, beginRun, canStartRun, endRun } from "./runSlots.js";
 import { recordingIterator } from "../../services/usage/claudeLive.js";
+import { captureClaudeInit } from "./probe.js";
 import {
   authResponse,
   attachmentNotice,
@@ -499,6 +500,7 @@ async function startProcess(entry, ctx, fork = null) {
     let inputController;
     const prompt = new ReadableStream({ start(controller) { inputController = controller; } });
     const session = ctx.sdk.query({ prompt, options });
+    captureClaudeInit(session, ctx.connectionId).catch(() => {});
     const iterator = recordingIterator(session[Symbol.asyncIterator](), ctx.connectionId);
     const process = {
       session,

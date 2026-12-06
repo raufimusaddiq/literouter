@@ -31,6 +31,7 @@ import {
   sseFrame,
 } from "./claudeAgent/shared.js";
 import { resolveConversationId, runConversation, __test__ as sessionsTest } from "./claudeAgent/sessions.js";
+import { captureClaudeInit } from "./claudeAgent/probe.js";
 
 export class ClaudeAgentExecutor extends BaseExecutor {
   constructor() {
@@ -116,6 +117,7 @@ export class ClaudeAgentExecutor extends BaseExecutor {
       const nameMap = toolServer?.nameMap ?? new Map();
       const options = buildOptions({ info, profileDir, body, model, toolServer, cwd, signal, proxyOptions, proxyUrl, credentials });
       session = sdk.query({ prompt: promptFor(body), options });
+      captureClaudeInit(session, connectionId).catch(() => {});
       const iterator = recordingIterator(session[Symbol.asyncIterator](), connectionId);
 
       if (!stream) {
