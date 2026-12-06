@@ -43,7 +43,7 @@ function accountOf(init) {
 }
 
 export function catalogFromInit(init, savedModels) {
-  const models = mergeClaudeCatalogModels(savedModels, normalizeInitModels(init?.models));
+  const models = mergeClaudeCatalogModels(savedModels, init?.models || []);
   const catalog = { models, fetchedAt: new Date().toISOString() };
   const account = accountOf(init);
   if (account) catalog.account = account;
@@ -69,7 +69,7 @@ async function storeCatalog(connectionId, init, { force = false } = {}) {
 export function captureClaudeInit(session, connectionId) {
   if (!connectionId || typeof session?.initializationResult !== "function") return Promise.resolve(null);
   return session.initializationResult()
-    .then((init) => storeCatalog(connectionId, init))
+    .then((init) => storeCatalog(connectionId, { ...init, models: normalizeInitModels(init?.models) }))
     .catch(() => null);
 }
 

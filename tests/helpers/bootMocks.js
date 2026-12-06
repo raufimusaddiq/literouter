@@ -46,6 +46,14 @@ export function mockBootCollaborators() {
     ensureClaudeAgentInstalledForConnections: (...a) => calls.claudeAgent(...a),
     getInstallLogTail: () => "",
     isInstalling: () => false,
+    compareVersions: (a, b) => {
+      const pa = String(a).split(".").map(Number);
+      const pb = String(b).split(".").map(Number);
+      for (let i = 0; i < 3; i += 1) {
+        if (pa[i] !== pb[i]) return pa[i] < pb[i] ? -1 : 1;
+      }
+      return 0;
+    },
   }));
   return calls;
 }

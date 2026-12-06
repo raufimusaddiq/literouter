@@ -98,9 +98,10 @@ describe("claude model probe", () => {
   it("does not probe again within ten minutes unless forced", async () => {
     const connection = await claudeConnection("Acc B");
     sdkState.sdk = fakeSdk({ models: listedModels });
+    const before = sdkState.queries;
     await probe.probeClaudeModels(connection);
     const afterFirst = sdkState.queries;
-    expect(afterFirst).toBe(1);
+    expect(afterFirst).toBe(before + 1);
     await probe.probeClaudeModels(connection);
     expect(sdkState.queries).toBe(afterFirst);
     await probe.probeClaudeModels(connection, { force: true });
