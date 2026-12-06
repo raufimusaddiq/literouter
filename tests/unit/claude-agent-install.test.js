@@ -1,17 +1,25 @@
-import { describe, expect, it } from "bun:test";
+import { beforeAll, describe, expect, it } from "bun:test";
 import { mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { CLAUDE_AGENT_DIR, CLAUDE_AGENT_PACKAGE, CLAUDE_AGENT_VERSION, ensureClaudeAgentInstalled, findClaudeBinary, getInstallInfo, installClaudeAgent, isClaudeOAuthConnection, packageRoot } from "../../src/lib/claudeAgent/install.js";
+import { useTempDataDirAtLoad } from "#test/tempDataDir";
 
+useTempDataDirAtLoad("claude-agent-");
+
+let install;
+let platformBinary;
+let platformDir;
 const realSpawn = Bun.spawn;
 
-const platformBinary = findClaudeBinary({ exists: () => true });
-const platformDir = dirname(platformBinary);
+beforeAll(async () => {
+  install = await import("../../src/lib/claudeAgent/install.js");
+  platformBinary = install.findClaudeBinary({ exists: () => true });
+  platformDir = dirname(platformBinary);
+});
 
-function seedInstall(version = CLAUDE_AGENT_VERSION, withBinary = true) {
-  rmSync(join(CLAUDE_AGENT_DIR, "node_modules"), { recursive: true, force: true });
-  mkdirSync(packageRoot(), { recursive: true });
-  writeFileSync(join(packageRoot(), "package.json"), JSON.stringify({ name: CLAUDE_AGENT_PACKAGE, version }));
+function seedInstall(version = install.CLAUDE_AGENT_VERSION, withBinary = true) {
+  rmSync(join(install.CLAUDE_AGENT_DIR, "node_modules"), { recursive: true, force: true });
+  mkdirSync(install.packageRoot(), { recursive: true });
+  writeFileSync(join(install.packageRoot(), "package.json"), JSON.stringify({ name: install.CLAUDE_AGENT_PACKAGE, version }));
   if (withBinary) {
     mkdirSync(platformDir, { recursive: true });
     writeFileSync(platformBinary, "");
@@ -19,10 +27,11 @@ function seedInstall(version = CLAUDE_AGENT_VERSION, withBinary = true) {
 }
 
 function withFakeSpawn(buildInstall, run) {
+  seedInstall("0.0.1");
   const seen = [];
   Bun.spawn = (argv, opts) => {
     seen.push(argv);
-    seedInstall(CLAUDE_AGENT_VERSION, true);
+    seedInstall();
     const p = buildInstall(opts);
     return { exited: p, kill() {} };
   };
@@ -32,17 +41,28 @@ function withFakeSpawn(buildInstall, run) {
 describe("claude agent install", () => {
   it("installs the pinned version with bun add", async () => {
     await withFakeSpawn(() => Promise.resolve(0), async (seen) => {
-      await installClaudeAgent();
+      await install.installClaudeAgent();
       expect(seen[0][1]).toBe("add");
-      expect(seen[0][2]).toBe(`@anthropic-ai/claude-agent-sdk@${CLAUDE_AGENT_VERSION}`);
+      expect(seen[0][2]).toBe(`@anthropic-ai/claude-agent-sdk@${install.CLAUDE_AGENT_VERSION}`);
     });
+  });
+
+  it("returns the install info without spawning when the pin is already installed", async () => {
+    seedInstall();
+    let spawned = 0;
+    Bun.spawn = () => { spawned++; return { exited: Promise.resolve(0), kill() {} }; };
+    const info = await install.installClaudeAgent();
+    Bun.spawn = realSpawn;
+    expect(spawned).toBe(0);
+    expect(info.installed).toBe(true);
+    expect(info.sdkVersion).toBe(install.CLAUDE_AGENT_VERSION);
   });
 
   it("runs one install while another is in flight", async () => {
     let release;
     await withFakeSpawn(() => new Promise((r) => { release = () => r(0); }), async (seen) => {
-      const a = installClaudeAgent();
-      const b = installClaudeAgent();
+      const a = install.installClaudeAgent();
+      const b = install.installClaudeAgent();
       expect(a).toBe(b);
       release();
       await a;
@@ -52,26 +72,26 @@ describe("claude agent install", () => {
 
   it("reports a non-zero exit as an install failure", async () => {
     await withFakeSpawn(() => Promise.resolve(3), async () => {
-      expect(installClaudeAgent()).rejects.toThrow("bun add exited with code 3");
+      await expect(install.installClaudeAgent()).rejects.toThrow("bun add exited with code 3");
     });
   });
 
   it("getInstallInfo has the status shape with nothing installed", () => {
     seedInstall();
-    rmSync(join(CLAUDE_AGENT_DIR, "node_modules"), { recursive: true, force: true });
-    expect(getInstallInfo()).toEqual({ installed: false, sdkVersion: null, claudePath: null, claudeVersion: null });
+    rmSync(join(install.CLAUDE_AGENT_DIR, "node_modules"), { recursive: true, force: true });
+    expect(install.getInstallInfo()).toEqual({ installed: false, sdkVersion: null, claudePath: null, claudeVersion: null });
   });
 
   it("getInstallInfo is false when the SDK is installed without the platform binary", () => {
-    seedInstall(CLAUDE_AGENT_VERSION, false);
-    expect(getInstallInfo().installed).toBe(false);
+    seedInstall(install.CLAUDE_AGENT_VERSION, false);
+    expect(install.getInstallInfo().installed).toBe(false);
   });
 
   it("ensure is a no-op when the pinned version with binary is installed", async () => {
-    seedInstall(CLAUDE_AGENT_VERSION, true);
+    seedInstall();
     let spawned = 0;
     Bun.spawn = () => { spawned++; return { exited: Promise.resolve(0), kill() {} }; };
-    const result = await ensureClaudeAgentInstalled();
+    const result = await install.ensureClaudeAgentInstalled();
     Bun.spawn = realSpawn;
     expect(spawned).toBe(0);
     expect(result).toBeNull();
@@ -79,10 +99,10 @@ describe("claude agent install", () => {
 
   it("ensure installs when the installed version differs from the pin", async () => {
     await withFakeSpawn(() => Promise.resolve(0), async (seen) => {
-      seedInstall("0.0.1", true);
-      await ensureClaudeAgentInstalled();
+      seedInstall("0.0.1");
+      await install.ensureClaudeAgentInstalled();
       expect(seen.length).toBe(1);
-      expect(seen[0][2]).toBe(`@anthropic-ai/claude-agent-sdk@${CLAUDE_AGENT_VERSION}`);
+      expect(seen[0][2]).toBe(`@anthropic-ai/claude-agent-sdk@${install.CLAUDE_AGENT_VERSION}`);
     });
   });
 
@@ -93,18 +113,18 @@ describe("claude agent install", () => {
     ["darwin", "arm64", false, "@anthropic-ai/claude-agent-sdk-darwin-arm64/claude"],
     ["win32", "x64", false, "@anthropic-ai/claude-agent-sdk-win32-x64/claude.exe"],
   ])("locates the claude binary on %s-%s (musl=%s)", (platform, arch, preferMusl, suffix) => {
-    const binary = findClaudeBinary({
+    const binary = install.findClaudeBinary({
       platform,
       arch,
       preferMusl,
       exists: (p) => p.endsWith(suffix),
     });
     expect(binary.endsWith(suffix)).toBe(true);
-    expect(binary.startsWith(CLAUDE_AGENT_DIR)).toBe(true);
+    expect(binary.startsWith(install.CLAUDE_AGENT_DIR)).toBe(true);
   });
 
   it("falls back to the glibc binary when the musl one is absent", () => {
-    const binary = findClaudeBinary({
+    const binary = install.findClaudeBinary({
       platform: "linux",
       arch: "x64",
       preferMusl: true,
@@ -114,16 +134,17 @@ describe("claude agent install", () => {
   });
 
   it("recognises only claude connections holding a sk-ant-oat token", () => {
-    expect(isClaudeOAuthConnection({ provider: "claude", authType: "oauth", accessToken: "sk-ant-oat01-x" })).toBe(true);
-    expect(isClaudeOAuthConnection({ provider: "claude", authType: "oauth", accessToken: "sk-ant-api01-x" })).toBe(false);
-    expect(isClaudeOAuthConnection({ provider: "codex", authType: "oauth", accessToken: "sk-ant-oat01-x" })).toBe(false);
-    expect(isClaudeOAuthConnection({ provider: "claude", authType: "apikey", accessToken: "sk-ant-oat01-x" })).toBe(false);
+    const is = install.isClaudeOAuthConnection;
+    expect(is({ provider: "claude", authType: "oauth", accessToken: "sk-ant-oat01-x" })).toBe(true);
+    expect(is({ provider: "claude", authType: "oauth", accessToken: "sk-ant-api01-x" })).toBe(false);
+    expect(is({ provider: "codex", authType: "oauth", accessToken: "sk-ant-oat01-x" })).toBe(false);
+    expect(is({ provider: "claude", authType: "apikey", accessToken: "sk-ant-oat01-x" })).toBe(false);
   });
 
   it("throws NOT_INSTALLED from the loader while nothing is installed", async () => {
     seedInstall();
-    rmSync(join(CLAUDE_AGENT_DIR, "node_modules"), { recursive: true, force: true });
+    rmSync(join(install.CLAUDE_AGENT_DIR, "node_modules"), { recursive: true, force: true });
     const { loadClaudeAgentSdk } = await import("../../src/lib/claudeAgent/loader.js");
-    expect(loadClaudeAgentSdk()).rejects.toThrow("Claude Agent SDK is not installed");
+    await expect(loadClaudeAgentSdk()).rejects.toThrow("Claude Agent SDK is not installed");
   });
 });
