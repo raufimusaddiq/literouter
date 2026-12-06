@@ -74,8 +74,10 @@ describe("claude agent install", () => {
     expect(install.isInstalling()).toBe(false);
     let release;
     await withFakeSpawn(() => new Promise((r) => { release = () => r(0); }), async () => {
+      const pending = install.installClaudeAgent({ force: true });
       expect(install.isInstalling()).toBe(true);
       release();
+      await pending;
     });
     expect(install.isInstalling()).toBe(false);
   });
