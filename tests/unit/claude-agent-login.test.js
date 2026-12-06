@@ -333,7 +333,7 @@ describe("claude agent login", () => {
     const fake = fakeProc({ stdout: ["signed in\n"] });
     stubSpawn(fake);
     Bun.spawnSync = () => ({ exitCode: 0 });
-    const before = (await db.getProviderConnections({})).length;
+    const beforeList = await db.getProviderConnections({});
     const view = await login.startClaudeLogin({});
     const pendingKey = view.connectionId;
     writeCredentials(pendingKey, { accessToken: "a-new", refreshToken: "r-new", expiresAt: Date.now() + 3_600_000 });
@@ -341,7 +341,7 @@ describe("claude agent login", () => {
     await login.__test__.jobs.get(pendingKey).exited;
 
     const after = await db.getProviderConnections({});
-    const created = after.find((c) => !before.some((b) => b.id === c.id));
+    const created = after.find((c) => !beforeList.some((b) => b.id === c.id));
     expect(login.getClaudeLogin(created.id)?.signedIn).toBe(true);
     expect(login.getClaudeLogin(pendingKey)?.signedIn).toBe(true);
 
