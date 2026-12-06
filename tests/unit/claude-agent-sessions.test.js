@@ -423,6 +423,36 @@ describe("claude agent sessions", () => {
     expect(await query.options.hooks.PostToolUse[0].hooks[0]({ hook_event_name: "PostToolUse", tool_use_id: "tu_1" })).toEqual({});
   });
 
+  it("replaces an oversized image or PDF tool result with a size notice", async () => {
+    const { sdk, startTurn } = setup();
+    const turn1 = await startTurn({ messages: [{ role: "user", content: "hey" }], tools: [myTool] }, toolUseTurn("tu_1"));
+    await (await turn1).response.text();
+    const query = sdk.state.queries[0];
+    const tool = query.options.mcpServers.literouter.tools[0];
+    await query.options.hooks.PreToolUse[0].hooks[0]({ hook_event_name: "PreToolUse", tool_use_id: "tu_1", tool_name: "my_tool" });
+    const handlerPromise = tool.handler();
+
+    const bigImage = { type: "image", source: { type: "base64", media_type: "image/png", data: "A".repeat(8_000_000) } };
+    const bigPdf = { type: "document", source: { type: "base64", media_type: "application/pdf", data: "B".repeat(44_000_000) } };
+    const turn2 = await startTurn({
+      messages: [
+        { role: "user", content: "hey" },
+        { role: "assistant", content: [{ type: "tool_use", id: "tu_1", name: "my_tool", input: {} }] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_1", content: [bigImage, bigPdf] }] },
+      ],
+      tools: [myTool],
+    }, textTurn("msg_2", "hi"));
+    await (await turn2).response.text();
+    expect(await handlerPromise).toEqual({
+      content: [
+        { type: "text", text: "[image omitted: 6 MB exceeds the 5 MB limit]" },
+        { type: "text", text: "[document omitted: 33 MB exceeds the 32 MB limit]" },
+      ],
+      isError: false,
+    });
+    expect(await query.options.hooks.PostToolUse[0].hooks[0]({ hook_event_name: "PostToolUse", tool_use_id: "tu_1" })).toEqual({});
+  });
+
   it("queues a concurrent request on the same conversation instead of interleaving", async () => {
     const { sdk, run } = setup();
     const aPromise = run({ messages: [{ role: "user", content: "hey" }] });

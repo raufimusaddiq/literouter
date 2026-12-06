@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { errorResponse } from "../../utils/error.js";
 import { FORMATS } from "../../translator/formats.js";
-import { HTTP_STATUS } from "../../config/runtimeConfig.js";
+import { HTTP_STATUS, IMAGE_MAX_BYTES, PDF_MAX_BYTES } from "../../config/runtimeConfig.js";
 import { normalizeString } from "../../utils/proxyFetch.js";
 
 export const MCP_SERVER_NAME = "literouter";
@@ -59,9 +59,24 @@ export function resultText(content) {
   return "";
 }
 
+export function attachmentNotice(block) {
+  if (block?.type !== "image" && block?.type !== "document") return null;
+  const source = block.source;
+  if (source?.type !== "base64" || typeof source.data !== "string") return null;
+  const limit = block.type === "image" ? IMAGE_MAX_BYTES : PDF_MAX_BYTES;
+  const bytes = Math.floor((source.data.length * 3) / 4);
+  if (bytes <= limit) return null;
+  const mb = Number((bytes / 1_000_000).toFixed(1));
+  return `[${block.type} omitted: ${mb} MB exceeds the ${limit / 1_000_000} MB limit]`;
+}
+
 export function renderCheckpoint(messages) {
   const lines = [];
   const media = [];
+  const hoist = (block) => {
+    const notice = attachmentNotice(block);
+    media.push(notice ? { type: "text", text: notice } : block);
+  };
   for (const message of messages) {
     const role = message?.role === "assistant" ? "assistant" : "user";
     const content = message?.content;
@@ -78,9 +93,9 @@ export function renderCheckpoint(messages) {
         const errorAttr = block.is_error ? " is_error=\"true\"" : "";
         parts.push(`<tool_result id="${block.tool_use_id}"${errorAttr}>${resultText(block.content)}</tool_result>`);
         if (Array.isArray(block.content)) {
-          for (const nested of block.content) if (nested?.type === "image" || nested?.type === "document") media.push(nested);
+          for (const nested of block.content) if (nested?.type === "image" || nested?.type === "document") hoist(nested);
         }
-      } else if (block?.type === "image" || block?.type === "document") media.push(block);
+      } else if (block?.type === "image" || block?.type === "document") hoist(block);
     }
     if (parts.length) lines.push(`${role}: ${parts.join("\n")}`);
   }

@@ -221,6 +221,29 @@ describe("claude agent executor", () => {
     expect(content.some((block) => block.type === "text" && block.text === "latest")).toBe(true);
   });
 
+  it("replaces oversized checkpoint media with a size notice", async () => {
+    const result = await runAgent([
+      streamEvent({ type: "message_start", message: { id: "msg_o" } }),
+      streamEvent({ type: "message_stop" }),
+      { type: "result", subtype: "success" },
+    ], {
+      messages: [
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "tu_o", content: [
+          { type: "image", source: { type: "base64", media_type: "image/png", data: "A".repeat(8_000_000) } },
+          { type: "document", source: { type: "base64", media_type: "application/pdf", data: "B".repeat(44_000_000) } },
+        ] }] },
+        { role: "user", content: "latest" },
+      ],
+    });
+    await result.response.text();
+    const promptMessages = [];
+    for await (const message of sdkState.sdk.state.queries[0].prompt) promptMessages.push(message);
+    const content = promptMessages[0].message.content;
+    expect(content).toContainEqual({ type: "text", text: "[image omitted: 6 MB exceeds the 5 MB limit]" });
+    expect(content).toContainEqual({ type: "text", text: "[document omitted: 33 MB exceeds the 32 MB limit]" });
+    expect(content.some((block) => block.type === "image" || block.type === "document")).toBe(false);
+  });
+
   it("isolates the Claude Code environment and options", async () => {
     const result = await runAgent([
       streamEvent({ type: "message_start", message: { id: "msg_4" } }),

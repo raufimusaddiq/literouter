@@ -7,6 +7,7 @@ import { throwIfAborted } from "../../utils/requestTimeouts.js";
 import { acquireRunSlot, beginRun, canStartRun, endRun } from "./runSlots.js";
 import {
   authResponse,
+  attachmentNotice,
   buildOptions,
   buildPromptContent,
   buildToolNameMap,
@@ -127,6 +128,11 @@ function toolResultFor(block) {
     if (item?.type === "text") {
       content.push(item);
       replacement.push(item);
+      continue;
+    }
+    const notice = attachmentNotice(item);
+    if (notice) {
+      content.push({ type: "text", text: notice });
       continue;
     }
     if (item?.type === "image" && item.source?.type === "base64") {
