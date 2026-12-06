@@ -399,24 +399,6 @@ export class ClaudeAgentExecutor extends BaseExecutor {
         await basicCleanup();
       };
 
-      const primed = [];
-      let verdict = null;
-      for (;;) {
-        throwIfAborted(signal);
-        const { value: message, done } = await iterator.next();
-        if (done) break;
-        const classified = classifySdkMessage(message);
-        if (classified) { primed.push(message); verdict = classified; break; }
-      }
-      if (!verdict) verdict = { kind: "end" };
-
-      if (verdict.kind === "limit") { await finish(); return { response: limitResponse(verdict.resetsAtMs) }; }
-      if (verdict.kind === "auth") { await finish(); return { response: authResponse() }; }
-      if (verdict.kind !== "stream") {
-        await finish();
-        throw new Error(verdict.kind === "error" ? (verdict.message || "Claude Code run failed") : "Claude Code ended the turn without producing a response");
-      }
-
       if (!stream) {
         let lastAssistant = null;
         let failure = null;
@@ -450,6 +432,24 @@ export class ClaudeAgentExecutor extends BaseExecutor {
           url: `claude-agent://${model}`,
           transformedBody: body,
         };
+      }
+
+      const primed = [];
+      let verdict = null;
+      for (;;) {
+        throwIfAborted(signal);
+        const { value: message, done } = await iterator.next();
+        if (done) break;
+        const classified = classifySdkMessage(message);
+        if (classified) { primed.push(message); verdict = classified; break; }
+      }
+      if (!verdict) verdict = { kind: "end" };
+
+      if (verdict.kind === "limit") { await finish(); return { response: limitResponse(verdict.resetsAtMs) }; }
+      if (verdict.kind === "auth") { await finish(); return { response: authResponse() }; }
+      if (verdict.kind !== "stream") {
+        await finish();
+        throw new Error(verdict.kind === "error" ? (verdict.message || "Claude Code run failed") : "Claude Code ended the turn without producing a response");
       }
 
       const encoder = new TextEncoder();
