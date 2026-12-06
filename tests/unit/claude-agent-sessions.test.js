@@ -403,6 +403,7 @@ describe("claude agent sessions", () => {
       ],
       tools: [myTool],
     });
+    const heldResult = await held;
     await viHelper.waitFor(() => expect(sdk.state.queries).toHaveLength(1));
     query1.session.push({
       type: "user",
@@ -413,7 +414,7 @@ describe("claude agent sessions", () => {
     for (const message of textTurn("msg_2", "two")) query1.session.push(message);
     const text2 = await (await turn2).response.text();
     expect(text2).toContain("\"text\":\"two\"");
-    expect(await held).toEqual({ content: [{ type: "text", text: "done" }], isError: false });
+    expect(heldResult).toEqual({ content: [{ type: "text", text: "done" }], isError: false });
 
     const turn3 = await startTurn({
       messages: [
