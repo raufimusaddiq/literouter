@@ -459,11 +459,11 @@ describe("claude agent sessions", () => {
     expect(text3).toContain("\"text\":\"three\"");
     expect(sdk.state.queries[1].options.resumeSessionAt).toBe(FORK_UUID);
     expect(sdk.state.queries[2].options.resume).toBeUndefined();
-    await viHelper.waitFor(() => expect(sdk.state.prompts).toHaveLength(3));
-    const checkpoint = sdk.state.prompts[2].message.content.find((block) => block.type === "text" && block.text.startsWith("<conversation-checkpoint>"));
+    await viHelper.waitFor(() => expect(sdk.state.prompts).toHaveLength(4));
+    const checkpoint = sdk.state.prompts[3].message.content.find((block) => block.type === "text" && block.text.startsWith("<conversation-checkpoint>"));
     expect(checkpoint.text).toContain("user: hey");
     expect(checkpoint.text).toContain("assistant: one");
-    expect(sdk.state.prompts[2].message.content.some((block) => block.type === "text" && block.text === "edited")).toBe(true);
+    expect(sdk.state.prompts[3].message.content.some((block) => block.type === "text" && block.text === "edited")).toBe(true);
   });
 
   it("falls back to a checkpoint restart when a second edit lands inside the forked prefix", async () => {
