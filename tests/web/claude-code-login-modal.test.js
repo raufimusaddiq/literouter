@@ -67,6 +67,7 @@ const setValue = (input, value) => {
   const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
   setter.call(input, value);
   input.dispatchEvent(new Event("input", { bubbles: true }));
+  input.dispatchEvent(new Event("change", { bubbles: true }));
 };
 
 const installedRuntime = () => jsonResponse({ installed: true, installing: false, logTail: "" });
@@ -120,6 +121,7 @@ describe("ClaudeCodeLoginModal", () => {
     const input = container.querySelector("input");
     await act(async () => { setValue(input, "abc123"); });
     expect(input.value).toBe("abc123");
+    expect(buttonWith(container, "Send code").disabled).toBe(false);
     await act(async () => {
       container.querySelector("form").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });
