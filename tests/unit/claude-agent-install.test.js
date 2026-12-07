@@ -30,6 +30,7 @@ beforeAll(async () => {
 
 beforeEach(() => {
   proxyAwareFetch.mockReset();
+  install.resetInstallState();
 });
 
 function statePath() {
@@ -238,6 +239,20 @@ describe("claude agent install", () => {
     Bun.spawn = realSpawn;
     expect(spawned).toBe(0);
     expect(result).toBeNull();
+  });
+
+  it("ensure does not retry within the cooldown after a failed install", async () => {
+    seedInstall("0.0.1");
+    let spawned = 0;
+    Bun.spawn = () => { spawned++; return { exited: Promise.resolve(3), kill() {} }; };
+    try {
+      await install.ensureClaudeAgentInstalled();
+      expect(spawned).toBe(1);
+      await install.ensureClaudeAgentInstalled();
+      expect(spawned).toBe(1);
+    } finally {
+      Bun.spawn = realSpawn;
+    }
   });
 
   it("reads the newest version and its bundled Claude Code version from the registry", async () => {
