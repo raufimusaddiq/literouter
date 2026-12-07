@@ -869,11 +869,6 @@ export function getDefaultPricing() {
   return PROVIDER_PRICING;
 }
 
-export function formatCost(cost) {
-  if (cost === null || cost === undefined || isNaN(cost)) return "$0.00";
-  return `$${cost.toFixed(2)}`;
-}
-
 export function calculateCostFromTokens(tokens, pricing) {
   if (!tokens || !pricing) return 0;
 

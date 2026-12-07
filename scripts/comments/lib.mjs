@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { parse } from "espree";
 
-const SOURCE_EXT = /\.(js|jsx|mjs|cjs)$/;
+
 
 const DIRECTIVE_START =
   /^(eslint-disable|eslint-enable|eslint |global |globals |jshint|istanbul |c8 |@ts-|prettier-ignore|#__PURE__|@__PURE__|#__NO_SIDE_EFFECTS__)/;
@@ -109,10 +109,3 @@ export function repoRoot(cwd = process.cwd()) {
   return execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8" }).trim();
 }
 
-export function listSourceFiles(root) {
-  const out = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 });
-  return out
-    .split("\0")
-    .filter((file) => file && SOURCE_EXT.test(file))
-    .map(toPosix);
-}

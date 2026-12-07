@@ -206,18 +206,6 @@ export function resetComboRotation(comboName) {
   else comboRotationState.clear();
 }
 
-export function getComboModelsFromData(modelStr, combosData) {
-  if (modelStr.includes("/")) return null;
-  
-  const combos = Array.isArray(combosData) ? combosData : (combosData?.combos || []);
-  
-  const combo = combos.find(c => c.name === modelStr);
-  if (combo && combo.models && combo.models.length > 0) {
-    return combo.models;
-  }
-  return null;
-}
-
 const COMBO_GENERIC_ERROR = "All combo models failed";
 
 export async function handleComboChat({ body, models, handleSingleModel, log, comboName, comboStrategy, comboStickyLimit = 1, autoSwitch = true, signal = null, preContentFailover = false }) {

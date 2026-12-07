@@ -31,8 +31,6 @@ export function getOAuthClientMetadata() {
   return { ideType: 9, platform: getOAuthPlatformEnum(), pluginType: 2 };
 }
 
-export const OPENAI_CONFIG = { ...PROVIDER_OAUTH["openai"] };
-
 export const GITHUB_CONFIG = { ...PROVIDER_OAUTH["github"] };
 
 export const KIRO_CONFIG = { ...PROVIDER_OAUTH["kiro"] };
@@ -63,8 +61,6 @@ export const KIMI_CONFIG = {
     REGISTRY_PROVIDERS["kimi"]?.clientId ||
     PROVIDER_OAUTH["kimi"]?.clientId,
 };
-export const KIMI_CODING_CONFIG = KIMI_CONFIG;
-
 export const KILOCODE_CONFIG = { ...PROVIDER_OAUTH["kilocode"] };
 
 export const CLINE_CONFIG = { ...PROVIDER_OAUTH["cline"] };

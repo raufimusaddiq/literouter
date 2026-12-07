@@ -1,5 +1,4 @@
 export { cn } from "./cn";
-export * as api from "./api";
 export { getProviderIconSrc, markProviderIconMissing, resolveProviderIconId } from "./providerIcon";
 
 export const generateId = () => crypto.randomUUID();

@@ -4,7 +4,6 @@ import { KIRO_RUNTIME_REGIONS } from "../config/kiroConstants.js";
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-export const KIRO_RESPONSES_DEFAULT_HOST = "https://runtime.us-east-1.kiro.dev/v1/responses";
 export const KIRO_IDE_ACP_USER_AGENT = "KiroIDE-1.4.154-KiroIDE/acp-client";
 
 export function buildKiroCreateResponseUrl(region = "us-east-1") {

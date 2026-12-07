@@ -44,18 +44,6 @@ export function supportsServiceKind(info, kind) {
 export const FREE_PROVIDERS = byCategory("free");
 export const FREE_TIER_PROVIDERS = byCategory("freeTier");
 
-export const THINKING_CONFIG = {
-  extended: {
-    options: ["auto", "on", "off"],
-    defaultMode: "auto",
-    defaultBudgetTokens: 10000
-  },
-  effort: {
-    options: ["auto", "none", "low", "medium", "high"],
-    defaultMode: "auto"
-  }
-};
-
 export const OAUTH_PROVIDERS = byCategory("oauth");
 export const APIKEY_PROVIDERS = byCategory("apikey");
 
