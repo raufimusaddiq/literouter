@@ -84,7 +84,8 @@ import p127 from "./sensenova-intl.js";
 import p128 from "./synthetic.js";
 import p129 from "./opendesign-go.js";
 import p130 from "./deeprelay.js";
-import p131 from "./subq.js";
+import p131 from "./openkodo.js";
+import p132 from "./subq.js";
 export default [
   p0,
   p1,
@@ -172,4 +173,5 @@ export default [
   p129,
   p130,
   p131,
+  p132,
 ];
