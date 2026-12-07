@@ -26,3 +26,4 @@
 
 - **Session-id hashes never mix in connection data**: the connection and scope namespace the store key instead of the digest input, so identical assistant text on two connections still gets separate ids. Where: `open-sse/utils/sessionManager.js`
 - **The fingerprint scheme exists because CodeQL flags `js/insufficient-password-hash`** on the stored client key. Where: `open-sse/utils/keyFingerprint.js`
+- **Every provider URL validation goes through `fetchPublic`**, with private addresses allowed only for the local operator (`allowPrivate: !isLocalRequest`): a bare `fetch` on that path would let any request reach any URL with no literal check at all, and the local operator still needs to reach a LAN node. Where: `src/app/api/providers/validate/route.js`

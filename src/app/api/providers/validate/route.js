@@ -16,7 +16,7 @@ export async function POST(request) {
     const provider = normalizeProviderId(body.provider);
     const { apiKey, providerSpecificData } = body;
     const remote = !isLocalRequest(request);
-    const validateFetch = remote ? fetchPublic : fetch;
+    const validateFetch = (url, init) => fetchPublic(url, init, { allowPrivate: !remote });
 
     if (remote) {
       const candidates = [
