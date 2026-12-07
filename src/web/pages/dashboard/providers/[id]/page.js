@@ -1221,7 +1221,7 @@ export default function ProviderDetailPage() {
                   }
                 }}
                 testResult={modelTestResults[model.id]}
-                onTest={!isSystemOne && (connections.length > 0 || isFreeNoAuth) ? () => handleTestModel(model.id) : undefined}
+                onTest={(connections.length > 0 || isFreeNoAuth) ? () => handleTestModel(model.id) : undefined}
                 isTesting={testingModelIds.has(model.id)}
                 isCustom
                 isFree={false}
@@ -1247,7 +1247,7 @@ export default function ProviderDetailPage() {
                   onSetAlias={(alias) => handleSetAlias(model.id, alias, providerStorageAlias)}
                   onDeleteAlias={() => handleDeleteAlias(existingAlias)}
                   testResult={modelTestResults[model.id]}
-                  onTest={!isSystemOne && (connections.length > 0 || isFreeNoAuth) ? () => handleTestModel(model.id) : undefined}
+                  onTest={(connections.length > 0 || isFreeNoAuth) ? () => handleTestModel(model.id) : undefined}
                   isTesting={testingModelIds.has(model.id)}
                   isFree={model.isFree}
                   onDisable={() => handleDisableModel(model.id)}
@@ -1477,7 +1477,7 @@ export default function ProviderDetailPage() {
             <div className="min-w-0">
               <h2 className="text-base font-semibold tracking-[-0.01em] text-ink">System One endpoint</h2>
               <p className="mt-1 text-sm text-muted">
-                This provider serves the typed System One format, not chat completions. Send requests to the System One endpoint and use the workspace to verify a connection.
+                This provider also serves the typed System One format. Send decision requests to the System One endpoint and use the workspace to verify a connection.
               </p>
             </div>
             <Link href="/dashboard/systemone" className="shrink-0">
