@@ -101,6 +101,7 @@ export const PROVIDER_ICON_IDS = new Set([
   "opencode-go",
   "opendesign",
   "opendesign-go",
+  "openkodo",
   "openrouter",
   "perplexity",
   "perplexity-agent",

@@ -1255,5 +1255,48 @@
         }
       }
     ]
+  },
+  "openkodo": {
+    "baseUrl": "https://api.openkodo.dev/v1/chat/completions",
+    "validateUrl": "https://api.openkodo.dev/v1/models",
+    "usage": {
+      "url": "https://api.openkodo.dev/api/plugin/usage"
+    },
+    "auth": {
+      "combined": true,
+      "header": "Authorization",
+      "scheme": "bearer"
+    },
+    "format": "openai",
+    "transports": [
+      {
+        "format": "openai",
+        "baseUrl": "https://api.openkodo.dev/v1/chat/completions",
+        "auth": {
+          "combined": true,
+          "header": "Authorization",
+          "scheme": "bearer"
+        }
+      },
+      {
+        "format": "claude",
+        "baseUrl": "https://api.openkodo.dev/v1/messages",
+        "auth": {
+          "combined": true,
+          "header": "x-api-key",
+          "scheme": "raw",
+          "anthropicVersion": true
+        }
+      },
+      {
+        "format": "openai-responses",
+        "baseUrl": "https://api.openkodo.dev/v1/responses",
+        "auth": {
+          "combined": true,
+          "header": "Authorization",
+          "scheme": "bearer"
+        }
+      }
+    ]
   }
 }

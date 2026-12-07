@@ -372,6 +372,19 @@ PROVIDER_CAPABILITIES["cloudflare-ai"] = {
   "@cf/qwen/qwen3.8-27b": { reasoning: true, thinkingFormat: "qwen", contextWindow: 262144 },
 };
 
+PROVIDER_CAPABILITIES.openkodo = {
+  "deepseek-v4.1-flash-1017": { vision: true, reasoning: true, thinkingFormat: "deepseek", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 65536 },
+  "deepseek-v4.1-flash-economy": { vision: true, reasoning: true, thinkingFormat: "deepseek", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 65536 },
+  "deepseek-v4-pro-0813": { reasoning: true, thinkingFormat: "deepseek", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 65536 },
+  "glm-5.3": { reasoning: true, thinkingFormat: "zai", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 65536 },
+  "glm-5.3-flash": { reasoning: true, thinkingFormat: "zai", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 65536 },
+  "glm-5.3-flashx": { reasoning: true, thinkingFormat: "zai", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 131072, maxOutput: 65536 },
+  "MiniMax-M4": { vision: true, reasoning: true, thinkingFormat: "minimax", thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 65536 },
+  "hy4": { reasoning: true, thinkingFormat: "hunyuan", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 65536 },
+  "hy4-flash": { reasoning: true, thinkingFormat: "hunyuan", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 65536 },
+  "claude-haiku-5-5": { vision: true, reasoning: true, thinkingFormat: "claude-adaptive", contextWindow: 1000000, maxOutput: 65536 },
+};
+
 export const PATTERN_CAPABILITIES = [
   { pattern: "*claude*opus-5*",     caps: { vision: true, reasoning: true, search: true, thinkingFormat: "claude-adaptive", contextWindow: 1000000, maxOutput: 128000 } },
   { pattern: "*claude*opus-4.6*",   caps: { vision: true, reasoning: true, search: true, thinkingFormat: "claude-adaptive" } },

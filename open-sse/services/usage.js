@@ -24,6 +24,7 @@ import { getCommandCodeUsage } from "./usage/commandcode.js";
 import { getClinepassUsage } from "./usage/clinepass.js";
 import { getSyntheticUsage } from "./usage/synthetic.js";
 import { getDeepRelayUsage } from "./usage/deeprelay.js";
+import { getOpenKodoUsage } from "./usage/openkodo.js";
 import { getOpenDesignUsage } from "./usage/opendesign.js";
 import {
   getIflowUsage,
@@ -63,6 +64,7 @@ const USAGE_HANDLERS = {
   kenari: (c) => getKenariUsage(c.apiKey, c.proxyOptions),
   synthetic: (c) => getSyntheticUsage(c.apiKey, c.proxyOptions),
   deeprelay: (c) => getDeepRelayUsage(c.apiKey, c.proxyOptions),
+  openkodo: (c) => getOpenKodoUsage(c.apiKey, c.proxyOptions),
   "opendesign-go": (c) => getOpenDesignUsage(c),
   clinepass: (c) => getClinepassUsage(c.accessToken, c.apiKey, c.proxyOptions),
 };

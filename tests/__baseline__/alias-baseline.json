@@ -127,7 +127,9 @@
     "opendesign-go": "opendesign-go",
     "dr": "deeprelay",
     "relay": "deeprelay",
-    "deeprelay": "deeprelay"
+    "deeprelay": "deeprelay",
+    "ok": "openkodo",
+    "openkodo": "openkodo"
   },
   "idToAlias": {
     "alicode": "alicode",
@@ -192,6 +194,7 @@
     "opencode": "oc",
     "opencode-go": "opencode-go",
     "opendesign-go": "opendesign-go",
+    "openkodo": "openkodo",
     "openrouter": "openrouter",
     "perplexity": "perplexity",
     "perplexity-agent": "perplexity-agent",
@@ -276,6 +279,7 @@
     "openai",
     "opencode-go",
     "opendesign-go",
+    "openkodo",
     "openrouter",
     "perplexity",
     "perplexity-agent",
