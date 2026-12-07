@@ -9,13 +9,13 @@ describe("System One provider catalog", () => {
     .filter((provider) => supportsServiceKind(provider, "systemone"))
     .map((provider) => provider.id);
 
-  it("registers exactly the providers whose registry transport is a systemone format", () => {
+  it("registers every API-key provider that serves System One", () => {
     const registrySystemOneIds = Object.entries(PROVIDERS)
-      .filter(([, transport]) => transport.format === "systemone")
+      .filter(([id, transport]) => APIKEY_PROVIDERS[id] && (transport.format === "systemone" || transport.systemOneTransport))
       .map(([id]) => id)
       .sort();
 
-    expect(systemOneIds.filter((id) => id !== "cloudflare-ai").sort()).toEqual(registrySystemOneIds);
+    expect(systemOneIds.sort()).toEqual(registrySystemOneIds);
   });
 
   it("marks System One-only models so they stay out of the chat catalog", () => {
