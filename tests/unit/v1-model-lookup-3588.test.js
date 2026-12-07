@@ -9,12 +9,7 @@ vi.mock("../../src/app/api/v1/models/route.js", () => ({
   buildModelsList: mocks.buildModelsList,
   LLM_KIND: "llm",
   MODEL_TYPE_TO_KIND: {
-    image: "image",
-    tts: "tts",
-    embedding: "embedding",
-    stt: "stt",
-    imageToText: "imageToText",
-    video: "video",
+    systemone: "systemone",
   },
 }));
 

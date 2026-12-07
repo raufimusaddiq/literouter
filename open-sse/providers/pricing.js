@@ -667,10 +667,6 @@ const BACKFILL_PRICING = {
   "xiaomi-tokenplan": {
     "mimo-v2.6-pro": { input: 0, output: 0, cached: 0, reasoning: 0 },
     "mimo-v2.6-flash": { input: 0, output: 0, cached: 0, reasoning: 0 },
-    "mimo-v2.5-asr": { input: 0, output: 0, cached: 0, reasoning: 0 },
-    "mimo-v2.5-tts": { input: 0, output: 0, cached: 0, reasoning: 0 },
-    "mimo-v2.5-tts-voiceclone": { input: 0, output: 0, cached: 0, reasoning: 0 },
-    "mimo-v2.5-tts-voicedesign": { input: 0, output: 0, cached: 0, reasoning: 0 },
   },
   "codebuddy-intl": {
     "hy3-preview": { input: 0, output: 0, cached: 0, reasoning: 0 },

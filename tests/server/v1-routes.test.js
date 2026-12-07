@@ -103,15 +103,10 @@ describe("v1 routes", () => {
     expect(options.headers.get("access-control-allow-origin")).toBe("*");
   });
 
-  it("/v1/models/:kind and /v1/models/a/b/c (catch-all) resolve", async () => {
+  it("removed capability-list routes fall through to model lookup", async () => {
     const kind = await fetch(`${base}/v1/models/embedding`);
-    expect(kind.status).toBe(200);
-    expect((await kind.json()).object).toBe("list");
-    expect(kind.headers.get("access-control-allow-origin")).toBe("*");
-
-    const unknownKind = await fetch(`${base}/v1/models/nope`);
-    expect(unknownKind.status).toBe(404);
-    expect((await unknownKind.json()).error.message).toContain("Unknown model kind: nope");
+    expect(kind.status).toBe(404);
+    expect((await kind.json()).error.message).toBe("The model 'embedding' does not exist or you do not have access to it.");
 
     const nested = await fetch(`${base}/v1/models/a/b/c`);
     expect(nested.status).toBe(404);

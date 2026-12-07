@@ -55,12 +55,12 @@ describe("SubQ context windows", () => {
 });
 
 describe("/v1/models compatible-provider listings", () => {
-  it("lists the chat model but not the SubQ Snap decision model", async () => {
+  it("lists live models when none are disabled", async () => {
     stubSubqCatalog();
     disabled.getDisabledModels.mockResolvedValue({});
     const ids = (await buildModelsList(["llm"])).map((model) => model.id);
     expect(ids).toContain(`sq/${SAVANT}`);
-    expect(ids).not.toContain("sq/subq-snap-1.3");
+    expect(ids).toContain("sq/subq-snap-1.3");
   });
 
   it("keeps a removed model hidden even though the upstream still returns it", async () => {

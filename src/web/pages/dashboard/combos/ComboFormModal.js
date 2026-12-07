@@ -128,7 +128,7 @@ function ModelItem({ id, index, model, caps, isFirst, isLast, onEdit, onMoveUp, 
   );
 }
 
-export default function ComboFormModal({ isOpen, combo, onClose, onSave, activeProviders, kindFilter = null }) {
+export default function ComboFormModal({ isOpen, combo, onClose, onSave, activeProviders }) {
   const [name, setName] = useState(combo?.name || "");
   const [models, setModels] = useState(combo?.models || []);
   const [showModelSelect, setShowModelSelect] = useState(false);
@@ -321,7 +321,6 @@ export default function ComboFormModal({ isOpen, combo, onClose, onSave, activeP
           activeProviders={activeProviders}
           modelAliases={modelAliases}
           title="Add Model to Combo"
-          kindFilter={kindFilter}
           addedModelValues={models}
           closeOnSelect={false}
         />

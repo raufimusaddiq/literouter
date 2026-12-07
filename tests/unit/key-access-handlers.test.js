@@ -48,7 +48,6 @@ const { handleChat } = await import("../../src/sse/handlers/chat.js");
 const { handleSystemOne } = await import("../../src/sse/handlers/systemOne.js");
 const geminiRoute = await import("../../src/app/api/v1beta/models/[...path]/route.js");
 const modelsRoute = await import("../../src/app/api/v1/models/route.js");
-const modelsKindRoute = await import("../../src/app/api/v1/models/[kind]/route.js");
 const modelsModelRoute = await import("../../src/app/api/v1/models/[...model]/route.js");
 
 const enc = new TextEncoder();
@@ -212,12 +211,8 @@ describe("/v1/models routes filter by key", () => {
     expect(await list("sk-empty")).toEqual([]);
     expect(await list(null)).toEqual(all);
   });
-  it("/v1/models/{kind} and single-model lookup are filtered too", async () => {
-    const kind = async (k, kindName) => modelsKindRoute.GET(new Request(`http://localhost/v1/models/${kindName}`, { headers: auth(k) }), { params: Promise.resolve({ kind: kindName }) });
+  it("single-model lookup is filtered too", async () => {
     const model = async (k, path) => modelsModelRoute.GET(new Request(`http://localhost/v1/models/${path.join("/")}`, { headers: auth(k) }), { params: Promise.resolve({ model: path }) });
-    const emb = await (await kind("sk-open", "embedding")).json();
-    expect(emb.data.length).toBeGreaterThan(0);
-    expect((await (await kind("sk-empty", "embedding")).json()).data).toEqual([]);
     const all = (await (await modelsRoute.GET(new Request("http://localhost/v1/models"))).json()).data;
     const one = all.find((m) => m.owned_by !== "combo").id;
     expect((await model("sk-open", one.split("/"))).status).toBe(200);

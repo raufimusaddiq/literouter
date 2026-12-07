@@ -5,7 +5,6 @@ import { getKeyAccessContext, filterModelsListForKey } from "@/sse/services/keyA
 
 const KIND_ENDPOINT = {
   llm: "/v1/chat/completions",
-  imageToText: "/v1/chat/completions",
 };
 
 function buildInfo({ alias, providerId, model, kind, providerInfo }) {

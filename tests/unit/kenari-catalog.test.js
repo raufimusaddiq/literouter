@@ -67,10 +67,9 @@ describe("normalizeKenariModels", () => {
     expect(models["beam-1-0:free"]).not.toHaveProperty("maxOutput");
   });
 
-  it("classifies non-chat models by endpoint and gives them no limits", () => {
-    expect(models["gemini-3-8-flash-lite-tts"].kind).toBe("tts");
-    expect(models["gpt-image-2"].kind).toBe("image");
-    expect(models["gpt-image-2"]).not.toHaveProperty("contextWindow");
+  it("drops non-chat models by endpoint", () => {
+    expect(models).not.toHaveProperty("gemini-3-8-flash-lite-tts");
+    expect(models).not.toHaveProperty("gpt-image-2");
   });
 
   it("keeps the :free variant as its own entry and tolerates junk input", () => {

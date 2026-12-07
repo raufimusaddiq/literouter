@@ -56,7 +56,7 @@ describe("xiaomi-tokenplan catalog", () => {
   const ids = tokenplan.models.map((m) => m.id);
 
   it("advertises the current Token Plan models", () => {
-    expect(ids).toEqual(expect.arrayContaining(["mimo-v2.6-pro", "mimo-v2.6-flash", "mimo-v2.5-asr"]));
+    expect(ids).toEqual(expect.arrayContaining(["mimo-v2.6-pro", "mimo-v2.6-flash"]));
   });
 
   it.each(["mimo-v2.5-pro", "mimo-v2.5", "mimo-v2-pro", "mimo-v2-omni", "mimo-v2.5-pro-claude"])(
@@ -66,11 +66,10 @@ describe("xiaomi-tokenplan catalog", () => {
     }
   );
 
-  it("keeps the modality kinds the router dispatches on", () => {
-    const byId = new Map(tokenplan.models.map((m) => [m.id, m]));
-    expect(byId.get("mimo-v2.5-asr").kind).toBe("stt");
-    expect(byId.get("mimo-v2.5-tts").kind).toBe("tts");
-    expect(byId.get("mimo-v2.6-pro").kind).toBeUndefined();
+  it("contains only chat models", () => {
+    expect(tokenplan.models.every((m) => !m.kind || m.kind === "llm")).toBe(true);
+    expect(ids).not.toContain("mimo-v2.5-asr");
+    expect(ids).not.toContain("mimo-v2.5-tts");
   });
 
   it("is wired into the shared model table", () => {

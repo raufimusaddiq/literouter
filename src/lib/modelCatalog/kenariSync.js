@@ -39,6 +39,7 @@ export function normalizeKenariModels(body) {
     const entry = {};
     if (typeof m.name === "string" && m.name) entry.name = m.name;
     const kind = kindOf(m);
+    if (kind && kind !== "llm") continue;
     if (kind) entry.kind = kind;
     const contextWindow = positive(m.context_length);
     if (contextWindow) entry.contextWindow = contextWindow;

@@ -50,9 +50,5 @@ export default {
   models: [
     { id: "mimo-v2.6-pro", name: "MiMo V2.6 Pro" },
     { id: "mimo-v2.6-flash", name: "MiMo V2.6 Flash" },
-    { id: "mimo-v2.5-asr", name: "MiMo V2.5 ASR", params: ["language"], kind: "stt" },
-    { id: "mimo-v2.5-tts", name: "MiMo V2.5 TTS", kind: "tts" },
-    { id: "mimo-v2.5-tts-voiceclone", name: "MiMo V2.5 TTS Voice Clone", kind: "tts" },
-    { id: "mimo-v2.5-tts-voicedesign", name: "MiMo V2.5 TTS Voice Design", kind: "tts" },
   ],
 };

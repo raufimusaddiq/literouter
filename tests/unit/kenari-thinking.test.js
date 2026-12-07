@@ -176,15 +176,14 @@ describe("/api/providers/[id]/models for kenari", () => {
     return res.json();
   };
 
-  it("serves the cached catalog with caps, levels and kinds", async () => {
+  it("serves the cached chat catalog with caps and levels", async () => {
     install(normalizeKenariModels(fixture));
     const { models } = await get();
     const muse = models.find((m) => m.id === "muse-ember-1-0");
     expect(muse.caps).toMatchObject({ contextWindow: 1048576, maxOutput: 524288, reasoning: true });
     expect(muse.thinkingLevels).toEqual(LEVELS);
-    expect(models.find((m) => m.id === "gpt-image-2").kind).toBe("image");
-    expect(models.find((m) => m.id === "gemini-3-8-flash-lite-tts").kind).toBe("tts");
-    expect(models.find((m) => m.id === "gpt-image-2")).not.toHaveProperty("caps");
+    expect(models.find((m) => m.id === "gpt-image-2")).toBeUndefined();
+    expect(models.find((m) => m.id === "gemini-3-8-flash-lite-tts")).toBeUndefined();
   });
 
   it("answers a repeat listing from the route cache until refresh=1 asks again", async () => {

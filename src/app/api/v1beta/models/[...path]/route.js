@@ -7,7 +7,7 @@ import {
   markAccountUnavailable,
 } from "@/sse/services/auth.js";
 import { getSettings } from "@/lib/localDb";
-import { PROVIDER_MODELS } from "@/shared/constants/models";
+import { GEMINI_TTS_MODEL_IDS } from "open-sse/config/ttsModels.js";
 import { GEMINI_NATIVE_TTS_FETCH_TIMEOUT_MS } from "open-sse/config/runtimeConfig.js";
 import { translateResponse, initState } from "open-sse/translator/index.js";
 import { geminiToOpenAIRequest } from "open-sse/translator/request/gemini-to-openai.js";
@@ -105,12 +105,7 @@ function normalizeGeminiNativeModel(model) {
 }
 
 function getGeminiTtsModelIds() {
-  return new Set([
-    ...(PROVIDER_MODELS.gemini || [])
-      .filter((model) => (model.kind || model.type) === "tts")
-      .map((model) => model.id),
-    ...(PROVIDER_MODELS["gemini-tts-models"] || []).map((model) => model.id),
-  ]);
+  return new Set(GEMINI_TTS_MODEL_IDS);
 }
 
 function hasAudioResponseModality(body) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { capabilitiesFromServiceKind, getCapabilitiesForModel } from "../../open-sse/providers/capabilities.js";
+import { getCapabilitiesForModel } from "../../open-sse/providers/capabilities.js";
 
 describe("getCapabilitiesForModel", () => {
 
@@ -180,17 +180,6 @@ describe("OpenCode Free ids newer than the capability tables", () => {
       contextWindow: 1048576,
       maxOutput: 131072,
     });
-  });
-});
-
-describe("capabilitiesFromServiceKind", () => {
-  it.each([
-    ["imageToText", { vision: true }],
-    ["image", { imageOutput: true }],
-    ["stt", { audioInput: true }],
-    ["tts", { audioOutput: true }],
-  ])("maps the %s custom model kind to runtime capabilities", (kind, expected) => {
-    expect(capabilitiesFromServiceKind(kind)).toMatchObject(expected);
   });
 });
 
