@@ -31,7 +31,6 @@ import { updateProviderCredentials } from "@/sse/services/tokenRefresh";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import {
   aggregateComboCapabilities,
-  capabilitiesFromServiceKind,
   getCapabilitiesForModel,
 } from "open-sse/providers/capabilities.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
@@ -226,27 +225,12 @@ const INTERNAL_MODELS_FETCH_HEADER = "x-9r-internal-models-fetch";
 export const LLM_KIND = "llm";
 
 export const MODEL_TYPE_TO_KIND = {
-  image: "image",
-  tts: "tts",
-  embedding: "embedding",
-  stt: "stt",
-  imageToText: "imageToText",
-  video: "video",
   systemone: "systemone",
 };
 
 function modelKind(model) {
   const k = model?.kind || model?.type;
-  if (!k) return LLM_KIND;
-  return MODEL_TYPE_TO_KIND[k] || LLM_KIND;
-}
-
-function inferKindFromUnknownModelId(modelId) {
-  const lower = String(modelId).toLowerCase();
-  if (/embed/.test(lower)) return "embedding";
-  if (/tts|speech|audio|voice/.test(lower)) return "tts";
-  if (/image|imagen|dall-?e|flux|sdxl|sd-|stable-diffusion/.test(lower)) return "image";
-  return LLM_KIND;
+  return k === "systemone" ? "systemone" : LLM_KIND;
 }
 
 async function fetchCompatibleModelIds(connection) {
@@ -315,13 +299,7 @@ function providerMatchesKinds(providerId, kindFilter, candidateModels) {
   if (kindFilter.some((k) => kinds.includes(k))) return true;
   const models = candidateModels
     || (PROVIDER_MODELS[PROVIDER_ID_TO_ALIAS[providerId] || providerId] || []);
-  return models.some((model) => {
-    const modelId = typeof model === "string" ? model : model.id;
-    if (!modelId) return false;
-    return kindFilter.includes(modelKind(model) === LLM_KIND
-      ? inferKindFromUnknownModelId(modelId)
-      : modelKind(model));
-  });
+  return models.some((model) => kindFilter.includes(modelKind(model)));
 }
 
 function comboMatchesKinds(combo, kindFilter) {
@@ -565,20 +543,13 @@ export async function buildModelsList(kindFilter, options = {}) {
         })
         .filter((modelId) => typeof modelId === "string" && modelId.trim() !== "");
 
-      const customModelKindById = new Map();
       const customModelIds = customModels
         .filter((m) => {
-          if (!m?.id) return false;
-          const kind = getModelKind(m) || LLM_KIND;
-          if (!kindFilter.includes(kind) && !(kind === "imageToText" && kindFilter.includes(LLM_KIND))) return false;
+          if (!m?.id || (getModelKind(m) || LLM_KIND) !== LLM_KIND) return false;
           const alias = m.providerAlias;
           return alias === staticAlias || alias === outputAlias || alias === providerId;
         })
-        .map((m) => {
-          const modelId = String(m.id).trim();
-          if (modelId) customModelKindById.set(modelId, getModelKind(m) || LLM_KIND);
-          return modelId;
-        })
+        .map((m) => String(m.id).trim())
         .filter((modelId) => modelId !== "");
 
       const aliasModelIds = Object.values(modelAliases || {})
@@ -607,11 +578,9 @@ export async function buildModelsList(kindFilter, options = {}) {
       const mergedModelIds = Array.from(new Set([...modelIds, ...customModelIds, ...aliasModelIds]));
 
       for (const modelId of mergedModelIds) {
-        const customKind = customModelKindById.get(modelId);
         const liveKind = liveModelKindById.get(modelId);
-        const kind = customKind || liveKind || staticModelKindById.get(modelId) || inferKindFromUnknownModelId(modelId);
-        const allowAsLlm = kind === "imageToText" && kindFilter.includes(LLM_KIND);
-        if (!kindFilter.includes(kind) && !allowAsLlm) continue;
+        const kind = liveKind || staticModelKindById.get(modelId) || LLM_KIND;
+        if (!kindFilter.includes(kind)) continue;
         if (isDisabled(outputAlias, modelId) || isDisabled(staticAlias, modelId) || isDisabled(providerId, modelId)) continue;
 
         const model = {
@@ -620,10 +589,9 @@ export async function buildModelsList(kindFilter, options = {}) {
           owned_by: outputAlias,
         };
         const caps = liveCapabilitiesById.get(modelId)
-          || capabilitiesFromServiceKind(customKind || liveKind)
           || (kind === LLM_KIND ? getCapabilitiesForModel(providerId, modelId, catalogProvider) : null);
         if (caps) model.capabilities = caps;
-        if (kind === LLM_KIND || allowAsLlm) {
+        if (kind === LLM_KIND) {
           let contextWindow = liveContextById.get(modelId) ?? caps?.contextWindow;
           let maxOutput = caps?.maxOutput;
           if (!Number.isFinite(contextWindow) || !Number.isFinite(maxOutput)) {

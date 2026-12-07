@@ -268,12 +268,11 @@ const PROVIDER_MODELS_CONFIG = {
   },
   kenari: {
     customResolver: async () => {
-      const cached = listKenariModels();
+      const cached = listKenariModels()?.filter((m) => !m.kind || m.kind === "llm");
       if (!cached?.length) return { models: getStaticProviderModels("kenari") };
       return {
         models: cached.map((m) => {
           const model = { id: m.id, name: m.name || m.id };
-          if (m.kind && m.kind !== "llm") return { ...model, kind: m.kind };
           const c = getCapabilitiesForModel("kenari", m.id);
           model.caps = {
             vision: c.vision,

@@ -23,18 +23,6 @@ export const DEFAULT_CAPABILITIES = {
   maxOutput: 64000,
 };
 
-const SERVICE_KIND_CAPABILITIES = {
-  imageToText: { vision: true },
-  image: { imageOutput: true },
-  stt: { audioInput: true },
-  tts: { audioOutput: true },
-  embedding: { tools: false },
-};
-
-export function capabilitiesFromServiceKind(kind) {
-  return SERVICE_KIND_CAPABILITIES[kind] || null;
-}
-
 export const MODEL_CAPABILITIES = {
   "claude-fable-5-1": { vision: true, reasoning: true, search: true, thinkingFormat: "claude-adaptive", thinkingCanDisable: false, contextWindow: 1000000, maxOutput: 128000 },
   "claude-fable-5-2": { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-adaptive", thinkingCanDisable: false, contextWindow: 1000000, maxOutput: 128000 },
@@ -413,6 +401,8 @@ export const PATTERN_CAPABILITIES = [
   { pattern: "*gemini*",        caps: { vision: true, search: true, contextWindow: 1048576 } },
   { pattern: "*gemma*",         caps: { vision: true, contextWindow: 128000 } },
   { pattern: "*nanobanana*",    caps: { vision: true, imageOutput: true } },
+
+  { pattern: "*subq-savant*",   caps: { vision: true, pdf: true, reasoning: true, thinkingFormat: "openai", thinkingEffortSupported: true, thinkingCanDisable: false, contextWindow: 4194304, maxOutput: 4194304 } },
 
   { pattern: "*gpt-6*",         caps: { vision: true, reasoning: true, search: true, thinkingFormat: "openai", contextWindow: 1050000, maxOutput: 128000 } },
 

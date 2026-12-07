@@ -264,7 +264,6 @@ export default function ProvidersPage() {
       ([key, info]) =>
         !info.hidden &&
         supportsServiceKind(info, "llm") &&
-        !supportsServiceKind(info, "systemone") &&
         matchSearch(info.name) &&
         matchStatus(getProviderStats(key, "apikey"), info.noAuth),
     )

@@ -38,12 +38,6 @@ function cacheKey(credentials, endpoint) {
     .digest("hex");
 }
 
-function toModelKind(inputModalities) {
-  return Array.isArray(inputModalities) && inputModalities.includes("image")
-    ? "imageToText"
-    : "llm";
-}
-
 export function normalizeKimchiModel(item) {
   if (!item || typeof item !== "object") return null;
   const id = item.slug || item.id || item.model || item.name;
@@ -57,7 +51,6 @@ export function normalizeKimchiModel(item) {
   const maxOutputTokens = Number(limits.max_output_tokens || item.maxOutputTokens || item.max_output_tokens) || undefined;
   const upstreamProvider = typeof item.provider === "string" ? item.provider : "";
   const reasoning = item.reasoning === true;
-  const kind = toModelKind(inputModalities);
 
   const model = {
     ...item,
@@ -67,8 +60,6 @@ export function normalizeKimchiModel(item) {
     upstreamProvider,
     reasoning,
     inputModalities,
-    kind,
-    type: kind,
     capabilities: {
       vision: inputModalities.includes("image"),
       reasoning,

@@ -102,6 +102,25 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
     type: "llm",
   });
 
+  const setDisabled = async (modelId, disabled) => {
+    const alias = encodeURIComponent(providerStorageAlias);
+    const res = disabled
+      ? await fetch("/api/models/disabled", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ providerAlias: providerStorageAlias, ids: [modelId] }),
+        })
+      : await fetch(`/api/models/disabled?providerAlias=${alias}&id=${encodeURIComponent(modelId)}`, { method: "DELETE" });
+    if (!res.ok) throw new Error(disabled ? "Model was removed but could not be disabled" : "Model was added but could not be enabled");
+    return true;
+  };
+
+  const handleRemove = async (row) => {
+    if (row.source === "custom") await onDeleteCustomModel(row.id);
+    else await onDeleteAlias(row.alias);
+    await setDisabled(row.id, true).catch((error) => alert(error.message));
+  };
+
   const handleAdd = async () => {
     if (!newModel.trim() || adding) return;
     const modelId = newModel.trim();
@@ -113,6 +132,7 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
     setAdding(true);
     try {
       await onAddCustomModel(modelId);
+      await setDisabled(modelId, false).catch((error) => alert(error.message));
       setNewModel("");
     } catch (error) {
       console.log("Error adding model:", error);
@@ -145,6 +165,7 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
         if (!modelId) continue;
         if (allModels.some((entry) => entry.id === modelId)) continue;
         await onAddCustomModel(modelId);
+        await setDisabled(modelId, false).catch((error) => alert(error.message));
         importedCount += 1;
       }
       if (importedCount === 0) {
@@ -201,7 +222,7 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
               fullModel={`${providerDisplayAlias}/${id}`}
               copied={copied}
               onCopy={onCopy}
-              onDeleteAlias={() => source === "custom" ? onDeleteCustomModel(id) : onDeleteAlias(alias)}
+              onDeleteAlias={() => handleRemove({ id, alias, source })}
               onTest={connections.length > 0 ? () => handleTestModel(id) : undefined}
               testStatus={modelTestResults[id]}
               isTesting={testingModelId === id}

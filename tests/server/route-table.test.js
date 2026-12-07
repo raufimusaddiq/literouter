@@ -42,7 +42,6 @@ describe("route table", () => {
     expect(sourceOf("/v1/chat/completions")).toEqual(["api/v1/chat/completions"]);
     expect(sourceOf("/v1/v1/chat/completions")).toEqual(["api/v1/chat/completions"]);
     expect(sourceOf("/v1beta/models")).toEqual(["api/v1beta/models"]);
-    expect(sourceOf("/v1/models/:kind")).toEqual(["api/v1/models/[kind]"]);
     expect(sourceOf("/v1/models/*")).toEqual(["api/v1/models/[...model]"]);
     expect(sourceOf("/v1")).toEqual(["api/v1"]);
     expect(sourceOf("/v1/v1")).toEqual(["api/v1"]);
@@ -62,7 +61,6 @@ describe("route table", () => {
     const paths = routeTable.map((e) => e.path);
     expect(new Set(paths).size).toBe(paths.length);
     expect(find("/api/v1/models/info")[0].source).toBe("api/v1/models/info");
-    expect(find("/api/v1/models/:kind")[0].source).toBe("api/v1/models/[kind]");
     expect(find("/api/v1/models/*")[0].source).toBe("api/v1/models/[...model]");
   });
 
