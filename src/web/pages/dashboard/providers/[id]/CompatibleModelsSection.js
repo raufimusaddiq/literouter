@@ -111,13 +111,14 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
           body: JSON.stringify({ providerAlias: providerStorageAlias, ids: [modelId] }),
         })
       : await fetch(`/api/models/disabled?providerAlias=${alias}&id=${encodeURIComponent(modelId)}`, { method: "DELETE" });
-    return res.ok;
+    if (!res.ok) throw new Error(disabled ? "Model was removed but could not be disabled" : "Model was added but could not be enabled");
+    return true;
   };
 
   const handleRemove = async (row) => {
     if (row.source === "custom") await onDeleteCustomModel(row.id);
     else await onDeleteAlias(row.alias);
-    await setDisabled(row.id, true).catch(() => {});
+    await setDisabled(row.id, true).catch((error) => alert(error.message));
   };
 
   const handleAdd = async () => {
@@ -131,7 +132,7 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
     setAdding(true);
     try {
       await onAddCustomModel(modelId);
-      await setDisabled(modelId, false).catch(() => {});
+      await setDisabled(modelId, false).catch((error) => alert(error.message));
       setNewModel("");
     } catch (error) {
       console.log("Error adding model:", error);
@@ -164,7 +165,7 @@ export default function CompatibleModelsSection({ providerStorageAlias, provider
         if (!modelId) continue;
         if (allModels.some((entry) => entry.id === modelId)) continue;
         await onAddCustomModel(modelId);
-        await setDisabled(modelId, false).catch(() => {});
+        await setDisabled(modelId, false).catch((error) => alert(error.message));
         importedCount += 1;
       }
       if (importedCount === 0) {

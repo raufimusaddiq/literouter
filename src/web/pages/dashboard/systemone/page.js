@@ -28,6 +28,10 @@ import {
 const STORAGE_KEY = "literouter.systemone.lab";
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 
+function getSystemOneModels(providerId) {
+  return getModelsByProviderId(providerId).filter((model) => (model.kind || model.type) === "systemone");
+}
+
 function getSystemOneProviders() {
   return Object.values(APIKEY_PROVIDERS)
     .filter((provider) => supportsServiceKind(provider, "systemone"))
@@ -55,8 +59,8 @@ export default function SystemOnePage() {
   const providers = getSystemOneProviders();
   const [providerId, setProviderId] = useState(providers[0]?.id || "");
   const provider = providers.find((entry) => entry.id === providerId) || providers[0];
-  const models = getModelsByProviderId(provider?.id || "");
-  const [model, setModel] = useState(providers[0] ? getModelsByProviderId(providers[0].id)[0]?.id || "" : "");
+  const models = getSystemOneModels(provider?.id || "");
+  const [model, setModel] = useState(getSystemOneModels(providers[0]?.id || "")[0]?.id || "");
   const selectedModel = models.some((entry) => entry.id === model) ? model : models[0]?.id || "";
   const [form, setForm] = useState(blankForm);
   const [advancedOpen, setAdvancedOpen] = useState(false);
