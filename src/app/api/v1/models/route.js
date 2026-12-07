@@ -22,7 +22,6 @@ import { resolveGrokCliModels } from "open-sse/services/grokCliModels.js";
 import { resolveCursorModels } from "open-sse/services/cursorModels.js";
 import { resolveZedModels } from "open-sse/shared/zedAuth.js";
 import { resolveCommandCodeModels } from "open-sse/services/commandcodeModels.js";
-import { resolveOpencodeFreeModels } from "open-sse/services/opencodeFreeModels.js";
 import { getModelsByProviderId } from "open-sse/config/providerModels.js";
 import { noteUntrackedModel } from "open-sse/providers/trackingGaps.js";
 import { isClaudeOAuthConnection } from "@/lib/claudeAgent/install.js";
@@ -80,13 +79,6 @@ function makeComboSeatResolver(nestedComboModels) {
 }
 
 const LIVE_MODEL_RESOLVERS = {
-  opencode: async (_conn, { skipDynamicFetch } = {}) => {
-    if (skipDynamicFetch) return null;
-    const live = await resolveOpencodeFreeModels();
-    if (!live?.models?.length) return null;
-    const liveIds = new Set(live.models.map((m) => m.id));
-    return { models: [...live.models, ...getModelsByProviderId("opencode").filter((m) => !liveIds.has(m.id))] };
-  },
   kiro: async (conn) => {
     const result = await resolveKiroModels({
       accessToken: conn.accessToken,
