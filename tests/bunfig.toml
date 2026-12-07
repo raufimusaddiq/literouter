@@ -1,3 +1,4 @@
 [test]
 root = "."
+preload = ["./helpers/require-parallel.js"]
 pathIgnorePatterns = ["**/*.live.test.js", "**/node_modules/**", "**/.claude/**", "**/dist/**"]
