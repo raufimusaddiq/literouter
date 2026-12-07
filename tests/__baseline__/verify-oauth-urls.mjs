@@ -60,4 +60,5 @@ if (a === b) {
 console.error("❌ OAuth URL mismatch:");
 console.error("baseline:", a);
 console.error("current :", b);
+console.error("Re-snapshot with: bun tests/__baseline__/verify-oauth-urls.mjs --snapshot");
 process.exit(1);

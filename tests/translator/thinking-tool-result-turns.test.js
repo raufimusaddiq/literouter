@@ -1,5 +1,4 @@
 import { describe, expect, it } from "bun:test";
-import "./registerAll.js";
 import { translateRequest } from "../../open-sse/translator/index.js";
 import { FORMATS } from "../../open-sse/translator/formats.js";
 

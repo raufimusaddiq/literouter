@@ -1,6 +1,5 @@
 import { describe, it, expect } from "bun:test";
 import { KiroExecutor } from "../../open-sse/executors/kiro.js";
-import "../translator/registerAll.js";
 
 function createMockFrame(eventType, payloadObj) {
   const payloadStr = JSON.stringify(payloadObj);
