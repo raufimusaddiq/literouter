@@ -1,5 +1,4 @@
 import { describe, it, expect } from "bun:test";
-import "./registerAll.js";
 import { translateRequest } from "../../open-sse/translator/index.js";
 import { FORMATS } from "../../open-sse/translator/formats.js";
 import { CURSOR_IMAGE_PLACEHOLDER } from "../../open-sse/translator/request/openai-to-cursor.js";

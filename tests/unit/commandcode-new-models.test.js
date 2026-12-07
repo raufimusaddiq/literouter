@@ -6,7 +6,6 @@ import { getPricingForModel } from "../../open-sse/providers/pricing.js";
 import { parseModel } from "../../open-sse/services/model.js";
 import { FORMATS } from "../../open-sse/translator/formats.js";
 import { translateRequest } from "../../open-sse/translator/index.js";
-import "../translator/registerAll.js";
 
 const GEMINI_4_CARBON = "google/gemini-4-carbon";
 const CLAUDE_FABLE_5_2 = "claude-fable-5-2";

@@ -17,8 +17,10 @@ const REGISTRY_URL = `https://registry.npmjs.org/${CLAUDE_AGENT_PACKAGE}`;
 const LATEST_CACHE_MS = 6 * 60 * 60 * 1000;
 const LATEST_FAILURE_CACHE_MS = 15 * 60 * 1000;
 const LATEST_TIMEOUT_MS = 10 * 1000;
+const INSTALL_RETRY_COOLDOWN_MS = 60 * 1000;
 
 let installInFlight = null;
+let lastInstallFailure = 0;
 
 function ensureDir() {
   if (!fs.existsSync(CLAUDE_AGENT_DIR)) fs.mkdirSync(CLAUDE_AGENT_DIR, { recursive: true });
@@ -154,6 +156,10 @@ export function installClaudeAgent({ version, force = false } = {}) {
       saveChosenVersion(target);
       return info;
     })
+    .catch((err) => {
+      lastInstallFailure = Date.now();
+      throw err;
+    })
     .finally(() => { installInFlight = null; installInfoCache = null; });
   return installInFlight;
 }
@@ -214,6 +220,7 @@ export function isClaudeSetupTokenConnection(conn) {
 
 export function ensureClaudeAgentInstalled() {
   if (isInstallCurrent()) return Promise.resolve(null);
+  if (Date.now() - lastInstallFailure < INSTALL_RETRY_COOLDOWN_MS) return Promise.resolve(null);
   return installClaudeAgent().catch((err) => {
     console.error("[claude-agent] install failed:", err.message);
     return null;
@@ -225,6 +232,10 @@ export async function ensureClaudeAgentInstalledForConnections() {
   const connections = await getProviderConnections({}, { clone: false });
   if (!connections.some(isClaudeOAuthConnection)) return;
   return ensureClaudeAgentInstalled();
+}
+
+export function resetInstallState() {
+  lastInstallFailure = 0;
 }
 
 export function getInstallLogTail(maxLines = INSTALL_LOG_TAIL_LINES) {

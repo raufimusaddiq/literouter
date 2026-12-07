@@ -47,11 +47,28 @@ if (JSON.stringify(baseline) === JSON.stringify(current)) {
   console.log(`✅ Alias resolution byte-for-byte equal (${ALIAS_TOKENS.length} tokens).`);
   process.exit(0);
 }
+function asKeyMap(value) {
+  if (Array.isArray(value)) return Object.fromEntries(value.map((entry) => [entry, true]));
+  return value;
+}
+
+function reportKeys(label, before, after) {
+  const beforeKeys = new Set(Object.keys(before));
+  const afterKeys = new Set(Object.keys(after));
+  for (const key of afterKeys) {
+    if (!beforeKeys.has(key)) console.error(`+ ${label} ${key}`);
+  }
+  for (const key of beforeKeys) {
+    if (!afterKeys.has(key)) console.error(`- ${label} ${key}`);
+  }
+}
+
 for (const a of ALIAS_TOKENS) {
   if (baseline.aliasToId[a] !== current.aliasToId[a]) {
     console.error(`~ alias ${a}: ${baseline.aliasToId[a]} -> ${current.aliasToId[a]}`);
   }
 }
-if (JSON.stringify(baseline.idToAlias) !== JSON.stringify(current.idToAlias)) console.error("~ idToAlias changed");
-if (JSON.stringify(baseline.modelKeys) !== JSON.stringify(current.modelKeys)) console.error("~ modelKeys changed");
+reportKeys("idToAlias", baseline.idToAlias, current.idToAlias);
+reportKeys("modelKeys", asKeyMap(baseline.modelKeys), asKeyMap(current.modelKeys));
+console.error("Re-snapshot with: bun tests/__baseline__/verify-alias.mjs --snapshot");
 process.exit(1);

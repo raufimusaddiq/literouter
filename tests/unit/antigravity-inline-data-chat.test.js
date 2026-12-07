@@ -1,6 +1,5 @@
 import { describe, expect, it } from "bun:test";
 import { vi } from "#test/vi";
-import "../translator/registerAll.js";
 
 const { executeMock } = vi.hoisted(() => ({ executeMock: vi.fn() }));
 

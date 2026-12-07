@@ -225,7 +225,7 @@ const SCENARIOS = ["basic", "multimodal", "tools", "reasoning"];
 
 function targetProviders() {
   try {
-    const Database = require("better-sqlite3");
+    const { Database } = require("bun:sqlite");
     const os = require("os");
     const path = require("path");
     const dbPath = process.env.DATA_DIR

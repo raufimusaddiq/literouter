@@ -7,7 +7,6 @@ import {
 import { extractReasoningText } from "../../open-sse/translator/concerns/reasoning.js";
 import { translateRequest } from "../../open-sse/translator/index.js";
 import { FORMATS } from "../../open-sse/translator/formats.js";
-import "./registerAll.js";
 
 const apply = (targetFormat, model, body, provider) => {
   const b = JSON.parse(JSON.stringify(body));
