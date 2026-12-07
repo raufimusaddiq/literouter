@@ -1255,5 +1255,39 @@
         }
       }
     ]
+  },
+  "subq": {
+    "baseUrl": "https://api.subq.ai/v1/chat/completions",
+    "validateUrl": "https://api.subq.ai/v1/models",
+    "thinkingFormat": "openai",
+    "auth": {
+      "combined": true,
+      "header": "Authorization",
+      "scheme": "bearer"
+    },
+    "format": "openai",
+    "transports": [
+      {
+        "format": "openai",
+        "baseUrl": "https://api.subq.ai/v1/chat/completions",
+        "auth": {
+          "combined": true,
+          "header": "Authorization",
+          "scheme": "bearer"
+        }
+      },
+      {
+        "format": "openai-responses",
+        "baseUrl": "https://api.subq.ai/v1/responses",
+        "auth": {
+          "combined": true,
+          "header": "Authorization",
+          "scheme": "bearer"
+        }
+      }
+    ],
+    "systemOneTransport": {
+      "baseUrl": "https://api.subq.ai/v1/systemone"
+    }
   }
 }

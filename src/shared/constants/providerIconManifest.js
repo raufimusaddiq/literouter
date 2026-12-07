@@ -124,6 +124,7 @@ export const PROVIDER_ICON_IDS = new Set([
   "serper",
   "siliconflow",
   "stability-ai",
+  "subq",
   "synthetic",
   "tavily",
   "tencent",

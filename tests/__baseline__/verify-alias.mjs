@@ -23,6 +23,7 @@ const ALIAS_TOKENS = [
   "dv","devin","devin-cli","morph","morphllm","typesafe",
   "syn","synthetic","synthetic-new","sensenova-intl",
   "odg","opendesign","opendesign-go","dr","relay","deeprelay",
+  "subq","subquadratic",
 ];
 
 const sortedIdToAlias = Object.fromEntries(
