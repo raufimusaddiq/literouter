@@ -410,6 +410,18 @@ export const PROVIDER_PRICING = {
     "z-ai/glm-5.2": { input: 1.4, output: 4.4, cached: 0.26, reasoning: 4.4 },
     "z-ai/glm-5.3-free": { input: 0, output: 0, cached: 0, reasoning: 0 },
   },
+  openkodo: {
+    "deepseek-v4.1-flash-1017": { input: 0.15,  output: 0.60,  cached: 0.003, reasoning: 0.60 },
+    "deepseek-v4.1-flash-economy": { input: 0.15,  output: 0.60,  cached: 0.003, reasoning: 0.60 },
+    "deepseek-v4-pro-0813": { input: 0.66,  output: 1.98,  cached: 0.022, reasoning: 1.98 },
+    "glm-5.3": { input: 1.40,  output: 4.40,  cached: 0.26,  reasoning: 4.40 },
+    "glm-5.3-flash": { input: 0.15,  output: 0.50,  cached: 0.03,  reasoning: 0.50 },
+    "glm-5.3-flashx": { input: 0.37,  output: 1.25,  cached: 0.075, reasoning: 1.25 },
+    "MiniMax-M4": { input: 0.80,  output: 3.10,  cached: 0.05,  reasoning: 3.10 },
+    "hy4": { input: 0.834,  output: 2.50,  cached: 0.042, reasoning: 2.50 },
+    "hy4-flash": { input: 0.07,  output: 0.281, cached: 0.003, reasoning: 0.281 },
+    "claude-haiku-5-5": { input: 0.10,  output: 0.50,  cached: 0.01,  reasoning: 0.50 },
+  },
 };
 
 const BACKFILL_PRICING = {
