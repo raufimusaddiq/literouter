@@ -147,14 +147,6 @@ describe("peer header trust", () => {
 });
 
 describe("login limiter client IP", () => {
-  beforeEach(() => {
-    delete process.env.TRUST_PROXY;
-  });
-
-  afterEach(() => {
-    delete process.env.TRUST_PROXY;
-  });
-
   it("buckets spoofed peer IPs together so lockout cannot be rotated away", () => {
     const first = getClientIp(request("/api/auth/login", { "x-9r-real-ip": "1.1.1.1" }));
     const second = getClientIp(request("/api/auth/login", { "x-9r-real-ip": "2.2.2.2" }));
@@ -169,11 +161,9 @@ describe("login limiter client IP", () => {
     expect(ip).toBe("203.0.113.9");
   });
 
-  it("still honours TRUST_PROXY for operators fronting 9router with a reverse proxy", () => {
-    process.env.TRUST_PROXY = "true";
-
+  it("ignores X-Forwarded-For when no socket context exists", () => {
     const ip = getClientIp(request("/api/auth/login", { "x-forwarded-for": "198.51.100.7, 10.0.0.1" }));
 
-    expect(ip).toBe("10.0.0.1");
+    expect(ip).toBe("unknown");
   });
 });
