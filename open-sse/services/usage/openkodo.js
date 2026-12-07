@@ -9,7 +9,7 @@ function quotaWindow(used, total, resetAt) {
   return {
     used: u,
     total: t,
-    remainingPercentage: t > 0 ? Math.round(((t - u) / t) * 100) : 0,
+    remainingPercentage: t > 0 ? Math.max(0, Math.round(((t - u) / t) * 100)) : 0,
     resetAt: parseResetTime(resetAt),
   };
 }
@@ -42,8 +42,7 @@ export async function getOpenKodoUsage(apiKey = null, proxyOptions = null) {
     if (!data?.plan) return { message: "OpenKodo connected. No plan data returned." };
 
     const included = toFiniteNumber(data.credits_included_micros);
-    const remaining = toFiniteNumber(data.credits_remaining_micros);
-    const planUsed = included > 0 ? included - remaining : toFiniteNumber((data.plan_used_pct / 100) * included);
+    const planUsed = Math.max(0, included - toFiniteNumber(data.credits_remaining_micros));
 
     return {
       plan: typeof data.plan === "string" ? data.plan : "OpenKodo",
