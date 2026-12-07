@@ -35,6 +35,7 @@ for (const id of allIds) {
 if (diffs.length) {
   console.error(`❌ PROVIDERS mismatch (${diffs.length} field diffs):`);
   for (const d of diffs) console.error("  " + d);
+  console.error("Re-snapshot with: bun tests/__baseline__/snapshot-providers.mjs");
   process.exit(1);
 }
 console.log(`✅ PROVIDERS byte-for-byte equal (${Object.keys(current).length} providers).`);

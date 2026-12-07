@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from "bun:test";
+import { describe, it, expect, beforeEach } from "bun:test";
 import { vi } from "#test/vi";
 
 let limiter;
@@ -16,11 +16,6 @@ beforeEach(async () => {
   limiter = await import("../../src/lib/auth/loginLimiter.js");
   ({ setRequestContext } = await import("../../src/server/context.js"));
   ({ buildRequestContext } = await import("../../src/server/trust.js"));
-  delete process.env.TRUST_PROXY;
-});
-
-afterEach(() => {
-  delete process.env.TRUST_PROXY;
 });
 
 describe("login limiter reservations", () => {
@@ -57,11 +52,9 @@ describe("login limiter client IP", () => {
   });
 });
 
-describe("TRUST_PROXY client ip", () => {
-  it("uses X-Real-IP, else the rightmost XFF hop, never the client-controlled leftmost", () => {
-    process.env.TRUST_PROXY = "true";
-    expect(limiter.getClientIp(request({ "x-forwarded-for": "6.6.6.6, 203.0.113.9" }))).toBe("203.0.113.9");
-    expect(limiter.getClientIp(request({ "x-forwarded-for": "6.6.6.6", "x-real-ip": "198.51.100.4" }))).toBe("198.51.100.4");
-    expect(limiter.getClientIp(request({}))).toBe("unknown");
+describe("proxy header client ip", () => {
+  it("ignores X-Real-IP and X-Forwarded-For when no socket context exists", () => {
+    expect(limiter.getClientIp(request({ "x-forwarded-for": "6.6.6.6, 203.0.113.9" }))).toBe("unknown");
+    expect(limiter.getClientIp(request({ "x-real-ip": "198.51.100.4" }))).toBe("unknown");
   });
 });

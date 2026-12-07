@@ -45,15 +45,7 @@ export function recordSuccess(ip) {
 }
 
 export function getClientIp(request) {
-  const contextIp = getRequestContext(request).clientIp;
-  if (contextIp) return contextIp;
-  if (process.env.TRUST_PROXY === "true") {
-    const realIp = (request.headers.get("x-real-ip") || "").trim();
-    if (realIp) return realIp;
-    const hops = (request.headers.get("x-forwarded-for") || "").split(",").map((h) => h.trim()).filter(Boolean);
-    if (hops.length) return hops[hops.length - 1];
-  }
-  return "unknown";
+  return getRequestContext(request).clientIp || "unknown";
 }
 
 export function beginAttempt(ip) {

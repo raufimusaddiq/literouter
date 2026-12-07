@@ -6,7 +6,7 @@ import { SERVER_ENV, cliToken } from "./server-config.js";
 import { startMockUpstream } from "./mock-upstream.js";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const strippedEnv = ["TRUST_LOOPBACK_AS_LOCAL", "TRUST_PROXY", "REQUIRE_API_KEY", "MINIMAL_PROFILE", "AUTH_COOKIE_SECURE", "API_KEY_FAIL_LIMIT"];
+const strippedEnv = ["TRUST_LOOPBACK_AS_LOCAL", "REQUIRE_API_KEY", "MINIMAL_PROFILE", "AUTH_COOKIE_SECURE", "API_KEY_FAIL_LIMIT"];
 
 function freePort() {
   const probe = Bun.serve({ port: 0, fetch: () => new Response("") });
