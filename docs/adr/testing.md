@@ -8,3 +8,4 @@
 - **`toMatchObject` with `expect.any` mutates the received object.** Where: `tests/helpers/vi.js`
 - **`it.each` placeholders are Bun's**: `%s` strings, `%d`/`%i`/`%f` numbers, `%o` a literal `O`. Where: `tests/helpers/vi.js`
 - **A test that needs the real module after a mock goes last**, because there is no `doUnmock`. Where: `tests/helpers/vi.js`
+- **A confirmed but unfixed bug is an `it.fails` case**: it passes while the bug exists and turns red once it is fixed, which is the signal to switch it to a plain `it`. Where: `tests/translator/bugs-openai-bridge.test.js`
