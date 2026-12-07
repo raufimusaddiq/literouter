@@ -1,6 +1,5 @@
 import { json } from "@/server/http.js";
 import { getPricing, updatePricing, resetPricing, resetAllPricing } from "@/lib/localDb.js";
-import { getDefaultPricing } from "open-sse/providers/pricing.js";
 
 export async function GET() {
   try {
@@ -96,15 +95,3 @@ export async function DELETE(request) {
   }
 }
 
-export async function GET_DEFAULTS() {
-  try {
-    const defaultPricing = getDefaultPricing();
-    return json(defaultPricing);
-  } catch (error) {
-    console.error("Error fetching default pricing:", error);
-    return json(
-      { error: "Failed to fetch default pricing" },
-      { status: 500 }
-    );
-  }
-}

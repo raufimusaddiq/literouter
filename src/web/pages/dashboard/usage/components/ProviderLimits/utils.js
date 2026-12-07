@@ -145,10 +145,6 @@ export function getConnectionsEmptyMessage(totals, providerFilter, accountFilter
   };
 }
 
-export function getPageSizeLabel(pageSize, isCustomPageSize) {
-  return isCustomPageSize ? `Custom: ${pageSize} / page` : `${pageSize} / page`;
-}
-
 export function getConnectionsPaginationSummary(pagination) {
   const { start, end } = getConnectionsPageRange(pagination);
   return `Showing ${start}-${end} of ${pagination.total}`;

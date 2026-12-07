@@ -55,7 +55,7 @@ export async function getKeyAccessContext(request) {
 const ALLOW_SETS_TTL_MS = 5000;
 const allowSetsCache = new Map();
 
-export function clearAllowSetsCache() { allowSetsCache.clear(); }
+
 
 async function getAllowSets(ctx) {
   if (ctx._sets) return ctx._sets;
