@@ -86,6 +86,11 @@ function isHeavyAgentModel(model = "") {
   return /^claude-(opus|sonnet)/.test(canonicalModel(model));
 }
 
+function shouldSampleCacheDiagnosis() {
+  const rate = Number(process.env.CACHE_DIAGNOSIS_SAMPLE_RATE ?? "0.05");
+  return Number.isFinite(rate) && rate > 0 && Math.random() < rate;
+}
+
 function shouldDropRedactThinking(body) {
   const display = body?.thinking?.display;
   return display === "summarized" || display === "updates";
@@ -247,6 +252,7 @@ export function applyClaudeRequestHeaders(headers, provider, model, body, creden
     clientBeta,
     rawHeaders: credentials?.rawHeaders,
     firstParty: provider === "claude",
+    diagnostics: officialAnthropic && shouldSampleCacheDiagnosis(),
   });
 }
 
@@ -338,7 +344,7 @@ export function selectClaudeBeta(model = "", body = null, options = {}) {
   if (requested.includes(ANTHROPIC_BETA_PROMPT_CACHING_EVICT) || body?.evict_on_complete) {
     addFlag(flags, ANTHROPIC_BETA_PROMPT_CACHING_EVICT);
   }
-  if (requested.includes(ANTHROPIC_BETA_CACHE_DIAGNOSIS) || body?.diagnostics) {
+  if (requested.includes(ANTHROPIC_BETA_CACHE_DIAGNOSIS) || body?.diagnostics || options.diagnostics) {
     addFlag(flags, ANTHROPIC_BETA_CACHE_DIAGNOSIS);
   }
 

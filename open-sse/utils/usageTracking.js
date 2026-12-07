@@ -92,6 +92,9 @@ export function normalizeUsage(usage) {
   if (usage?.completion_tokens_details && typeof usage.completion_tokens_details === "object") {
     normalized.completion_tokens_details = usage.completion_tokens_details;
   }
+  if (usage?.cache_diagnostics && typeof usage.cache_diagnostics === "object") {
+    normalized.cache_diagnostics = usage.cache_diagnostics;
+  }
 
   if (Object.keys(normalized).length === 0) return null;
   return normalized;
@@ -157,7 +160,8 @@ export function extractUsage(chunk) {
       completion_tokens: u.output_tokens || 0,
       cache_read_input_tokens: u.cache_read_input_tokens,
       cache_creation_input_tokens: u.cache_creation_input_tokens,
-      cache_creation_1h_input_tokens: u.cache_creation?.ephemeral_1h_input_tokens
+      cache_creation_1h_input_tokens: u.cache_creation?.ephemeral_1h_input_tokens,
+      cache_diagnostics: u.cache_diagnostics
     });
   }
 
@@ -167,7 +171,8 @@ export function extractUsage(chunk) {
       completion_tokens: chunk.usage.output_tokens || 0,
       cache_read_input_tokens: chunk.usage.cache_read_input_tokens,
       cache_creation_input_tokens: chunk.usage.cache_creation_input_tokens,
-      cache_creation_1h_input_tokens: chunk.usage.cache_creation?.ephemeral_1h_input_tokens
+      cache_creation_1h_input_tokens: chunk.usage.cache_creation?.ephemeral_1h_input_tokens,
+      cache_diagnostics: chunk.usage.cache_diagnostics
     });
   }
 
@@ -284,6 +289,10 @@ export function estimateUsage(body, contentLength, targetFormat = FORMATS.OPENAI
 export function logUsageDebug(provider, usage, model = null, connectionId = null, apiKey = null) {
   if (!usage || typeof usage !== "object") return;
 
+  if (usage.cache_diagnostics) {
+    console.log(`[${getTimeString()}] [cache-diagnosis] ${provider || "unknown"} | ${JSON.stringify(usage.cache_diagnostics)}`);
+  }
+
   if (!DEBUG_USAGE) return;
 
   const p = provider?.toUpperCase() || "UNKNOWN";
@@ -306,6 +315,8 @@ export function logUsageDebug(provider, usage, model = null, connectionId = null
 
   const reasoning = usage.reasoning_tokens;
   if (reasoning) msg += ` | reasoning=${reasoning}`;
+
+  if (usage.cache_diagnostics) msg += ` | cache_diagnostics=${JSON.stringify(usage.cache_diagnostics)}`;
 
   console.log(msg);
 }

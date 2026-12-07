@@ -131,14 +131,13 @@ Respond ONLY with the JSON object, no other text.`);
 
   const claudeCodePrompt = provider === "claude" ? [{ type: CLAUDE_BLOCK.TEXT, text: CLAUDE_SYSTEM_PROMPT }] : [];
 
-  if (systemParts.length > 0) {
-    const systemText = systemParts.join("\n");
-    result.system = [
-      ...claudeCodePrompt,
-      { type: CLAUDE_BLOCK.TEXT, text: systemText, cache_control: { type: "ephemeral", ttl: "1h" } }
-    ];
-  } else if (claudeCodePrompt.length > 0) {
-    result.system = claudeCodePrompt;
+  const systemBlocks = systemParts.length > 0
+    ? [...claudeCodePrompt, { type: CLAUDE_BLOCK.TEXT, text: systemParts.join("\n") }]
+    : [...claudeCodePrompt];
+  if (systemBlocks.length > 0) {
+    systemBlocks[0].cache_control = { type: "ephemeral", ttl: "1h" };
+    systemBlocks[systemBlocks.length - 1].cache_control = { type: "ephemeral", ttl: "1h" };
+    result.system = systemBlocks;
   }
 
   if (body.tools && Array.isArray(body.tools)) {

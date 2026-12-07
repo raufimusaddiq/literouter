@@ -485,7 +485,30 @@ function getLiveHistoryAggregate(db, period, cutoff) {
   return rows;
 }
 
-export function _resetLiveStatsCache() { liveAggCache.clear(); }
+const cacheTotalsCache = new Map();
+
+function cacheRatio(read, create) {
+  const total = read + create;
+  return total > 0 ? read / total : null;
+}
+
+function getLiveCacheTotals(db, period, cutoff) {
+  const hit = cacheTotalsCache.get(period);
+  const now = Date.now();
+  if (hit && hit.dbRef === db && now - hit.at < LIVE_STATS_TTL_MS && hit.cutoff === cutoff) return hit.totals;
+  const row = db.get(
+    `SELECT
+       COALESCE(SUM(CASE WHEN json_valid(tokens) THEN COALESCE(NULLIF(json_extract(tokens,'$.cache_read_input_tokens'),0), json_extract(tokens,'$.cached_tokens'), 0) ELSE 0 END), 0) AS readTokens,
+       COALESCE(SUM(CASE WHEN json_valid(tokens) THEN COALESCE(NULLIF(json_extract(tokens,'$.cache_creation_input_tokens'),0), json_extract(tokens,'$.prompt_tokens_details.cache_creation_tokens'), 0) ELSE 0 END), 0) AS createTokens
+     FROM usageHistory WHERE timestamp >= ?`,
+    [cutoff]
+  );
+  const totals = { readTokens: row?.readTokens || 0, createTokens: row?.createTokens || 0 };
+  cacheTotalsCache.set(period, { at: now, dbRef: db, cutoff, totals });
+  return totals;
+}
+
+export function _resetLiveStatsCache() { liveAggCache.clear(); cacheTotalsCache.clear(); }
 
 export async function getUsageStats(period = "all") {
   const db = await getAdapter();
@@ -593,6 +616,8 @@ export async function getUsageStats(period = "all") {
     const maxDays = periodDays[period] || null;
     const dayRows = loadDaysInRange(db, maxDays);
     const dayFallback = {};
+    let measuredRead = 0;
+    let measuredCreate = 0;
 
     for (const dr of dayRows) {
       const { dateKey, day } = dr;
@@ -600,6 +625,10 @@ export async function getUsageStats(period = "all") {
       stats.totalCompletionTokens += day.completionTokens || 0;
       stats.totalCachedTokens += day.cachedTokens || 0;
       stats.totalCost += day.cost || 0;
+      if (typeof day.cacheCreationTokens === "number") {
+        measuredRead += day.cachedTokens || 0;
+        measuredCreate += day.cacheCreationTokens;
+      }
 
       for (const [prov, p] of Object.entries(day.byProvider || {})) {
         if (!stats.byProvider[prov]) stats.byProvider[prov] = { requests: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, cost: 0 };
@@ -721,6 +750,10 @@ export async function getUsageStats(period = "all") {
         if (entry && entry.lastUsed == null) entry.lastUsed = dayKeyToFallbackTs(dk);
       }
     }
+
+    stats.totalCacheReadTokens = measuredRead;
+    stats.totalCacheCreationTokens = measuredCreate;
+    stats.cacheEfficiency = cacheRatio(measuredRead, measuredCreate);
   } else {
     let cutoff;
     if (period === "today") {
@@ -806,9 +839,15 @@ export async function getUsageStats(period = "all") {
       epe.requests += n; epe.promptTokens += promptTokens; epe.completionTokens += completionTokens; epe.cachedTokens += cachedTokens; epe.cost += entryCost;
       if (isLaterTs(r.lastTs, epe.lastUsed)) epe.lastUsed = r.lastTs;
     }
+
+    const cacheTotals = getLiveCacheTotals(db, period, cutoff);
+    stats.totalCacheReadTokens = cacheTotals.readTokens;
+    stats.totalCacheCreationTokens = cacheTotals.createTokens;
+    stats.cacheEfficiency = cacheRatio(cacheTotals.readTokens, cacheTotals.createTokens);
   }
 
   stats.totalRequests = Object.values(stats.byProvider).reduce((sum, p) => sum + (p.requests || 0), 0);
+
   return stats;
 }
 
