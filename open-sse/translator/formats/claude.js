@@ -340,6 +340,17 @@ export function anchorClaudeCache(body) {
     });
   }
 
+  const hasClientMessageBreak = Array.isArray(body.messages) && body.messages.some((msg) =>
+    Array.isArray(msg?.content)
+      ? msg.content.some((block) => block?.cache_control)
+      : msg?.content?.cache_control);
+
+  if (hasClientMessageBreak) {
+    markFinalToolResults(body);
+    capCacheControlBlocks(body);
+    return body;
+  }
+
   if (countCacheControlBlocks(body) >= 4) {
     capCacheControlBlocks(body);
     return body;

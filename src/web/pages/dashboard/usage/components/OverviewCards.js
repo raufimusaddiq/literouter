@@ -29,6 +29,11 @@ export default function OverviewCards({ stats }) {
       value: compact(stats.totalCachedTokens),
       exact: fmt(stats.totalCachedTokens),
     },
+    ...(stats.cacheEfficiency == null ? [] : [{
+      label: stats.cacheEfficiency < 0.5 ? "Cache efficiency (low)" : "Cache efficiency",
+      value: `${Math.round(stats.cacheEfficiency * 100)}%`,
+      exact: `${Math.round(stats.cacheEfficiency * 100)}% read · ${fmt(stats.totalCacheReadTokens)} read / ${fmt(stats.totalCacheCreationTokens)} written`,
+    }]),
     {
       label: "Output tokens",
       value: compact(stats.totalCompletionTokens),

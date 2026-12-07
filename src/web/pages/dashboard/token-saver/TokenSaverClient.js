@@ -103,6 +103,7 @@ export default function TokenSaverClient() {
   const [ponytailEnabled, setPonytailEnabled] = useState(false);
   const [ponytailLevel, setPonytailLevel] = useState("full");
   const [reaAllowEnabled, setReaAllowEnabled] = useState(false);
+  const [cacheRelocateMedia, setCacheRelocateMedia] = useState(true);
   const [locale, setLocale] = useState("en");
 
   const { copied, copy } = useCopyToClipboard();
@@ -153,6 +154,11 @@ export default function TokenSaverClient() {
   const handleCavemanEnabled = (value) => {
     setCavemanEnabled(value);
     patchSetting({ cavemanEnabled: value });
+  };
+
+  const handleCacheRelocateMedia = (value) => {
+    setCacheRelocateMedia(value);
+    patchSetting({ cacheRelocateMedia: value });
   };
 
   const handleHeadroomEnabled = (value) => {
@@ -435,6 +441,7 @@ export default function TokenSaverClient() {
           setPonytailEnabled(!!data.ponytailEnabled);
           setPonytailLevel(data.ponytailLevel || "full");
           setReaAllowEnabled(!!data.reaAllowEnabled);
+          setCacheRelocateMedia(data.cacheRelocateMedia !== false);
           headroomHiddenRef.current = data.minimalProfile === true;
           refreshHeadroomStatus();
         }
@@ -469,6 +476,7 @@ export default function TokenSaverClient() {
             <Badge size="sm" variant={headroomRunning ? "success" : "default"}>Headroom {headroomRunning ? "on" : "off"}</Badge>
             <Badge size="sm" variant={cavemanEnabled ? "success" : "default"}>Caveman {cavemanEnabled ? "on" : "off"}</Badge>
             <Badge size="sm" variant={ponytailEnabled ? "success" : "default"}>Ponytail {ponytailEnabled ? "on" : "off"}</Badge>
+            <Badge size="sm" variant={cacheRelocateMedia ? "success" : "default"}>Media relocate {cacheRelocateMedia ? "on" : "off"}</Badge>
           </div>
         }
       />
@@ -486,6 +494,17 @@ export default function TokenSaverClient() {
               checked={rtkEnabled}
               onChange={() => handleRtkEnabled(!rtkEnabled)}
               aria-label="RETOKEN enabled"
+            />
+          }
+        />
+        <SettingRow
+          title="Claude cache: move changed media to the last turn"
+          description="Claude only. Keeps the stable prefix cacheable when a new image or frame arrives early. Changes block order, so turn it off if a conversation refers to an earlier attachment."
+          controls={
+            <Toggle
+              checked={cacheRelocateMedia}
+              onChange={() => handleCacheRelocateMedia(!cacheRelocateMedia)}
+              aria-label="Prompt cache media relocation"
             />
           }
         />
