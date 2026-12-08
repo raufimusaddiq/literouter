@@ -15,6 +15,8 @@ Upstream quirks that look wrong but are required. Most were found from live fail
 
 ## Claude Agent SDK
 
+- **Sign-in runs `claude` in a pseudo-terminal and renders the screen**: `setup-token` prints nothing on pipes, draws words with cursor moves, and takes an Enter sent together with the code as part of a paste. Where: `src/lib/claudeAgent/login.js`
+
 - **The pinned SDK version is bumped deliberately, never `@latest`**: a new release can change the bundled `claude` binary's behaviour under a live OAuth account. Where: `src/lib/claudeAgent/install.js`
 - **Anthropic rotates refresh tokens on every use**, so LiteRouter and Claude Code refreshing the same connection invalidate each other; the profile marker decides which side wins. Where: `src/lib/claudeAgent/profile.js`
 - **The app reaches the SDK only through `loadClaudeAgentSdk()`**, the one conscious app-module boundary from open-sse. Accepted trade-off: temperature, top_p, top_k and stop sequences are ignored. Where: `open-sse/executors/claude-agent.js`

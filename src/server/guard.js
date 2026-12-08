@@ -54,6 +54,8 @@ const LOCAL_ONLY_PATHS = [
   "/api/claude-agent/login",
 ];
 
+const SESSION_SIGN_IN_PATH = "/api/claude-agent/login";
+
 const LOCAL_ONLY_MUTATING_PATHS = ["/api/headroom/extras"];
 
 const MINIMAL_HIDDEN_PREFIXES = [
@@ -108,12 +110,21 @@ async function canAccessPublicLlmApi(request) {
 async function canAccessLocalOnlyRoute(request) {
   if (await hasValidCliToken(request)) return true;
   if (isLocalRequest(request) && await isAuthenticated(request)) return true;
-  return false;
+  return isSignInFromDashboard(request);
 }
 
 async function hasValidToken(request) {
   const token = cookies(request).get("auth_token");
   return await verifyDashboardAuthToken(token);
+}
+
+async function isSignInFromDashboard(request) {
+  const { pathname } = nextUrl(request);
+  if (pathname !== SESSION_SIGN_IN_PATH && !pathname.startsWith(`${SESSION_SIGN_IN_PATH}/`)) return false;
+  if (request.headers.get("sec-fetch-site") !== "same-origin") return false;
+  const settings = await loadSettings();
+  if (!settings || settings.requireLogin === false) return false;
+  return hasValidToken(request);
 }
 
 async function loadSettings() {

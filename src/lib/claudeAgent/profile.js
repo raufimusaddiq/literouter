@@ -53,7 +53,9 @@ export async function ensureClaudeProfile(connection) {
   fs.chmodSync(dir, 0o700);
 
   const credentialsFile = path.join(dir, ".credentials.json");
-  if (conn.refreshToken && !fs.existsSync(credentialsFile)) {
+  const onDisk = readJson(credentialsFile)?.claudeAiOauth;
+  const blanked = onDisk && !onDisk.accessToken && !onDisk.refreshToken && conn.refreshToken !== readSyncMarker(dir);
+  if (conn.refreshToken && (!fs.existsSync(credentialsFile) || blanked)) {
     writePrivateJson(credentialsFile, buildSeed(conn));
     writeSyncMarker(dir, conn.refreshToken);
   }
@@ -86,6 +88,15 @@ function readSyncMarker(dir) {
 
 function writeSyncMarker(dir, refreshToken) {
   writePrivateJson(syncMarkerFile(dir), { refreshToken });
+}
+
+export function clearProfileSyncMarker(connectionId) {
+  fs.rmSync(syncMarkerFile(profileDir(connectionId)), { force: true });
+}
+
+export function clearProfileCredentials(connectionId) {
+  fs.rmSync(path.join(profileDir(connectionId), ".credentials.json"), { force: true });
+  clearProfileSyncMarker(connectionId);
 }
 
 export async function syncProfileCredentials(connection) {
