@@ -204,6 +204,39 @@ describe("dashboard guard local-only routes", () => {
   });
 });
 
+describe("dashboard guard claude sign-in", () => {
+  const ownPage = { host: "router.example.com", "sec-fetch-site": "same-origin" };
+  const paths = ["/api/claude-agent/login", "/api/claude-agent/login/code", "/api/claude-agent/login/cancel"];
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.getSettings.mockResolvedValue({ requireLogin: true });
+    mocks.getConsistentMachineId.mockResolvedValue("cli-token");
+    mocks.verifyDashboardAuthToken.mockResolvedValue(true);
+  });
+
+  it.each(paths)("lets a signed-in remote dashboard reach %p", async (pathname) => {
+    expect(await guard(withMethod(request(pathname, ownPage), "POST"))).toBeNull();
+  });
+
+  it.each([
+    ["no session", { requireLogin: true }, false, ownPage],
+    ["login turned off", { requireLogin: false }, true, ownPage],
+    ["a same-site sibling", { requireLogin: true }, true, { ...ownPage, "sec-fetch-site": "same-site" }],
+    ["no fetch metadata", { requireLogin: true }, true, { host: "router.example.com" }],
+  ])("refuses a remote caller with %s", async (_name, settings, session, headers) => {
+    mocks.getSettings.mockResolvedValue(settings);
+    mocks.verifyDashboardAuthToken.mockResolvedValue(session);
+    for (const pathname of paths) {
+      expect((await guard(withMethod(request(pathname, headers), "POST"))).status).toBe(403);
+    }
+  });
+
+  it.each(["/api/claude-agent/install", "/api/claude-agent/login-other", "/api/pxpipe/install"])("keeps %p local-only", async (pathname) => {
+    expect((await guard(withMethod(request(pathname, ownPage), "POST"))).status).toBe(403);
+  });
+});
+
 describe("dashboard guard helpers", () => {
   beforeEach(() => {
     mocks.verifyDashboardAuthToken.mockResolvedValue(false);

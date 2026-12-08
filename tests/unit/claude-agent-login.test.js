@@ -412,8 +412,86 @@ describe("claude agent login", () => {
     seedInstall();
   });
 
+  function terminalProc() {
+    const fake = fakeProc();
+    const writes = [];
+    let options;
+    fake.proc.terminal = { write: (text) => writes.push(text), close: () => {} };
+    Bun.spawn = (_argv, opts) => { options = opts; return fake.proc; };
+    const print = (text) => options.terminal.data(fake.proc.terminal, new TextEncoder().encode(text));
+    const end = (code) => { options.terminal.exit(); fake.finish(code); };
+    return { ...fake, writes, print, end };
+  }
+
+  it("reads a cursor-drawn terminal and presses Enter apart from the code", async () => {
+    const conn = await makeConnection("pty");
+    const fake = terminalProc();
+    await login.startClaudeLogin({ connectionId: conn.id, mode: "setup-token" });
+    fake.print("\x1b[2GPaste\x1b[8Gcode\r\r\n\x1b]8;;https://claude.ai/oauth/authorize?abc\x07\x1b[38;2;1;2;3mhttps://claude.ai/oauth/auth");
+    fake.print("orize?abc\x1b[39m\x1b]8;;\x07\r\r\n");
+    const view = login.getClaudeLogin(conn.id);
+    expect(view.url).toBe("https://claude.ai/oauth/authorize?abc");
+    expect(view.output).toContain("Paste code");
+
+    vi.useFakeTimers();
+    login.submitClaudeLoginCode(conn.id, "abc#def");
+    expect(fake.writes).toEqual(["abc#def"]);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(fake.writes).toEqual(["abc#def", "\r"]);
+  });
+
+  it("stores a terminal setup token without asking auth status and clears the error state", async () => {
+    const conn = await makeConnection("pty-token");
+    await db.updateProviderConnection(conn.id, { testStatus: "unavailable", lastError: "rejected" });
+    writeCredentials(conn.id, { accessToken: "", refreshToken: "" });
+    const fake = terminalProc();
+    Bun.spawnSync = () => ({ exitCode: 1 });
+    await login.startClaudeLogin({ connectionId: conn.id, mode: "setup-token" });
+    fake.print("Your token:\r\n\r\n\x1b[2Gsk-ant-oat01-abcdef0123456789\r\n");
+    fake.end(0);
+    await login.__test__.jobs.get(conn.id).exited;
+
+    expect(login.getClaudeLogin(conn.id).signedIn).toBe(true);
+    const stored = await db.getProviderConnectionById(conn.id);
+    expect(stored.accessToken).toBe("sk-ant-oat01-abcdef0123456789");
+    expect(stored.testStatus).toBe("active");
+    expect(stored.lastError).toBeNull();
+    expect(fs.existsSync(path.join(install.CLAUDE_AGENT_DIR, "profiles", conn.id, ".credentials.json"))).toBe(false);
+  });
+
+  it("ends the job with the refusal claude printed", async () => {
+    const conn = await makeConnection("pty-refused");
+    const fake = terminalProc();
+    await login.startClaudeLogin({ connectionId: conn.id, mode: "setup-token" });
+    fake.print("\u2718\x1b[4GOAuth error: That code wasn't accepted.\r\n\x1b[2GPress Enter to retry\r\n");
+    expect(fake.state.kills).toContain("SIGTERM");
+    fake.end(0);
+    await login.__test__.jobs.get(conn.id).exited;
+    const view = login.getClaudeLogin(conn.id);
+    expect(view.signedIn).toBe(false);
+    expect(view.error).toBe("That code wasn't accepted.");
+  });
+
   it("rejects an unknown mode", async () => {
     const conn = await makeConnection("bad-mode");
     await expect(login.startClaudeLogin({ connectionId: conn.id, mode: "bogus" })).rejects.toThrow("bogus");
+  });
+});
+
+describe("blanked claude profile", () => {
+  const file = (id) => path.join(install.CLAUDE_AGENT_DIR, "profiles", id, ".credentials.json");
+  const read = (id) => JSON.parse(fs.readFileSync(file(id), "utf8")).claudeAiOauth;
+
+  it("is rewritten only when the database holds a newer refresh token", async () => {
+    const { ensureClaudeProfile } = await import("@/lib/claudeAgent/profile.js");
+    const conn = await db.createProviderConnection({ provider: "claude", authType: "oauth", name: "blanked", accessToken: "a1", refreshToken: "r1" });
+    await ensureClaudeProfile(conn);
+    writeCredentials(conn.id, { accessToken: "", refreshToken: "" });
+    await ensureClaudeProfile(conn);
+    expect(read(conn.id).refreshToken).toBe("");
+
+    await db.updateProviderConnection(conn.id, { accessToken: "a2", refreshToken: "r2" });
+    await ensureClaudeProfile(conn);
+    expect(read(conn.id).refreshToken).toBe("r2");
   });
 });
