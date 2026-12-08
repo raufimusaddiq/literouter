@@ -28,7 +28,7 @@ jobs:
       - run: bun install --frozen-lockfile
         working-directory: tests
 
-      - run: CI=true bun test --parallel --reporter=junit --reporter-outfile=../test-results.xml
+      - run: CI=true bun test --parallel=4 --reporter=junit --reporter-outfile=../test-results.xml
         working-directory: tests
 
       - name: Tests must not write the real data dir

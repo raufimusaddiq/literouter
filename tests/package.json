@@ -8,8 +8,8 @@
     "#test/*": "./helpers/*.js"
   },
   "scripts": {
-    "test": "bun test --parallel",
-    "test:junit": "bun test --parallel --reporter=junit --reporter-outfile=../test-results.xml"
+    "test": "bun test --parallel=4",
+    "test:junit": "bun test --parallel=4 --reporter=junit --reporter-outfile=../test-results.xml"
   },
   "engines": {
     "bun": ">=1.4.4"

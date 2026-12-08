@@ -42,7 +42,7 @@ function runsWholeSuiteWithoutParallel(command) {
   const match = /\bbun test\b([^\n]*)/.exec(command);
   if (!match) return false;
   const args = match[1].trim().split(/\s+/).filter(Boolean);
-  if (args.includes("--parallel")) return false;
+  if (args.some((arg) => arg === "--parallel" || arg.startsWith("--parallel="))) return false;
   return !args.some((arg) => !arg.startsWith("-") && (arg.includes("/") || arg.endsWith(".test.js")));
 }
 
