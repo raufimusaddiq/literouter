@@ -9,7 +9,7 @@
   "scripts": {
     "gen:routes": "bun scripts/gen-route-table.mjs",
     "gen:icons": "bun scripts/gen-icon-font.mjs",
-    "test": "cd tests && bun test --parallel",
+    "test": "cd tests && bun test --parallel=4",
     "dev": "bun --hot src/server/index.js",
     "build": "bun scripts/build.mjs",
     "build:web": "bun scripts/gen-provider-icon-manifest.mjs && bun scripts/build-web.mjs",
