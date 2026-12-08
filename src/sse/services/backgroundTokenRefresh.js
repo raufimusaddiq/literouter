@@ -19,20 +19,6 @@ function isTruthyEnv(value) {
   return v === "1" || v === "true" || v === "yes" || v === "on";
 }
 
-function isNonServerRuntime() {
-  if (typeof window !== "undefined") return true;
-  const phase = process.env.NEXT_PHASE || "";
-  if (
-    phase === "phase-production-build" ||
-    phase === "phase-export" ||
-    phase === "phase-static"
-  ) {
-    return true;
-  }
-  if (process.env.NEXT_RUNTIME === "edge") return true;
-  return false;
-}
-
 export function selectConnectionsNeedingRefresh(connections, nowMs = Date.now()) {
   if (!Array.isArray(connections) || connections.length === 0) return [];
 
@@ -123,7 +109,7 @@ export async function runBackgroundTokenRefreshTick(deps = {}) {
 export function startBackgroundTokenRefresh({ intervalMs } = {}) {
   if (started) return false;
   if (isTruthyEnv(process.env.DISABLE_BACKGROUND_TOKEN_REFRESH)) return false;
-  if (isNonServerRuntime()) return false;
+  if (typeof window !== "undefined") return false;
 
   started = true;
   const period = Number.isFinite(intervalMs) && intervalMs > 0 ? intervalMs : DEFAULT_INTERVAL_MS;
