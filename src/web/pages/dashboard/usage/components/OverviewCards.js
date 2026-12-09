@@ -108,7 +108,7 @@ export default function OverviewCards({ stats, periodLabel = "" }) {
   ];
 
   return (
-    <section aria-label="Usage summary" className="flex min-w-0 flex-col gap-5">
+    <section aria-label="Usage summary" className="flex min-w-0 flex-col gap-4">
       <p className="max-w-[86ch] text-[14px] leading-6 text-muted">
         {finding}
         {periodLabel ? <span className="text-faint"> · {periodLabel}</span> : null}

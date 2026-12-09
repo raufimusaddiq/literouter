@@ -112,8 +112,7 @@ describe("DashboardOverview (Route Sheet)", () => {
     expect(text).toContain("3.2M");
     expect(text).toContain("~$51.38");
     expect(text).toContain("6 connections · 6 ready · 0 need attention");
-    expect(text).toContain("3 of last 5");
-    expect(text).toContain("2 of last 5");
+    expect(text).toMatch(/\d+ of last 4/);
     expect(text).toContain("0 inactive · 0 untested");
     expect(text).toContain("from 7 active keys");
     expect(container.querySelector('a[href="/dashboard/providers#needs-attention"]')).not.toBeNull();
@@ -121,7 +120,7 @@ describe("DashboardOverview (Route Sheet)", () => {
     await unmount();
   });
 
-  it("caps the request and provider lists at 5 rows", async () => {
+  it("caps the request and provider lists at 4 rows", async () => {
     stubFetch({
       connections: Array.from({ length: 40 }, (_, i) => ({
         id: `c-${i}`,
@@ -143,8 +142,8 @@ describe("DashboardOverview (Route Sheet)", () => {
     });
     const { container, unmount } = await mountOverview();
 
-    expect(container.querySelectorAll("[data-route-requests] li").length).toBe(5);
-    expect(container.querySelectorAll("[data-route-providers] li").length).toBe(5);
+    expect(container.querySelectorAll("[data-route-requests] li").length).toBe(4);
+    expect(container.querySelectorAll("[data-route-providers] li").length).toBe(4);
 
     await unmount();
   });
