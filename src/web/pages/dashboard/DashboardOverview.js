@@ -193,18 +193,6 @@ export default function DashboardOverview() {
                 <OverviewCards stats={stats} periodLabel={periodLabel} />
               )}
             </div>
-
-            <div className="mt-3 flex flex-col justify-between gap-1 text-[12.5px] text-faint sm:flex-row sm:items-center sm:gap-4">
-              <span className="inline-flex min-w-0 items-center gap-2 text-muted">
-                <span aria-hidden="true" className="size-[7px] shrink-0 rounded-full bg-ok" />
-                <span className="min-w-0 truncate">
-                  Route plane online · everything routes through <span className="font-mono text-ink">{endpoint}</span>
-                </span>
-              </span>
-              <span className="shrink-0">
-                {period === "7d" ? "Requests per day" : "Requests per hour"} · cost is an estimate, not billing
-              </span>
-            </div>
           </div>
         )}
       </section>
