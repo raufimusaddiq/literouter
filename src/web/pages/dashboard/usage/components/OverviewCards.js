@@ -3,83 +3,208 @@
 import PropTypes from "prop-types";
 
 const fmt = (n) => new Intl.NumberFormat().format(n || 0);
-const fmtCost = (n) => `$${(n || 0).toFixed(2)}`;
-
 const compact = (n) => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n || 0);
-const compactCost = (n) => {
+const cost = (n) => {
   const v = n || 0;
-  return Math.abs(v) < 1000 ? `$${v.toFixed(2)}` : `$${compact(v)}`;
+  return Math.abs(v) < 1000 ? `~$${v.toFixed(2)}` : `~$${compact(v)}`;
+};
+const pct = (v) => (v == null || Number.isNaN(v) ? "—" : `${Math.round(v * 100)}%`);
+
+function Figure({ value, label, note }) {
+  return (
+    <div className="min-w-0">
+      <div className="truncate text-[30px] leading-[32px] font-semibold tracking-[-0.03em] text-ink tabular-nums sm:text-[34px] sm:leading-[36px]">
+        {value}
+      </div>
+      <div className="mt-0.5 text-[13px] text-muted">{label}</div>
+      {note ? <div className="mt-0.5 truncate text-[12px] text-faint tabular-nums">{note}</div> : null}
+    </div>
+  );
+}
+
+Figure.propTypes = {
+  value: PropTypes.node,
+  label: PropTypes.string,
+  note: PropTypes.node,
 };
 
-export default function OverviewCards({ stats }) {
-  const figures = [
-    {
-      label: "Total requests",
-      value: fmt(stats.totalRequests),
-      exact: fmt(stats.totalRequests),
-      lead: true,
-    },
-    {
-      label: "Input tokens",
-      value: compact(stats.totalPromptTokens),
-      exact: fmt(stats.totalPromptTokens),
-    },
-    {
-      label: "Cached tokens",
-      value: compact(stats.totalCachedTokens),
-      exact: fmt(stats.totalCachedTokens),
-    },
-    ...(stats.cacheEfficiency == null ? [] : [{
-      label: stats.cacheEfficiency < 0.5 ? "Cache efficiency (low)" : "Cache efficiency",
-      value: `${Math.round(stats.cacheEfficiency * 100)}%`,
-      exact: `${Math.round(stats.cacheEfficiency * 100)}% read · ${fmt(stats.totalCacheReadTokens)} read / ${fmt(stats.totalCacheCreationTokens)} written`,
-    }]),
-    ...(stats.claudeCacheEfficiency == null ? [] : [{
-      label: stats.claudeCacheEfficiency < 0.5 ? "Claude cache efficiency (low)" : "Claude cache efficiency",
-      value: `${Math.round(stats.claudeCacheEfficiency * 100)}%`,
-      exact: `${Math.round(stats.claudeCacheEfficiency * 100)}% read · ${fmt(stats.claudeCacheReadTokens)} read / ${fmt(stats.claudeCacheCreationTokens)} written`,
-    }]),
-    {
-      label: "Output tokens",
-      value: compact(stats.totalCompletionTokens),
-      exact: fmt(stats.totalCompletionTokens),
-    },
-    {
-      label: "Estimated cost",
-      value: `~${compactCost(stats.totalCost)}`,
-      exact: `~${fmtCost(stats.totalCost)}`,
-    },
+function Meter({ value, share, legend }) {
+  return (
+    <div>
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="text-[13px] text-muted">{value.label}</span>
+        <strong className="text-[24px] leading-none font-semibold tracking-[-0.02em] text-ink tabular-nums">
+          {pct(share)}
+        </strong>
+      </div>
+      <div className="mt-2 flex h-[8px] w-full overflow-hidden bg-line" role="img" aria-label={`${pct(share)} ${value.label.toLowerCase()}`}>
+        {value.segments.map((segment) => (
+          <div
+            key={segment.key}
+            className={segment.tone}
+            style={{ width: `${segment.share * 100}%` }}
+          />
+        ))}
+      </div>
+      <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[12px] text-muted tabular-nums">
+        {legend}
+      </div>
+    </div>
+  );
+}
+
+Meter.propTypes = {
+  value: PropTypes.shape({
+    label: PropTypes.string.isRequired,
+    segments: PropTypes.arrayOf(PropTypes.shape({
+      key: PropTypes.string.isRequired,
+      tone: PropTypes.string.isRequired,
+      share: PropTypes.number.isRequired,
+    })).isRequired,
+  }).isRequired,
+  share: PropTypes.number,
+  legend: PropTypes.node,
+};
+
+export default function OverviewCards({ stats, periodLabel = "" }) {
+  if (!stats) return null;
+
+  const totalRequests = stats.totalRequests || 0;
+  const read = stats.totalCacheReadTokens || 0;
+  const written = stats.totalCacheCreationTokens || 0;
+  const input = stats.totalPromptTokens || 0;
+  const fresh = Math.max(0, input - read - written);
+  const cacheable = read + written;
+  const readShare = cacheable > 0 ? read / cacheable : null;
+
+  const claudeShare = stats.claudeCacheEfficiency;
+  const claudeRead = stats.claudeCacheReadTokens || 0;
+  const claudeWritten = stats.claudeCacheCreationTokens || 0;
+  const claudeTotal = claudeRead + claudeWritten || 1;
+
+  const models = Object.entries(stats.byModel || {})
+    .map(([key, entry]) => ({
+      key,
+      name: entry.rawModel || key,
+      provider: entry.provider || "",
+      requests: entry.requests || 0,
+      share: totalRequests > 0 ? (entry.requests || 0) / totalRequests : 0,
+    }))
+    .sort((a, b) => b.requests - a.requests)
+    .slice(0, 5);
+
+  const top = models[0];
+  const finding = totalRequests === 0
+    ? "No traffic in this period."
+    : [
+      readShare == null ? null : `Cache serves ${pct(readShare)} of cacheable input (${compact(fresh)} of ${compact(input)} tokens were new).`,
+      top ? `${top.name} carries ${pct(top.share)} of ${fmt(totalRequests)} requests.` : null,
+      claudeShare == null ? null : `Claude alone reads ${pct(claudeShare)}.`,
+    ].filter(Boolean).join(" ");
+
+  const cacheSegments = [
+    { key: "read", tone: "bg-mark", share: read / (cacheable || 1) },
+    { key: "written", tone: "bg-bar", share: written / (cacheable || 1) },
   ];
 
   return (
-    <section className="flex min-w-0 flex-col gap-2.5" aria-label="Usage summary">
-      <div className="grid min-w-0 grid-cols-2 gap-x-4 gap-y-3.5 sm:flex sm:flex-wrap sm:items-baseline sm:gap-x-7 sm:gap-y-2">
-        {figures.map((item) => (
-          <div
-            key={item.label}
-            className={`flex min-w-0 flex-col sm:flex-row sm:items-baseline sm:gap-2 ${item.lead ? "col-span-2 sm:col-span-1" : ""}`}
-          >
-            <strong
-              title={item.exact}
-              className={`truncate font-semibold tracking-[-0.03em] text-ink [font-variant-numeric:proportional-nums] ${
-                item.lead
-                  ? "text-[32px] leading-[36px] sm:text-[44px] sm:leading-[46px]"
-                  : "text-[26px] leading-[30px] sm:text-[34px] sm:leading-[38px]"
-              }`}
-            >
-              {item.value}
-            </strong>
-            <span className="text-sm text-muted">{item.label}</span>
-          </div>
-        ))}
-      </div>
-      <p className="text-[12.5px] text-faint">
-        Across the selected period · estimated cost is not actual billing
+    <section aria-label="Usage summary" className="flex min-w-0 flex-col gap-5">
+      <p className="max-w-[86ch] text-[14px] leading-6 text-muted">
+        {finding}
+        {periodLabel ? <span className="text-faint"> · {periodLabel}</span> : null}
       </p>
+
+      <div className="flex flex-wrap items-baseline gap-x-10 gap-y-4">
+        <Figure value={fmt(totalRequests)} label="requests" />
+        <Figure value={compact(input)} label="tokens in" note={`${compact(stats.totalCachedTokens)} cached`} />
+        <Figure value={compact(stats.totalCompletionTokens)} label="tokens out" />
+        <Figure value={cost(stats.totalCost)} label="estimated cost" />
+      </div>
+
+      <div className={`grid gap-6 border-t border-line pt-4 ${claudeShare == null ? "grid-cols-1" : "sm:grid-cols-2"}`}>
+        <Meter
+          value={{
+            label: "Cache efficiency",
+            segments: cacheSegments,
+          }}
+          share={readShare}
+          legend={(
+            <>
+              <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="size-[7px] bg-mark" />{compact(read)} read</span>
+              <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="size-[7px] bg-bar" />{compact(written)} written</span>
+              <span>{compact(fresh)} fresh</span>
+            </>
+          )}
+        />
+        {claudeShare == null ? null : (
+          <div className="min-w-0 sm:border-l sm:border-line sm:pl-6">
+            <Meter
+              value={{
+                label: "Claude cache",
+                segments: [
+                  { key: "read", tone: "bg-mark", share: claudeRead / claudeTotal },
+                  { key: "written", tone: "bg-bar", share: claudeWritten / claudeTotal },
+                ],
+              }}
+              share={claudeShare}
+              legend={(
+                <>
+                  <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="size-[7px] bg-mark" />{compact(claudeRead)} read</span>
+                  <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="size-[7px] bg-bar" />{compact(claudeWritten)} written</span>
+                </>
+              )}
+            />
+          </div>
+        )}
+      </div>
+
+      <div className="border-t border-line pt-4">
+        <div className="flex items-baseline justify-between gap-3">
+          <h3 className="text-[15px] font-semibold tracking-[-0.01em] text-ink">Most used models</h3>
+          <span className="text-[12px] text-faint">requests · share</span>
+        </div>
+        {models.length === 0 ? (
+          <p className="mt-3 text-[13px] text-muted">No model usage in this period.</p>
+        ) : (
+          <div className="mt-3 grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2 lg:grid-cols-5">
+            {models.map((model, index) => (
+              <div key={model.key} className="min-w-0">
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="truncate text-[13px] text-ink">{model.name}</span>
+                  <span className="shrink-0 text-[12px] text-faint tabular-nums">{pct(model.share)}</span>
+                </div>
+                <div className="mt-0.5 truncate text-[11.5px] text-faint tabular-nums">
+                  {model.provider ? `${model.provider} · ` : ""}{fmt(model.requests)} requests
+                </div>
+                <div className="mt-2 h-[3px] w-full bg-line">
+                  <div
+                    className={`h-full ${index === 0 ? "bg-mark" : "bg-bar"}`}
+                    style={{ width: `${Math.max(2, model.share * 100)}%` }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </section>
   );
 }
 
 OverviewCards.propTypes = {
-  stats: PropTypes.object.isRequired,
+  stats: PropTypes.shape({
+    totalRequests: PropTypes.number,
+    totalPromptTokens: PropTypes.number,
+    totalCompletionTokens: PropTypes.number,
+    totalCachedTokens: PropTypes.number,
+    totalCost: PropTypes.number,
+    totalCacheReadTokens: PropTypes.number,
+    totalCacheCreationTokens: PropTypes.number,
+    cacheEfficiency: PropTypes.number,
+    claudeCacheEfficiency: PropTypes.number,
+    claudeCacheReadTokens: PropTypes.number,
+    claudeCacheCreationTokens: PropTypes.number,
+    byModel: PropTypes.object,
+  }),
+  periodLabel: PropTypes.string,
 };
