@@ -4,8 +4,6 @@ import { AntigravityInlineDataError } from "../translator/errors.js";
 import { applyThinking, extractThinking, stripThinkingSuffix } from "../translator/concerns/thinkingUnified.js";
 import { FORMATS } from "../translator/formats.js";
 import { normalizeClaudePassthrough, anchorClaudeCache } from "../translator/formats/claude.js";
-import { applyCacheAnchor } from "../utils/cacheAnchor.js";
-import { isClaudeOAuthConnection } from "@/lib/claudeAgent/install.js";
 import { createStreamController } from "../utils/streamHandler.js";
 import { refreshWithRetry } from "../services/tokenRefresh.js";
 import { createRequestLogger } from "../utils/requestLogger.js";
@@ -71,7 +69,7 @@ export async function handleChatCore(opts) {
   }
 }
 
-async function handleChatCoreInner({ body, modelInfo, credentials, log, onCredentialsRefreshed, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, reaAllowEnabled, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, cacheRelocateMedia = false, allowPreContentFailover = false }, state) {
+async function handleChatCoreInner({ body, modelInfo, credentials, log, onCredentialsRefreshed, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, reaAllowEnabled, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, allowPreContentFailover = false }, state) {
   const { provider, model } = modelInfo;
   const clientSignal = clientRawRequest?.signal || null;
   const requestStartTime = Date.now();
@@ -308,10 +306,6 @@ async function handleChatCoreInner({ body, modelInfo, credentials, log, onCreden
   if (xf.length && log?.line) log.line(reqTag, "⚙", xf.join(" · "));
 
   if (passthrough && clientTool === "claude") anchorClaudeCache(translatedBody);
-  const claudeAgentOwnsCache = provider === "claude" && isClaudeOAuthConnection({ ...credentials, provider: "claude" });
-  if (!passthrough && finalFormat === FORMATS.CLAUDE && !claudeAgentOwnsCache) {
-    applyCacheAnchor(translatedBody, { sessionId: sessionSeed, model: upstreamModel, relocateMedia: cacheRelocateMedia === true });
-  }
 
   const executor = getExecutor(provider);
   trackPendingRequest(model, provider, connectionId, true);
