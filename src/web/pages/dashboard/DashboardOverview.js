@@ -7,6 +7,7 @@ import { classifyConnection, getConnectionHealthStats, HEALTH } from "@/shared/u
 import { useOrigin } from "@/shared/hooks/useOrigin";
 import { niceTicks } from "./overview/niceTicks";
 import RoutesBand from "./overview/RoutesBand";
+import OverviewCards from "./usage/components/OverviewCards";
 
 const PERIODS = [
   { value: "today", label: "Today" },
@@ -22,10 +23,6 @@ const fmtCompact = (n) => {
   if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
   if (v >= 1e4) return `${(v / 1e3).toFixed(1)}K`;
   return fmtInt(v);
-};
-const fmtCost = (n) => {
-  const v = Number(n) || 0;
-  return `~$${v >= 100 ? v.toFixed(0) : v.toFixed(2)}`;
 };
 const fmtUpdatedTime = (date) => {
   if (!date) return "";
@@ -257,9 +254,18 @@ export default function DashboardOverview() {
       ) : null}
 
       <section className="border-t border-line pt-5" aria-labelledby={trafficHeadingId}>
-        <h2 id={trafficHeadingId} className="sr-only">
-          Traffic, {periodLabel}
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h2 id={trafficHeadingId} className="text-[16px] font-semibold tracking-[-0.01em] text-ink">
+            Traffic &amp; cache
+          </h2>
+          <SegmentedControl
+            options={PERIODS}
+            value={period}
+            onChange={setPeriod}
+            size="sm"
+            className="ml-auto"
+          />
+        </div>
 
         {!loading && !hasConnections ? (
           <div className="flex min-h-[220px] flex-col items-center justify-center gap-3 px-4 py-10 text-center">
@@ -270,40 +276,12 @@ export default function DashboardOverview() {
           </div>
         ) : (
           <div>
-            <div className="flex flex-col items-stretch justify-between gap-4 min-[860px]:flex-row min-[860px]:items-end min-[860px]:gap-6">
-              <div className="grid grid-cols-2 gap-x-4 gap-y-3.5 sm:flex sm:flex-wrap sm:items-baseline sm:gap-x-7 sm:gap-y-1.5">
-                <div className="flex flex-col sm:flex-row sm:items-baseline sm:gap-2">
-                  <strong className="text-[28px] leading-[32px] font-semibold tracking-[-0.03em] text-ink [font-variant-numeric:proportional-nums] sm:text-[44px] sm:leading-[46px]">
-                    {stats ? fmtInt(stats.totalRequests) : "–"}
-                  </strong>
-                  <span className="text-sm text-muted">requests</span>
-                </div>
-                <div className="flex flex-col sm:flex-row sm:items-baseline sm:gap-2">
-                  <strong className="text-[28px] leading-[32px] font-semibold tracking-[-0.03em] text-ink [font-variant-numeric:proportional-nums] sm:text-[34px] sm:leading-[38px]">
-                    {stats ? fmtCompact(stats.totalPromptTokens) : "–"}
-                  </strong>
-                  <span className="text-sm text-muted">tokens in</span>
-                </div>
-                <div className="flex flex-col sm:flex-row sm:items-baseline sm:gap-2">
-                  <strong className="text-[28px] leading-[32px] font-semibold tracking-[-0.03em] text-ink [font-variant-numeric:proportional-nums] sm:text-[34px] sm:leading-[38px]">
-                    {stats ? fmtCompact(stats.totalCompletionTokens) : "–"}
-                  </strong>
-                  <span className="text-sm text-muted">out</span>
-                </div>
-                <div className="flex flex-col sm:flex-row sm:items-baseline sm:gap-2">
-                  <strong className="text-[28px] leading-[32px] font-semibold tracking-[-0.03em] text-ink [font-variant-numeric:proportional-nums] sm:text-[34px] sm:leading-[38px]">
-                    {stats ? fmtCost(stats.totalCost) : "–"}
-                  </strong>
-                  <span className="text-sm text-muted">estimated cost</span>
-                </div>
-              </div>
-              <SegmentedControl
-                options={PERIODS}
-                value={period}
-                onChange={setPeriod}
-                size="sm"
-                className="self-start min-[860px]:self-auto"
-              />
+            <div className="mt-4">
+              {traffic.loading ? (
+                <Skeleton className="h-[240px] w-full rounded-md" />
+              ) : (
+                <OverviewCards stats={stats} periodLabel={periodLabel} />
+              )}
             </div>
 
             <div className="mt-2">

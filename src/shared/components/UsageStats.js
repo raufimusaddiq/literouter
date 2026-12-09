@@ -497,7 +497,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
         </div>
       )}
 
-      {loading ? <Skeleton className="h-[72px] w-full rounded-md" /> : <OverviewCards stats={stats} />}
+      {loading ? <Skeleton className="h-[240px] w-full rounded-md" /> : <OverviewCards stats={stats} />}
 
       {loading ? (
         <Skeleton className="h-[320px] w-full rounded-md sm:h-[480px]" />
