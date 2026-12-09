@@ -109,35 +109,35 @@ export default function OverviewCards({ stats, periodLabel = "" }) {
 
   return (
     <section aria-label="Usage summary" className="flex min-w-0 flex-col gap-4">
-      <p className="max-w-[86ch] text-[14px] leading-6 text-muted">
-        {finding}
-        {periodLabel ? <span className="text-faint"> · {periodLabel}</span> : null}
-      </p>
-
-      <div className="flex flex-wrap items-baseline gap-x-10 gap-y-4">
-        <Figure value={fmt(totalRequests)} label="requests" />
-        <Figure value={compact(input)} label="tokens in" note={`${compact(stats.totalCachedTokens)} cached`} />
-        <Figure value={compact(stats.totalCompletionTokens)} label="tokens out" />
-        <Figure value={cost(stats.totalCost)} label="estimated cost" />
+      <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+        <p className="max-w-[86ch] text-[14px] leading-6 text-muted">{finding}</p>
+        {periodLabel ? <span className="text-[12px] text-faint">{periodLabel}</span> : null}
       </div>
 
-      <div className={`grid gap-6 border-t border-line pt-4 ${claudeShare == null ? "grid-cols-1" : "sm:grid-cols-2"}`}>
-        <Meter
-          value={{
-            label: "Cache efficiency",
-            segments: cacheSegments,
-          }}
-          share={readShare}
-          legend={(
-            <>
-              <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="size-[7px] bg-mark" />{compact(read)} read</span>
-              <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="size-[7px] bg-bar" />{compact(written)} written</span>
-              <span>{compact(fresh)} fresh</span>
-            </>
-          )}
-        />
-        {claudeShare == null ? null : (
-          <div className="min-w-0 sm:border-l sm:border-line sm:pl-6">
+      <div className="grid gap-x-10 gap-y-5 lg:grid-cols-[minmax(0,1fr)_minmax(380px,440px)]">
+        <div className="grid grid-cols-2 gap-x-6 gap-y-4">
+          <Figure value={fmt(totalRequests)} label="requests" />
+          <Figure value={compact(input)} label="tokens in" note={`${compact(stats.totalCachedTokens)} cached`} />
+          <Figure value={compact(stats.totalCompletionTokens)} label="tokens out" />
+          <Figure value={cost(stats.totalCost)} label="estimated cost" />
+        </div>
+
+        <div className="flex min-w-0 flex-col gap-4 lg:border-l lg:border-line lg:pl-6">
+          <Meter
+            value={{
+              label: "Cache efficiency",
+              segments: cacheSegments,
+            }}
+            share={readShare}
+            legend={(
+              <>
+                <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="size-[7px] bg-mark" />{compact(read)} read</span>
+                <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="size-[7px] bg-bar" />{compact(written)} written</span>
+                <span>{compact(fresh)} fresh</span>
+              </>
+            )}
+          />
+          {claudeShare == null ? null : (
             <Meter
               value={{
                 label: "Claude cache",
@@ -154,8 +154,8 @@ export default function OverviewCards({ stats, periodLabel = "" }) {
                 </>
               )}
             />
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       <div className="border-t border-line pt-4">
