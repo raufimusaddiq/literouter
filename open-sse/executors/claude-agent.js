@@ -1,5 +1,3 @@
-import fs from "node:fs";
-import path from "node:path";
 import { BaseExecutor } from "./base.js";
 import { DefaultExecutor } from "./default.js";
 import { PROVIDERS } from "../config/providers.js";
@@ -7,12 +5,13 @@ import { errorResponse } from "../utils/error.js";
 import { FORMATS } from "../translator/formats.js";
 import { HTTP_STATUS } from "../config/runtimeConfig.js";
 import { throwIfAborted } from "../utils/requestTimeouts.js";
-import { CLAUDE_AGENT_DIR, getInstallInfo, ensureClaudeAgentInstalled, isClaudeOAuthConnection } from "@/lib/claudeAgent/install.js";
+import { getInstallInfo, ensureClaudeAgentInstalled, isClaudeOAuthConnection } from "@/lib/claudeAgent/install.js";
 import { loadClaudeAgentSdk } from "@/lib/claudeAgent/loader.js";
 import { resolveProxyUrl, proxyIntended, normalizeString } from "../utils/proxyFetch.js";
 import { recordingIterator } from "../services/usage/claudeLive.js";
 import { acquireRunSlot, runningCounts } from "./claudeAgent/runSlots.js";
 import {
+  agentWorkDir,
   authResponse,
   buildOptions,
   buildToolServer,
@@ -97,7 +96,6 @@ export class ClaudeAgentExecutor extends BaseExecutor {
       if (finished) return;
       finished = true;
       if (session) await closeSession(session);
-      if (cwd) fs.rmSync(cwd, { recursive: true, force: true });
       if (markedBusy) {
         markClaudeProfileBusy(connectionId, -1);
         markedBusy = false;
@@ -109,9 +107,7 @@ export class ClaudeAgentExecutor extends BaseExecutor {
       releaseRunSlot = await acquireRunSlot(connectionId, signal);
       markClaudeProfileBusy(connectionId, 1);
       markedBusy = true;
-      const workRoot = path.join(CLAUDE_AGENT_DIR, "runs");
-      fs.mkdirSync(workRoot, { recursive: true });
-      cwd = fs.mkdtempSync(path.join(workRoot, "run-"));
+      cwd = agentWorkDir(connectionId);
       const tools = Array.isArray(body.tools) ? body.tools : [];
       const toolServer = tools.length > 0 ? buildToolServer(sdk, tools) : null;
       const nameMap = toolServer?.nameMap ?? new Map();

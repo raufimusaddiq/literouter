@@ -1,10 +1,12 @@
+import fs from "node:fs";
+import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { errorResponse } from "../../utils/error.js";
 import { FORMATS } from "../../translator/formats.js";
 import { HTTP_STATUS } from "../../config/runtimeConfig.js";
 import { ANTHROPIC_IMAGE_MAX_BYTES, ANTHROPIC_DOCUMENT_MAX_BYTES } from "../../config/mediaConfig.js";
 import { normalizeString } from "../../utils/proxyFetch.js";
-import { isClaudeSetupTokenConnection } from "@/lib/claudeAgent/install.js";
+import { CLAUDE_AGENT_DIR, isClaudeSetupTokenConnection } from "@/lib/claudeAgent/install.js";
 
 export const MCP_SERVER_NAME = "literouter";
 export const TOOL_PREFIX = "mcp__literouter__";
@@ -13,6 +15,13 @@ export const MAX_RESULT_SIZE_CHARS = 500_000;
 export const ATTACHMENT_NOTICE = "Attached document or image follows.";
 export const BILLING_PREFIX = "x-anthropic-billing-header:";
 export const NOT_INSTALLED_MESSAGE = "Claude Agent runtime is not installed yet — installing it now, retry shortly";
+
+export function agentWorkDir(scope) {
+  const name = String(scope || "shared").replace(/[^a-zA-Z0-9_-]/g, "_") || "shared";
+  const dir = path.join(CLAUDE_AGENT_DIR, "runs", "cwd", name);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  return dir;
+}
 
 export const ISOLATION_ENV = {
   CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
@@ -74,37 +83,42 @@ export function attachmentNotice(block) {
 }
 
 export function renderCheckpoint(messages) {
-  const lines = [];
-  const media = [];
-  const hoist = (block) => {
-    const notice = attachmentNotice(block);
-    media.push(notice ? { type: "text", text: notice } : block);
-  };
+  const blocks = [];
+  let first = true;
   for (const message of messages) {
     const role = message?.role === "assistant" ? "assistant" : "user";
     const content = message?.content;
-    if (typeof content === "string") {
-      if (content.trim()) lines.push(`${role}: ${content}`);
-      continue;
-    }
-    if (!Array.isArray(content)) continue;
     const parts = [];
-    for (const block of content) {
-      if (block?.type === "text" && typeof block.text === "string" && block.text.trim()) parts.push(block.text);
-      else if (block?.type === "tool_use") parts.push(`<tool_call id="${block.id}" name="${block.name}">${JSON.stringify(block.input ?? {})}</tool_call>`);
-      else if (block?.type === "tool_result") {
-        const errorAttr = block.is_error ? " is_error=\"true\"" : "";
-        parts.push(`<tool_result id="${block.tool_use_id}"${errorAttr}>${resultText(block.content)}</tool_result>`);
-        if (Array.isArray(block.content)) {
-          for (const nested of block.content) if (nested?.type === "image" || nested?.type === "document") hoist(nested);
-        }
-      } else if (block?.type === "image" || block?.type === "document") hoist(block);
+    const media = [];
+    const hoist = (block) => {
+      const notice = attachmentNotice(block);
+      media.push(notice ? { type: "text", text: notice } : block);
+    };
+    if (typeof content === "string") {
+      if (content.trim()) parts.push(content);
+    } else if (Array.isArray(content)) {
+      for (const block of content) {
+        if (block?.type === "text" && typeof block.text === "string" && block.text.trim()) parts.push(block.text);
+        else if (block?.type === "tool_use") parts.push(`<tool_call id="${block.id}" name="${block.name}">${JSON.stringify(block.input ?? {})}</tool_call>`);
+        else if (block?.type === "tool_result") {
+          const errorAttr = block.is_error ? " is_error=\"true\"" : "";
+          parts.push(`<tool_result id="${block.tool_use_id}"${errorAttr}>${resultText(block.content)}</tool_result>`);
+          if (Array.isArray(block.content)) {
+            for (const nested of block.content) if (nested?.type === "image" || nested?.type === "document") hoist(nested);
+          }
+        } else if (block?.type === "image" || block?.type === "document") hoist(block);
+      }
     }
-    if (parts.length) lines.push(`${role}: ${parts.join("\n")}`);
+    if (parts.length) {
+      blocks.push({ type: "text", text: `${first ? "<conversation-checkpoint>\n" : ""}${role}: ${parts.join("\n")}` });
+      first = false;
+    }
+    blocks.push(...media);
   }
-  const text = lines.length ? `<conversation-checkpoint>\n${lines.join("\n")}\n</conversation-checkpoint>` : "";
-  return { text, media };
+  return blocks;
 }
+
+const CHECKPOINT_CACHE = { type: "ephemeral", ttl: "1h" };
 
 export function buildPromptContent(body) {
   const messages = Array.isArray(body.messages) ? body.messages : [];
@@ -114,15 +128,25 @@ export function buildPromptContent(body) {
   }
   const latest = latestIndex >= 0 ? messages[latestIndex] : { role: "user", content: "" };
   const prior = messages.filter((_, i) => i !== latestIndex);
-  const { text: checkpoint, media } = renderCheckpoint(prior);
-  const content = [];
-  if (checkpoint) content.push({ type: "text", text: checkpoint });
-  content.push(...media);
+  const content = renderCheckpoint(prior);
+
+  for (let i = content.length - 1; i >= 0; i--) {
+    const text = content[i].type === "text" ? content[i].text : "";
+    if (typeof text === "string" && (text.startsWith("<conversation-checkpoint>") || text.startsWith("user: ") || text.startsWith("assistant: "))) {
+      content[i].cache_control = { ...CHECKPOINT_CACHE };
+      break;
+    }
+  }
+
   const latestContent = latest.content;
   if (typeof latestContent === "string") {
     if (latestContent.trim()) content.push({ type: "text", text: latestContent });
   } else if (Array.isArray(latestContent)) {
-    content.push(...latestContent);
+    content.push(...latestContent.map((block) => {
+      if (!block || typeof block !== "object" || !block.cache_control) return block;
+      const { cache_control, ...rest } = block;
+      return rest;
+    }));
   }
   if (!content.length) content.push({ type: "text", text: " " });
   return content;
