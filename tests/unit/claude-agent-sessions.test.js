@@ -13,6 +13,13 @@ vi.mock("@/lib/claudeAgent/loader.js", () => ({
   loadClaudeAgentSdk: async () => sdkState.sdk,
 }));
 
+function checkpointText(content) {
+  return content
+    .filter((block) => block.type === "text" && (block.text.startsWith("<conversation-checkpoint>") || block.text.startsWith("user: ") || block.text.startsWith("assistant: ")))
+    .map((block) => block.text)
+    .join("\n");
+}
+
 let install;
 let executorModule;
 let profileModule;
@@ -261,9 +268,9 @@ describe("claude agent sessions", () => {
     expect(text2).toContain("\"text\":\"hi\"");
     expect(sdk.state.closes).toBe(1);
     await viHelper.waitFor(() => expect(sdk.state.prompts).toHaveLength(2));
-    const checkpoint = sdk.state.prompts[1].message.content.find((block) => block.type === "text" && block.text.startsWith("<conversation-checkpoint>"));
-    expect(checkpoint.text).toContain("user: yo");
-    expect(checkpoint.text).toContain("assistant: hi");
+    const checkpoint = checkpointText(sdk.state.prompts[1].message.content);
+    expect(checkpoint).toContain("user: yo");
+    expect(checkpoint).toContain("assistant: hi");
   });
 
   it("forks the session at the last matching turn when the history is edited", async () => {
@@ -357,10 +364,10 @@ describe("claude agent sessions", () => {
     expect(sdk.state.queries).toHaveLength(2);
     expect(sdk.state.closes).toBe(1);
     await viHelper.waitFor(() => expect(sdk.state.prompts).toHaveLength(3));
-    const checkpoint = sdk.state.prompts[2].message.content.find((block) => block.type === "text" && block.text.startsWith("<conversation-checkpoint>"));
-    expect(checkpoint.text).toContain("user: hey");
-    expect(checkpoint.text).toContain("assistant: one");
-    expect(checkpoint.text).toContain("user: more-edited");
+    const checkpoint = checkpointText(sdk.state.prompts[2].message.content);
+    expect(checkpoint).toContain("user: hey");
+    expect(checkpoint).toContain("assistant: one");
+    expect(checkpoint).toContain("user: more-edited");
   });
 
   it("restarts from a checkpoint when an edit lands inside the packed starting history", async () => {
@@ -387,9 +394,9 @@ describe("claude agent sessions", () => {
     expect(sdk.state.queries[1].options.resume).toBeUndefined();
     expect(sdk.state.closes).toBe(1);
     await viHelper.waitFor(() => expect(sdk.state.prompts).toHaveLength(2));
-    const checkpoint = sdk.state.prompts[1].message.content.find((block) => block.type === "text" && block.text.startsWith("<conversation-checkpoint>"));
-    expect(checkpoint.text).toContain("user: hey");
-    expect(checkpoint.text).toContain("assistant: one");
+    const checkpoint = checkpointText(sdk.state.prompts[1].message.content);
+    expect(checkpoint).toContain("user: hey");
+    expect(checkpoint).toContain("assistant: one");
     expect(sdk.state.prompts[1].message.content.some((block) => block.type === "text" && block.text === "more-edited")).toBe(true);
   });
 
@@ -428,8 +435,8 @@ describe("claude agent sessions", () => {
     expect(text3).toContain("\"text\":\"three\"");
     expect(sdk.state.queries[1].options.resume).toBeUndefined();
     await viHelper.waitFor(() => expect(sdk.state.prompts).toHaveLength(3));
-    const checkpoint = sdk.state.prompts[2].message.content.find((block) => block.type === "text" && block.text.startsWith("<conversation-checkpoint>"));
-    expect(checkpoint.text).toContain("user: hey");
+    const checkpoint = checkpointText(sdk.state.prompts[2].message.content);
+    expect(checkpoint).toContain("user: hey");
   });
 
   it("falls back to a checkpoint restart when the forked session fails during boot", async () => {
@@ -462,9 +469,9 @@ describe("claude agent sessions", () => {
     expect(sdk.state.queries[1].options.resumeSessionAt).toBe(FORK_UUID);
     expect(sdk.state.queries[2].options.resume).toBeUndefined();
     await viHelper.waitFor(() => expect(sdk.state.prompts).toHaveLength(4));
-    const checkpoint = sdk.state.prompts[3].message.content.find((block) => block.type === "text" && block.text.startsWith("<conversation-checkpoint>"));
-    expect(checkpoint.text).toContain("user: hey");
-    expect(checkpoint.text).toContain("assistant: one");
+    const checkpoint = checkpointText(sdk.state.prompts[3].message.content);
+    expect(checkpoint).toContain("user: hey");
+    expect(checkpoint).toContain("assistant: one");
     expect(sdk.state.prompts[3].message.content.some((block) => block.type === "text" && block.text === "edited")).toBe(true);
   });
 
@@ -502,9 +509,9 @@ describe("claude agent sessions", () => {
     expect(text4).toContain("\"text\":\"four\"");
     expect(sdk.state.queries[2].options.resume).toBeUndefined();
     await viHelper.waitFor(() => expect(sdk.state.prompts).toHaveLength(4));
-    const checkpoint = sdk.state.prompts[3].message.content.find((block) => block.type === "text" && block.text.startsWith("<conversation-checkpoint>"));
-    expect(checkpoint.text).toContain("user: hey");
-    expect(checkpoint.text).toContain("assistant: one");
+    const checkpoint = checkpointText(sdk.state.prompts[3].message.content);
+    expect(checkpoint).toContain("user: hey");
+    expect(checkpoint).toContain("assistant: one");
   });
 
   it("falls back to a checkpoint when a multi-message delta is edited at its last message", async () => {
@@ -534,11 +541,11 @@ describe("claude agent sessions", () => {
     expect(text3).toContain("\"text\":\"three\"");
     expect(sdk.state.queries[1].options.resume).toBeUndefined();
     await viHelper.waitFor(() => expect(sdk.state.prompts).toHaveLength(3));
-    const checkpoint = sdk.state.prompts[2].message.content.find((block) => block.type === "text" && block.text.startsWith("<conversation-checkpoint>"));
-    expect(checkpoint.text).toContain("user: hey");
-    expect(checkpoint.text).toContain("assistant: one");
-    expect(checkpoint.text).toContain("user: alpha");
-    expect(checkpoint.text).not.toContain("user: beta");
+    const checkpoint = checkpointText(sdk.state.prompts[2].message.content);
+    expect(checkpoint).toContain("user: hey");
+    expect(checkpoint).toContain("assistant: one");
+    expect(checkpoint).toContain("user: alpha");
+    expect(checkpoint).not.toContain("user: beta");
   });
 
   it("falls back to a checkpoint when the fork point is a tool_result-only turn", async () => {
@@ -631,11 +638,12 @@ describe("claude agent sessions", () => {
     const text = await (await turn).response.text();
     expect(text).toContain("\"text\":\"hi\"");
     const runsDir = path.join(install.CLAUDE_AGENT_DIR, "runs");
-    expect(fs.readdirSync(runsDir)).toHaveLength(1);
+    expect(fs.readdirSync(runsDir)).toContain("cwd");
     const marker = path.join(profileModule.profileDir("conn-sess"), ".literouter-sync.json");
     fs.rmSync(marker, { force: true });
     await executorModule.__test__.stopAllSessions();
-    expect(fs.readdirSync(runsDir)).toHaveLength(0);
+    expect(fs.readdirSync(runsDir).filter((name) => name.startsWith("run-"))).toHaveLength(0);
+    expect(fs.existsSync(path.join(runsDir, "cwd", "conn-sess"))).toBe(true);
     await viHelper.waitFor(() => expect(fs.existsSync(marker)).toBe(true));
   });
 
@@ -677,8 +685,8 @@ describe("claude agent sessions", () => {
     await (await turn2).response.text();
     expect(sdk.state.closes).toBe(1);
     await viHelper.waitFor(() => expect(sdk.state.prompts).toHaveLength(2));
-    const checkpoint = sdk.state.prompts[1].message.content.find((block) => block.type === "text" && block.text.startsWith("<conversation-checkpoint>"));
-    expect(checkpoint.text).toContain("user: hey");
+    const checkpoint = checkpointText(sdk.state.prompts[1].message.content);
+    expect(checkpoint).toContain("user: hey");
     const toolNames = sdk.state.queries[1].options.mcpServers.literouter.tools.map((tool) => tool.name);
     expect(toolNames).toEqual(["other_tool"]);
   });
@@ -922,8 +930,8 @@ describe("claude agent sessions", () => {
     await (await turn2).response.text();
     expect(sdk.state.closes).toBe(0);
     await viHelper.waitFor(() => expect(sdk.state.prompts).toHaveLength(2));
-    const checkpoint = sdk.state.prompts[1].message.content.find((block) => block.type === "text" && block.text.startsWith("<conversation-checkpoint>"));
-    expect(checkpoint.text).toContain("user: hey");
+    const checkpoint = checkpointText(sdk.state.prompts[1].message.content);
+    expect(checkpoint).toContain("user: hey");
   });
 
   it("streams chunks to the client before the turn ends", async () => {

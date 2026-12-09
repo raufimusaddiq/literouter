@@ -1,13 +1,12 @@
-import fs from "node:fs";
-import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { CLAUDE_AGENT_DIR, isClaudeSetupTokenConnection } from "@/lib/claudeAgent/install.js";
+import { isClaudeSetupTokenConnection } from "@/lib/claudeAgent/install.js";
 import { resolveSessionId } from "../../utils/sessionManager.js";
 import { throwIfAborted } from "../../utils/requestTimeouts.js";
 import { acquireRunSlot, beginRun, canStartRun, endRun } from "./runSlots.js";
 import { recordingIterator } from "../../services/usage/claudeLive.js";
 import { captureClaudeInit } from "./probe.js";
 import {
+  agentWorkDir,
   authResponse,
   attachmentNotice,
   buildOptions,
@@ -244,7 +243,6 @@ function finishProcess(entry, process) {
   } finally {
     if (previous === undefined) delete env.CLAUDE_CONFIG_DIR;
     else env.CLAUDE_CONFIG_DIR = previous;
-    fs.rmSync(process.cwd, { recursive: true, force: true });
     process.profile.syncProfileCredentials(process.credentials).catch(() => {});
   }
 }
@@ -477,9 +475,7 @@ async function startProcess(entry, ctx, fork = null) {
   ctx.profile.markClaudeProfileBusy(ctx.connectionId, 1);
   let cwd = null;
   try {
-    const workRoot = path.join(CLAUDE_AGENT_DIR, "runs");
-    fs.mkdirSync(workRoot, { recursive: true });
-    cwd = fs.mkdtempSync(path.join(workRoot, "run-"));
+    cwd = agentWorkDir(ctx.connectionId);
     const pending = createPendingTools();
     const toolServer = ctx.tools.length > 0 ? buildToolServer(ctx.sdk, ctx.tools, pending) : null;
     const options = buildOptions({
@@ -548,7 +544,6 @@ async function startProcess(entry, ctx, fork = null) {
     })();
     return process;
   } catch (error) {
-    if (cwd) fs.rmSync(cwd, { recursive: true, force: true });
     ctx.profile.markClaudeProfileBusy(ctx.connectionId, -1);
     releaseSlot();
     throw error;

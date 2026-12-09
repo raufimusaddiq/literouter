@@ -21,6 +21,7 @@ vi.mock("@/lib/claudeAgent/loader.js", () => ({
 
 let install;
 let executorModule;
+let sharedModule;
 
 function seedInstall() {
   fs.rmSync(path.join(install.CLAUDE_AGENT_DIR, "node_modules"), { recursive: true, force: true });
@@ -116,6 +117,7 @@ beforeAll(async () => {
   const db = await import("@/lib/db/index.js");
   await db.initDb();
   executorModule = await import("../../open-sse/executors/claude-agent.js");
+  sharedModule = await import("../../open-sse/executors/claudeAgent/shared.js");
 });
 
 describe("claude agent executor", () => {
@@ -130,6 +132,41 @@ describe("claude agent executor", () => {
     const state = sdkState.sdk.state;
     expect(state.interrupts).toBe(1);
     expect(state.closes).toBe(1);
+  });
+
+  it("reuses one working directory per connection so the prompt prefix stays cacheable", async () => {
+    await (await runAgent(textStream("msg_cwd_1"))).response.text();
+    const first = sdkState.sdk.state.queries[0].options.cwd;
+    await (await runAgent(textStream("msg_cwd_2"))).response.text();
+    const second = sdkState.sdk.state.queries[0].options.cwd;
+    expect(second).toBe(first);
+    expect(path.basename(second)).toBe("conn-1");
+    expect(fs.existsSync(second)).toBe(true);
+
+    await (await runAgent(textStream("msg_cwd_3"), {}, { credentials: { ...oauthCredentials(), connectionId: "conn-2" } })).response.text();
+    const third = sdkState.sdk.state.queries[0].options.cwd;
+    expect(third).not.toBe(first);
+  });
+
+  it("keeps the checkpoint blocks of one turn byte-identical in the next turn", () => {
+    const turnOne = sharedModule.buildPromptContent({ messages: [
+      { role: "user", content: "a" },
+      { role: "assistant", content: [{ type: "text", text: "b" }] },
+      { role: "user", content: "c" },
+    ] });
+    const turnTwo = sharedModule.buildPromptContent({ messages: [
+      { role: "user", content: "a" },
+      { role: "assistant", content: [{ type: "text", text: "b" }] },
+      { role: "user", content: "c" },
+      { role: "assistant", content: [{ type: "text", text: "d" }] },
+      { role: "user", content: "e" },
+    ] });
+    const texts = (content) => content.filter((block) => block.type === "text").map((block) => block.text);
+    const first = texts(turnOne);
+    expect(texts(turnTwo).slice(0, first.length - 1)).toEqual(first.slice(0, -1));
+    expect(first[0].startsWith("<conversation-checkpoint>")).toBe(true);
+    expect(turnOne[turnOne.length - 2].cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
+    expect(turnTwo[turnTwo.length - 2].cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
   });
 
   it("captures tool_use with the original name and stops the session", async () => {
@@ -199,10 +236,12 @@ describe("claude agent executor", () => {
     expect(promptMessages).toHaveLength(1);
     expect(promptMessages[0].message.role).toBe("user");
     const content = promptMessages[0].message.content;
-    const checkpoint = content.find((block) => block.type === "text" && block.text.startsWith("<conversation-checkpoint>"));
-    expect(checkpoint.text).toContain("user: see attached");
-    expect(checkpoint.text).toContain("<tool_call id=\"tu_9\" name=\"my_tool\">{\"a\":1}</tool_call>");
-    expect(checkpoint.text).toContain("<tool_result id=\"tu_9\" is_error=\"true\">done</tool_result>");
+    const checkpointBlocks = content.filter((block) => block.type === "text" && (block.text.startsWith("<conversation-checkpoint>") || block.text.startsWith("user: ") || block.text.startsWith("assistant: ")));
+    const checkpoint = checkpointBlocks.map((block) => block.text).join("\n");
+    expect(checkpoint).toContain("user: see attached");
+    expect(checkpoint).toContain("<tool_call id=\"tu_9\" name=\"my_tool\">{\"a\":1}</tool_call>");
+    expect(checkpoint).toContain("<tool_result id=\"tu_9\" is_error=\"true\">done</tool_result>");
+    expect(checkpointBlocks[checkpointBlocks.length - 1].cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
     expect(content.some((block) => block.type === "image")).toBe(true);
     expect(content.some((block) => block.type === "text" && block.text === "latest")).toBe(true);
   });
@@ -305,7 +344,7 @@ describe("claude agent executor", () => {
     expect(options.effort).toBe("high");
     expect(options.systemPrompt).toEqual({ type: "preset", preset: "claude_code", append: "be nice\n\nYour tools are named mcp__literouter__<name>." });
     expect(options.cwd.startsWith(path.join(install.CLAUDE_AGENT_DIR, "runs"))).toBe(true);
-    await vi.waitFor(() => expect(fs.existsSync(options.cwd)).toBe(false));
+    expect(fs.existsSync(options.cwd)).toBe(true);
   });
 
   it("passes the setup token as CLAUDE_CODE_OAUTH_TOKEN for setup-token connections", async () => {
