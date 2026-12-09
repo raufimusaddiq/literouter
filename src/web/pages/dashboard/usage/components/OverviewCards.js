@@ -34,6 +34,11 @@ export default function OverviewCards({ stats }) {
       value: `${Math.round(stats.cacheEfficiency * 100)}%`,
       exact: `${Math.round(stats.cacheEfficiency * 100)}% read · ${fmt(stats.totalCacheReadTokens)} read / ${fmt(stats.totalCacheCreationTokens)} written`,
     }]),
+    ...(stats.claudeCacheEfficiency == null ? [] : [{
+      label: stats.claudeCacheEfficiency < 0.5 ? "Claude cache efficiency (low)" : "Claude cache efficiency",
+      value: `${Math.round(stats.claudeCacheEfficiency * 100)}%`,
+      exact: `${Math.round(stats.claudeCacheEfficiency * 100)}% read · ${fmt(stats.claudeCacheReadTokens)} read / ${fmt(stats.claudeCacheCreationTokens)} written`,
+    }]),
     {
       label: "Output tokens",
       value: compact(stats.totalCompletionTokens),
