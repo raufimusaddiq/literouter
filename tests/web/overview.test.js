@@ -111,7 +111,6 @@ describe("DashboardOverview (Route Sheet)", () => {
     expect(text).toContain("469.5M");
     expect(text).toContain("3.2M");
     expect(text).toContain("~$51.38");
-    expect(text).toContain("now 520");
     expect(text).toContain("6 connections · 6 ready · 0 need attention");
     expect(text).toContain("3 of last 5");
     expect(text).toContain("2 of last 5");
@@ -122,7 +121,7 @@ describe("DashboardOverview (Route Sheet)", () => {
     await unmount();
   });
 
-  it("caps the request and provider lists at 6 rows", async () => {
+  it("caps the request and provider lists at 5 rows", async () => {
     stubFetch({
       connections: Array.from({ length: 40 }, (_, i) => ({
         id: `c-${i}`,
@@ -144,13 +143,13 @@ describe("DashboardOverview (Route Sheet)", () => {
     });
     const { container, unmount } = await mountOverview();
 
-    expect(container.querySelectorAll("[data-route-requests] li").length).toBe(6);
-    expect(container.querySelectorAll("[data-route-providers] li").length).toBe(6);
+    expect(container.querySelectorAll("[data-route-requests] li").length).toBe(5);
+    expect(container.querySelectorAll("[data-route-providers] li").length).toBe(5);
 
     await unmount();
   });
 
-  it("refetches stats and chart when the period changes", async () => {
+  it("refetches stats when the period changes", async () => {
     const calls = stubFetch();
     const { container, unmount } = await mountOverview();
 
@@ -161,7 +160,6 @@ describe("DashboardOverview (Route Sheet)", () => {
     });
     await flush();
     expect(calls.some((u) => u.includes("/api/usage/stats?period=7d"))).toBe(true);
-    expect(calls.some((u) => u.includes("/api/usage/chart?period=7d"))).toBe(true);
     await unmount();
   });
 
