@@ -13,7 +13,7 @@ const PERIODS = [
   { value: "24h", label: "24h" },
   { value: "7d", label: "7D" },
 ];
-const LIST_ROWS = 5;
+const LIST_ROWS = 4;
 
 const fmtUpdatedTime = (date) => {
   if (!date) return "";
@@ -108,12 +108,12 @@ export default function DashboardOverview() {
 
   const hasConnections = health.total > 0;
   const stats = traffic.stats;
-  const recent = useMemo(() => (stats?.recentRequests || []).slice(0, LIST_ROWS), [stats?.recentRequests]);
+  const recent = useMemo(() => stats?.recentRequests || [], [stats?.recentRequests]);
   const periodLabel = PERIODS.find((p) => p.value === period)?.label || "24h";
   const updatedText = fmtUpdatedTime(lastUpdated);
 
   return (
-    <div className="flex min-w-0 flex-col gap-7">
+    <div className="flex min-w-0 flex-col gap-6">
       <div className="flex flex-wrap items-center gap-3 sm:gap-5">
         <h1 className="text-[24px] leading-[30px] font-semibold tracking-[-0.025em] text-ink sm:text-[30px] sm:leading-[36px]">
           Overview
