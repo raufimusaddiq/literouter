@@ -5,7 +5,6 @@ import { Link } from "@/web/router";
 import { Button, SegmentedControl, Skeleton } from "@/shared/components";
 import { classifyConnection, getConnectionHealthStats, HEALTH } from "@/shared/utils/connectionHealth";
 import { useOrigin } from "@/shared/hooks/useOrigin";
-import { niceTicks } from "./overview/niceTicks";
 import RoutesBand from "./overview/RoutesBand";
 import OverviewCards from "./usage/components/OverviewCards";
 
@@ -14,102 +13,14 @@ const PERIODS = [
   { value: "24h", label: "24h" },
   { value: "7d", label: "7D" },
 ];
-const LIST_ROWS = 6;
+const LIST_ROWS = 5;
 
-const fmtInt = (n) => Math.round(Number(n) || 0).toLocaleString("en-US");
-const fmtCompact = (n) => {
-  const v = Number(n) || 0;
-  if (v >= 1e9) return `${(v / 1e9).toFixed(1)}B`;
-  if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
-  if (v >= 1e4) return `${(v / 1e3).toFixed(1)}K`;
-  return fmtInt(v);
-};
 const fmtUpdatedTime = (date) => {
   if (!date) return "";
   const hh = String(date.getHours()).padStart(2, "0");
   const mm = String(date.getMinutes()).padStart(2, "0");
   return `${hh}:${mm}`;
 };
-
-function RequestsChart({ buckets }) {
-  const max = Math.max(0, ...buckets.map((b) => b.requests || 0));
-  const ticksAsc = niceTicks(max, 4);
-  const topTick = ticksAsc[ticksAsc.length - 1] || 1;
-  const ticks = [...ticksAsc].reverse();
-  const labelEvery = Math.max(1, Math.ceil(buckets.length / 6));
-  const lastBucket = buckets[buckets.length - 1];
-  const currentValue = lastBucket?.requests || 0;
-
-  return (
-    <div
-      className="flex gap-2.5 pt-6"
-      role="img"
-      aria-label={`Requests over time, peak ${fmtInt(max)} per bucket, current ${fmtInt(currentValue)}`}
-    >
-      <div
-        className="flex h-[154px] w-10 shrink-0 flex-col justify-between text-right font-mono text-[11px] leading-none text-faint sm:h-[168px]"
-        aria-hidden="true"
-      >
-        {ticks.map((t, i) => <span key={i}>{fmtCompact(t)}</span>)}
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="relative h-[154px] sm:h-[168px]">
-          <div className="pointer-events-none absolute inset-0 flex flex-col justify-between" aria-hidden="true">
-            {ticks.map((_, i) => (
-              <div
-                key={i}
-                className={i === ticks.length - 1 ? "border-t border-line-strong" : "border-t border-dashed border-grid"}
-              />
-            ))}
-          </div>
-          <div className="absolute inset-0 flex items-end gap-[3px] sm:gap-1.5">
-            {buckets.map((b, i) => {
-              const isCurrent = i === buckets.length - 1;
-              const reqCount = b.requests || 0;
-              const pct = (reqCount / topTick) * 100;
-              return (
-                <div
-                  key={i}
-                  className="group relative flex h-full min-w-0 flex-1 items-end justify-center"
-                  title={`${b.label}: ${fmtInt(reqCount)} requests`}
-                >
-                  <div
-                    className={`relative w-full max-w-[34px] rounded-t-[1.5px] transition-opacity group-hover:opacity-85 ${
-                      isCurrent ? "bg-mark" : "bg-bar"
-                    }`}
-                    style={{ height: `${pct}%`, minHeight: reqCount > 0 ? 2 : 1 }}
-                  >
-                    {isCurrent ? (
-                      <span className="pointer-events-none absolute bottom-full right-0 mb-1.5 whitespace-nowrap rounded-[3px] bg-mark px-1.5 py-[3px] font-mono text-[11px] leading-none font-medium text-mark-ink">
-                        now {fmtCompact(reqCount)}
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-        <div className="mt-2 flex gap-[3px] font-mono text-[11px] text-faint sm:gap-1.5" aria-hidden="true">
-          {buckets.map((b, i) => {
-            const showTick = i % labelEvery === 0;
-            const tickIndex = Math.floor(i / labelEvery);
-            return (
-              <span
-                key={i}
-                className="relative min-w-0 flex-1 overflow-visible whitespace-nowrap"
-              >
-                {showTick ? (
-                  <span className={tickIndex % 2 === 1 ? "hidden sm:inline" : "inline"}>{b.label}</span>
-                ) : null}
-              </span>
-            );
-          })}
-        </div>
-      </div>
-    </div>
-  );
-}
 
 export default function DashboardOverview() {
   const trafficHeadingId = useId();
@@ -119,7 +30,7 @@ export default function DashboardOverview() {
   const [copied, setCopied] = useState(false);
   const [period, setPeriod] = useState("24h");
   const [lastUpdated, setLastUpdated] = useState(null);
-  const [traffic, setTraffic] = useState({ buckets: [], stats: null, loading: true, error: false });
+  const [traffic, setTraffic] = useState({ stats: null, loading: true, error: false });
 
   const load = useCallback(async () => {
     setError("");
@@ -144,13 +55,10 @@ export default function DashboardOverview() {
 
   const loadTraffic = useCallback(async (p) => {
     try {
-      const [chartRes, statsRes] = await Promise.all([
-        fetch(`/api/usage/chart?period=${p}`),
-        fetch(`/api/usage/stats?period=${p}`),
-      ]);
-      if (!chartRes.ok || !statsRes.ok) throw new Error("usage unavailable");
-      const [buckets, stats] = await Promise.all([chartRes.json(), statsRes.json()]);
-      setTraffic({ buckets: Array.isArray(buckets) ? buckets : [], stats, loading: false, error: false });
+      const statsRes = await fetch(`/api/usage/stats?period=${p}`);
+      if (!statsRes.ok) throw new Error("usage unavailable");
+      const stats = await statsRes.json();
+      setTraffic({ stats, loading: false, error: false });
       setLastUpdated(new Date());
     } catch {
       setTraffic((prev) => ({ ...prev, loading: false, error: true }));
@@ -279,20 +187,10 @@ export default function DashboardOverview() {
             <div className="mt-4">
               {traffic.loading ? (
                 <Skeleton className="h-[240px] w-full rounded-md" />
+              ) : traffic.error ? (
+                <p className="py-10 text-center text-sm text-muted">Usage data could not be loaded.</p>
               ) : (
                 <OverviewCards stats={stats} periodLabel={periodLabel} />
-              )}
-            </div>
-
-            <div className="mt-2">
-              {traffic.loading ? (
-                <Skeleton className="mt-4 h-[190px] w-full rounded-md" />
-              ) : traffic.error ? (
-                <p className="py-16 text-center text-sm text-muted">Usage data could not be loaded.</p>
-              ) : traffic.buckets.length === 0 ? (
-                <p className="py-16 text-center text-sm text-muted">No traffic in this period.</p>
-              ) : (
-                <RequestsChart buckets={traffic.buckets} />
               )}
             </div>
 

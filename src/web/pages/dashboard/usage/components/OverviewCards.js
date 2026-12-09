@@ -97,9 +97,9 @@ export default function OverviewCards({ stats, periodLabel = "" }) {
   const finding = totalRequests === 0
     ? "No traffic in this period."
     : [
-      readShare == null ? null : `Cache serves ${pct(readShare)} of cacheable input (${compact(fresh)} of ${compact(input)} tokens were new).`,
-      top ? `${top.name} carries ${pct(top.share)} of ${fmt(totalRequests)} requests.` : null,
-      claudeShare == null ? null : `Claude alone reads ${pct(claudeShare)}.`,
+      readShare == null ? null : `Cache serves ${pct(readShare)} of cacheable input;`,
+      top ? `${top.name} takes ${pct(top.share)} of requests;` : null,
+      claudeShare == null ? null : `Claude reads ${pct(claudeShare)}.`,
     ].filter(Boolean).join(" ");
 
   const cacheSegments = [
