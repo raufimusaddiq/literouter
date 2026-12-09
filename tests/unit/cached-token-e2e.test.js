@@ -64,4 +64,27 @@ describe("cached-token end-to-end (persist + aggregate + cost)", () => {
     expect(hist[0].tokens.prompt_tokens).toBe(1000);
     expect(hist[0].tokens.cached_tokens).toBe(600);
   });
+
+  it("reports Claude-only cache efficiency next to the all-provider figure", async () => {
+    const canonical = canonicalizeUsage({
+      prompt_tokens: 100,
+      completion_tokens: 10,
+      cache_read_input_tokens: 300,
+      cache_creation_input_tokens: 100,
+    });
+    await db.saveRequestUsage({
+      provider: "claude",
+      model: "claude-opus-5-5",
+      connectionId: "c-claude",
+      tokens: canonical,
+      endpoint: "/v1/messages",
+      status: "ok",
+    });
+
+    const stats = await db.getUsageStats("today");
+    expect(stats.claudeCacheReadTokens).toBe(300);
+    expect(stats.claudeCacheCreationTokens).toBe(100);
+    expect(stats.claudeCacheEfficiency).toBeCloseTo(0.75, 10);
+    expect(stats.cacheEfficiency).not.toBe(stats.claudeCacheEfficiency);
+  });
 });

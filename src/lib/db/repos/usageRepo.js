@@ -492,19 +492,20 @@ function cacheRatio(read, create) {
   return total > 0 ? read / total : null;
 }
 
-function getLiveCacheTotals(db, period, cutoff) {
-  const hit = cacheTotalsCache.get(period);
+function getLiveCacheTotals(db, period, cutoff, provider = null) {
+  const key = provider ? `${period}\u0000${provider}` : period;
+  const hit = cacheTotalsCache.get(key);
   const now = Date.now();
   if (hit && hit.dbRef === db && now - hit.at < LIVE_STATS_TTL_MS && hit.cutoff === cutoff) return hit.totals;
   const row = db.get(
     `SELECT
        COALESCE(SUM(CASE WHEN json_valid(tokens) THEN COALESCE(NULLIF(json_extract(tokens,'$.cache_read_input_tokens'),0), json_extract(tokens,'$.cached_tokens'), 0) ELSE 0 END), 0) AS readTokens,
        COALESCE(SUM(CASE WHEN json_valid(tokens) THEN COALESCE(NULLIF(json_extract(tokens,'$.cache_creation_input_tokens'),0), json_extract(tokens,'$.prompt_tokens_details.cache_creation_tokens'), 0) ELSE 0 END), 0) AS createTokens
-     FROM usageHistory WHERE timestamp >= ?`,
-    [cutoff]
+     FROM usageHistory WHERE timestamp >= ?${provider ? " AND provider = ?" : ""}`,
+    provider ? [cutoff, provider] : [cutoff]
   );
   const totals = { readTokens: row?.readTokens || 0, createTokens: row?.createTokens || 0 };
-  cacheTotalsCache.set(period, { at: now, dbRef: db, cutoff, totals });
+  cacheTotalsCache.set(key, { at: now, dbRef: db, cutoff, totals });
   return totals;
 }
 
@@ -754,6 +755,12 @@ export async function getUsageStats(period = "all") {
     stats.totalCacheReadTokens = measuredRead;
     stats.totalCacheCreationTokens = measuredCreate;
     stats.cacheEfficiency = cacheRatio(measuredRead, measuredCreate);
+
+    const claudeCutoff = new Date(maxDays ? Date.now() - maxDays * 86400000 : 0).toISOString();
+    const claudeTotals = getLiveCacheTotals(db, period, claudeCutoff, "claude");
+    stats.claudeCacheReadTokens = claudeTotals.readTokens;
+    stats.claudeCacheCreationTokens = claudeTotals.createTokens;
+    stats.claudeCacheEfficiency = cacheRatio(claudeTotals.readTokens, claudeTotals.createTokens);
   } else {
     let cutoff;
     if (period === "today") {
@@ -844,6 +851,11 @@ export async function getUsageStats(period = "all") {
     stats.totalCacheReadTokens = cacheTotals.readTokens;
     stats.totalCacheCreationTokens = cacheTotals.createTokens;
     stats.cacheEfficiency = cacheRatio(cacheTotals.readTokens, cacheTotals.createTokens);
+
+    const claudeTotals = getLiveCacheTotals(db, period, cutoff, "claude");
+    stats.claudeCacheReadTokens = claudeTotals.readTokens;
+    stats.claudeCacheCreationTokens = claudeTotals.createTokens;
+    stats.claudeCacheEfficiency = cacheRatio(claudeTotals.readTokens, claudeTotals.createTokens);
   }
 
   stats.totalRequests = Object.values(stats.byProvider).reduce((sum, p) => sum + (p.requests || 0), 0);
