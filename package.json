@@ -9,7 +9,7 @@
   "scripts": {
     "gen:routes": "bun scripts/gen-route-table.mjs",
     "gen:icons": "bun scripts/gen-icon-font.mjs",
-    "test": "bun test tests/property",
+    "test": "bun test --preload ./tests/helpers/data-dir.js tests/property",
     "test:model": "tear test --runs 200",
     "dev": "bun --hot src/server/index.js",
     "build": "bun scripts/build.mjs",
