@@ -275,16 +275,17 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
 
       const LOOPBACK_CALLBACKS = {
         chatgpt: "http://127.0.0.1:1455/auth/callback",
+        "chatgpt-usage": "http://localhost:1455/auth/callback",
         xai: "http://127.0.0.1:56121/callback",
       };
-      const PROXY_PROVIDERS = new Set(["chatgpt", "xai"]);
+      const PROXY_PROVIDERS = new Set(["chatgpt", "chatgpt-usage", "xai"]);
 
       const appPort = window.location.port || (window.location.protocol === "https:" ? "443" : "80");
       let redirectUri = LOOPBACK_CALLBACKS[provider] || `http://localhost:${appPort}/callback`;
 
       const authorizeUrl = new URL(`/api/oauth/${provider}/authorize`, window.location.origin);
       authorizeUrl.searchParams.set("redirect_uri", redirectUri);
-      if (provider === "chatgpt" && reconnectConnectionId) {
+      if ((provider === "chatgpt" || provider === "chatgpt-usage") && reconnectConnectionId) {
         authorizeUrl.searchParams.set("reconnect_connection_id", reconnectConnectionId);
       }
       if (oauthMeta) {
@@ -553,10 +554,10 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       const errorParam = url.searchParams.get("error");
       const issuedClientId = url.searchParams.get("client_id");
 
-      if (provider === "chatgpt" && (url.origin + url.pathname !== authData?.redirectUri || url.username || url.password || url.hash)) {
+      if ((provider === "chatgpt" || provider === "chatgpt-usage") && (url.origin + url.pathname !== authData?.redirectUri || url.username || url.password || url.hash)) {
         throw new Error("Paste the full callback URL from this ChatGPT sign-in");
       }
-      if (provider === "chatgpt" && !matchesOAuthState(authData?.state, state)) {
+      if ((provider === "chatgpt" || provider === "chatgpt-usage") && !matchesOAuthState(authData?.state, state)) {
         throw new Error("ChatGPT callback state does not match this sign-in attempt");
       }
 

@@ -40,12 +40,16 @@ export default function ConnectionQuotaCard({
   onToggleConnectionActive,
   onHideQuota,
   onShowQuota,
+  usageLink,
+  onLinkUsage,
+  onUnlinkUsage,
 }) {
   const isInactive = conn.isActive === false;
   const rowBusy = deletingId === conn.id || togglingId === conn.id;
   const rawQuotas = quota?.quotas || [];
   const visibleQuotas = filterQuotasByVisibility(conn.provider, rawQuotas, quotaVisibility);
   const hiddenQuotaRows = getHiddenQuotaRows(conn.provider, rawQuotas, quotaVisibility);
+  const usageLinkStatus = quota?.raw?.usageLinkStatus || usageLink?.status || "active";
   const kiroStatusDot = isInactive
     ? "bg-faint"
     : conn.testStatus === "active" || conn.testStatus === "success"
@@ -236,6 +240,36 @@ export default function ConnectionQuotaCard({
           <p className={`${rawQuotas.length > 0 ? "mt-2 px-1 text-[11px] leading-relaxed" : "py-5 text-center text-xs"} ${quota.raw?.limitReached ? "text-danger" : "text-muted"}`}>
             {quota.message}
           </p>
+        )}
+        {conn.provider === "chatgpt" && usageLink && (
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-line px-1 pt-2 text-[11px] text-muted">
+            <span className="min-w-0 break-words">
+              {usageLink.linked
+                ? `Quota read from the linked Codex sign-in${usageLink.email ? ` (${usageLink.email})` : ""}.`
+                : "Read plan quota with an optional Codex CLI sign-in."}
+            </span>
+            {usageLink.linked && usageLinkStatus !== "expired" ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                icon="link_off"
+                onClick={() => onUnlinkUsage(conn)}
+                disabled={rowBusy}
+              >
+                Unlink usage
+              </Button>
+            ) : (
+              <Button
+                variant="secondary"
+                size="sm"
+                icon="link"
+                onClick={() => onLinkUsage(conn)}
+                disabled={rowBusy}
+              >
+                {usageLink.linked ? "Relink usage" : "Link usage (Codex sign-in)"}
+              </Button>
+            )}
+          </div>
         )}
         {hiddenQuotaRows.length > 0 && (
           <div className="mt-2 flex min-w-0 items-center gap-1 border-t border-line pt-2 text-[11px] text-muted">

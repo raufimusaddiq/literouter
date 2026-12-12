@@ -94,6 +94,34 @@ workspace variant), the connection records the time and the card shows "Plan lim
 reached at <time> UTC" in red until a later request succeeds. It never shows a
 reset time, because OpenAI documents none.
 
+## Usage link (optional)
+
+The ChatGPT Plan connection can show real plan quota without changing how
+requests are served. The quota card and the connection row offer **Link usage
+(Codex sign-in)**: a separate, legacy Codex CLI sign-in using the Codex OAuth
+client (`app_EMoamEEZ73f0CkXaXp7hrann`) that is stored on the existing ChatGPT
+Plan connection as `the connection's top-level `usageLink` field (outside `providerSpecificData`, which the ChatGPT Plan refresh rewrites)`. Nothing else changes: no
+second provider appears in any list, no second connection is created, and
+inference never uses the linked token.
+
+The link is only a read path to
+`GET https://chatgpt.com/backend-api/wham/usage`, an endpoint OpenAI documents
+only for the Codex CLI, not for apps. It is unofficial and may break at any
+time. The dashboard reads the 5-hour and weekly windows from it and names the
+plan from `plan_type`. If the link is missing, the card behaves exactly as
+before. If the link is rejected, expired or the refresh fails, the card keeps
+the old message and adds "Usage link expired or rejected; relink.", and the
+linked token is only erased when the refresh answer is unrecoverable
+(`invalid_grant`). Rotated tokens are written back to the same connection.
+
+The link is refused when the Codex sign-in account email differs from the
+ChatGPT Plan connection email, because a different account would show the wrong
+quota. **Unlink usage** removes only the stored link.
+
+The usage link uses the Codex app's registered callback `http://localhost:1455/auth/callback`, so paste that callback URL when the browser is not on the gateway host. Port 1455 is shared with the ChatGPT Plan sign-in proxy. A concurrent sign-in
+that cannot bind the port falls back to the pasted callback URL, exactly like
+ChatGPT Plan sign-in does.
+
 ## Limitations
 
 - Only `POST /v1/responses` is used. Chat Completions requests are translated.
@@ -106,7 +134,8 @@ reset time, because OpenAI documents none.
   attempt requires a fresh sign-in. The attempt store is in process, so a
   multi-replica deployment must route the callback to the replica that started
   the sign-in.
-- The ChatGPT backend (`chatgpt.com/backend-api`) is never used by this provider.
+- The ChatGPT backend (`chatgpt.com/backend-api`) is never used for model
+  traffic. The optional usage link reads `wham/usage` from it, and only that.
 
 ## Verifying a deployment
 

@@ -37,7 +37,7 @@ import {
   ACCOUNT_FILTER_OPTIONS,
 } from "./utils";
 import Card from "@/shared/components/Card";
-import { Button, EditConnectionModal, Select } from "@/shared/components";
+import { Button, EditConnectionModal, OAuthModal, Select } from "@/shared/components";
 import { USAGE_SUPPORTED_PROVIDERS } from "@/shared/constants/providers";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { runWithConcurrency, withTimeout, TimeoutError } from "@/lib/asyncLimits";
@@ -61,6 +61,7 @@ export default function ProviderLimits() {
   const [deletingId, setDeletingId] = useState(null);
   const [togglingId, setTogglingId] = useState(null);
   const [showEditModal, setShowEditModal] = useState(false);
+  const [usageLinkConnection, setUsageLinkConnection] = useState(null);
   const [selectedConnection, setSelectedConnection] = useState(null);
   const [proxyPools, setProxyPools] = useState([]);
   const [providerFilter, setProviderFilter] = useState("all");
@@ -319,6 +320,43 @@ export default function ProviderLimits() {
       }
     },
     [selectedConnection, fetchConnections, fetchQuota],
+  );
+
+  const refreshAfterUsageLink = useCallback(
+    async (connectionId, provider) => {
+      await fetchConnections(page);
+      if (USAGE_SUPPORTED_PROVIDERS.includes(provider)) {
+        await fetchQuota(connectionId, provider, { force: true });
+      }
+    },
+    [fetchConnections, fetchQuota, page],
+  );
+
+  const handleUsageLinkSuccess = useCallback(async () => {
+    const target = usageLinkConnection;
+    setUsageLinkConnection(null);
+    if (target) await refreshAfterUsageLink(target.id, target.provider);
+  }, [usageLinkConnection, refreshAfterUsageLink]);
+
+  const handleUnlinkUsage = useCallback(
+    async (conn) => {
+      try {
+        const res = await fetch("/api/oauth/chatgpt-usage/unlink", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ connectionId: conn.id }),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          console.error("Error unlinking ChatGPT usage:", data?.error || res.statusText);
+          return;
+        }
+        await refreshAfterUsageLink(conn.id, conn.provider);
+      } catch (error) {
+        console.error("Error unlinking ChatGPT usage:", error);
+      }
+    },
+    [refreshAfterUsageLink],
   );
 
   useEffect(() => {
@@ -891,6 +929,13 @@ export default function ProviderLimits() {
             onToggleConnectionActive={handleToggleConnectionActive}
             onHideQuota={handleHideQuota}
             onShowQuota={handleShowQuota}
+            usageLink={conn.provider === "chatgpt" ? {
+              linked: conn.providerSpecificData?.usageLinked === true,
+              status: conn.providerSpecificData?.usageLinkStatus || "active",
+              email: conn.providerSpecificData?.usageLinkedEmail || null,
+            } : null}
+            onLinkUsage={setUsageLinkConnection}
+            onUnlinkUsage={handleUnlinkUsage}
           />
         ))}
       </div>
@@ -918,6 +963,15 @@ export default function ProviderLimits() {
           setShowEditModal(false);
           setSelectedConnection(null);
         }}
+      />
+
+      <OAuthModal
+        isOpen={!!usageLinkConnection}
+        provider="chatgpt-usage"
+        providerInfo={{ name: "Codex usage account" }}
+        reconnectConnectionId={usageLinkConnection?.id}
+        onSuccess={handleUsageLinkSuccess}
+        onClose={() => setUsageLinkConnection(null)}
       />
     </div>
   );

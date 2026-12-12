@@ -1,3 +1,4 @@
+import { CHATGPT_USAGE_LINK_OAUTH } from "open-sse/config/chatgptUsageLink.js";
 import { platform, arch } from "os";
 import { ANTIGRAVITY_OAUTH_CLIENT, GOOGLE_OAUTH_CLIENT } from "open-sse/providers/shared.js";
 import { PROVIDER_OAUTH, PROVIDERS as REGISTRY_PROVIDERS } from "open-sse/providers/index.js";
@@ -14,6 +15,8 @@ function getOAuthPlatformEnum() {
 export const CLAUDE_CONFIG = { ...PROVIDER_OAUTH["claude"] };
 
 export const CHATGPT_CONFIG = { ...PROVIDER_OAUTH["chatgpt"] };
+
+export const CHATGPT_USAGE_CONFIG = { ...CHATGPT_USAGE_LINK_OAUTH, extraParams: { ...CHATGPT_USAGE_LINK_OAUTH.extraParams } };
 
 export const GEMINI_CONFIG = { ...GOOGLE_OAUTH_CLIENT, ...PROVIDER_OAUTH["gemini-cli"] };
 

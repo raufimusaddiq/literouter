@@ -50,6 +50,7 @@ export default function ProviderDetailPage() {
   const [proxyPools, setProxyPools] = useState([]);
   const [showOAuthModal, setShowOAuthModal] = useState(false);
   const [reconnectConnectionId, setReconnectConnectionId] = useState(null);
+  const [usageLinkConnection, setUsageLinkConnection] = useState(null);
   const [showXiaomiMimoModal, setShowXiaomiMimoModal] = useState(false);
   const [showIFlowCookieModal, setShowIFlowCookieModal] = useState(false);
   const [showAddApiKeyModal, setShowAddApiKeyModal] = useState(false);
@@ -860,6 +861,29 @@ export default function ProviderDetailPage() {
     setReconnectConnectionId(null);
   };
 
+  const handleUsageLinkSuccess = () => {
+    setUsageLinkConnection(null);
+    fetchConnections();
+  };
+
+  const handleUnlinkUsage = async (connection) => {
+    try {
+      const res = await fetch("/api/oauth/chatgpt-usage/unlink", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ connectionId: connection.id }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        console.error("Error unlinking ChatGPT usage:", data?.error || res.statusText);
+        return;
+      }
+      await fetchConnections();
+    } catch (error) {
+      console.log("Error unlinking ChatGPT usage:", error);
+    }
+  };
+
   const handleReconnect = (connection) => {
     setShowEditModal(false);
     setReconnectConnectionId(connection.id);
@@ -1052,6 +1076,13 @@ export default function ProviderDetailPage() {
                 onMoveUp={() => handleSwapPriority(index, index - 1)}
                 onMoveDown={() => handleSwapPriority(index, index + 1)}
                 onToggleActive={(isActive) => handleUpdateConnectionStatus(conn.id, isActive)}
+                usageLink={providerId === "chatgpt" ? {
+                  linked: conn.providerSpecificData?.usageLinked === true,
+                  status: conn.providerSpecificData?.usageLinkStatus || "active",
+                  email: conn.providerSpecificData?.usageLinkedEmail || null,
+                } : null}
+                onLinkUsage={setUsageLinkConnection}
+                onUnlinkUsage={handleUnlinkUsage}
                 autoPing={AUTO_PING_SETTINGS_KEYS[providerId] && conn.authType === "oauth" ? {
                   on: autoPing.connections[conn.id] === true,
                   onToggle: (on) => handleAutoPingConnection(conn.id, on),
@@ -1893,6 +1924,15 @@ export default function ProviderDetailPage() {
           onClose={closeOAuthModal}
         />
       )}
+
+      <OAuthModal
+        isOpen={!!usageLinkConnection}
+        provider="chatgpt-usage"
+        providerInfo={{ name: "Codex usage account" }}
+        reconnectConnectionId={usageLinkConnection?.id}
+        onSuccess={handleUsageLinkSuccess}
+        onClose={() => setUsageLinkConnection(null)}
+      />
 
       <XiaomiMimoAuthModal
         isOpen={showXiaomiMimoModal}

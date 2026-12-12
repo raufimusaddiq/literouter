@@ -1,8 +1,11 @@
 import http from "http";
 import { URL } from "url";
-import { CHATGPT_CONFIG, ZED_HOSTED_CONFIG } from "../constants/oauth.js";
+import { CHATGPT_CONFIG, CHATGPT_USAGE_CONFIG, ZED_HOSTED_CONFIG } from "../constants/oauth.js";
 import { decryptCallback } from "../providers/xiaomi-mimo.js";
 import { createProviderConnection } from "@/models";
+import { applyUsageLink } from "../chatgptUsageLink.js";
+
+const ATTEMPT_PROXY_PROVIDERS = new Set(["chatgpt", "chatgpt-usage"]);
 
 function isLoopbackOrigin(origin) {
   if (!origin) return true;
@@ -135,12 +138,17 @@ export async function persistProxyConnection({ provider, tokenData, reconnectCon
     reconnectConnectionId: resultReconnectId,
     ...connectionData
   } = tokenData;
-  const targetConnectionId = provider === "chatgpt"
+  const targetConnectionId = ATTEMPT_PROXY_PROVIDERS.has(provider)
     ? (resultReconnectId || reconnectConnectionId)
     : null;
   const expiresAt = connectionData.expiresIn
     ? new Date(Date.now() + connectionData.expiresIn * 1000).toISOString()
     : null;
+
+  if (provider === "chatgpt-usage") {
+    if (!targetConnectionId) throw new Error("Usage link has no ChatGPT Plan connection to attach to");
+    return applyUsageLink(targetConnectionId, tokenData);
+  }
 
   if (targetConnectionId) {
     const { getProviderConnectionById, updateProviderConnection } = await import("@/models");
@@ -201,15 +209,16 @@ export function createFixedPortProxy({ provider, port, timeoutMs, exchange }) {
         const state = url.searchParams.get("state");
         const session = state ? sessions.get(state) : null;
 
-        if (provider === "chatgpt" && (!session || session.status !== "pending" ||
-          url.pathname !== "/auth/callback" || req.headers.host !== `127.0.0.1:${activePort}`)) {
+        if (ATTEMPT_PROXY_PROVIDERS.has(provider) && (!session || session.status !== "pending" ||
+          url.pathname !== "/auth/callback" ||
+          !(provider === "chatgpt-usage" ? [`localhost:${activePort}`, `127.0.0.1:${activePort}`] : [`127.0.0.1:${activePort}`]).includes(req.headers.host))) {
           res.writeHead(400);
           res.end("Invalid ChatGPT callback");
           return;
         }
 
         if (session) {
-          if (provider === "chatgpt") session.status = "exchanging";
+          if (ATTEMPT_PROXY_PROVIDERS.has(provider)) session.status = "exchanging";
           try {
             const errorParam = url.searchParams.get("error");
             if (errorParam) {
@@ -266,15 +275,15 @@ export function createFixedPortProxy({ provider, port, timeoutMs, exchange }) {
     });
 
   const registerSession = ({ state, codeVerifier, redirectUri, reconnectConnectionId }) => {
-    if (!state || (!codeVerifier && provider !== "chatgpt") || !redirectUri) return false;
+    if (!state || (!codeVerifier && !ATTEMPT_PROXY_PROVIDERS.has(provider)) || !redirectUri) return false;
     sessions.set(state, {
-      ...(provider === "chatgpt" ? {} : { codeVerifier }),
+      ...(ATTEMPT_PROXY_PROVIDERS.has(provider) ? {} : { codeVerifier }),
       redirectUri,
       reconnectConnectionId: reconnectConnectionId || null,
       status: "pending",
       createdAt: Date.now(),
     });
-    if (provider === "chatgpt") setTimeout(() => sessions.delete(state), timeoutMs + 60000).unref();
+    if (ATTEMPT_PROXY_PROVIDERS.has(provider)) setTimeout(() => sessions.delete(state), timeoutMs + 60000).unref();
     return true;
   };
 
@@ -302,6 +311,13 @@ const chatgptProxy = createFixedPortProxy({
   exchange: (ctx) => exchangeProviderCode("chatgpt", ctx),
 });
 
+const chatgptUsageProxy = createFixedPortProxy({
+  provider: "chatgpt-usage",
+  port: CHATGPT_USAGE_CONFIG.fixedPort,
+  timeoutMs: 300000,
+  exchange: (ctx) => exchangeProviderCode("chatgpt-usage", ctx),
+});
+
 const xaiProxy = createFixedPortProxy({
   provider: "xai",
   port: 56121,
@@ -327,6 +343,26 @@ export function startChatgptProxy(appPort) {
 
 export function stopChatgptProxy() {
   chatgptProxy.stop();
+}
+
+export function registerChatgptUsageSession(session) {
+  return chatgptUsageProxy.registerSession(session);
+}
+
+export function getChatgptUsageSessionStatus(state) {
+  return chatgptUsageProxy.getSession(state);
+}
+
+export function clearChatgptUsageSession(state) {
+  chatgptUsageProxy.clearSession(state);
+}
+
+export function startChatgptUsageProxy(appPort) {
+  return chatgptUsageProxy.start(appPort);
+}
+
+export function stopChatgptUsageProxy() {
+  chatgptUsageProxy.stop();
 }
 
 export function registerXaiSession(session) {

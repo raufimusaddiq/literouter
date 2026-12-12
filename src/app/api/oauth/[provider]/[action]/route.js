@@ -18,6 +18,11 @@ import {
   registerChatgptSession,
   getChatgptSessionStatus,
   clearChatgptSession,
+  startChatgptUsageProxy,
+  stopChatgptUsageProxy,
+  registerChatgptUsageSession,
+  getChatgptUsageSessionStatus,
+  clearChatgptUsageSession,
   startXaiProxy,
   stopXaiProxy,
   registerXaiSession,
@@ -35,6 +40,7 @@ import {
   clearXiaomiMimoSession,
 } from "@/lib/oauth/utils/server";
 import { ZED_HOSTED_CONFIG } from "@/lib/oauth/constants/oauth";
+import { applyUsageLink, unlinkUsage } from "@/lib/oauth/chatgptUsageLink";
 
 async function completeXaiManualCode(code, state) {
   const session = state ? getXaiSessionStatus(state) : null;
@@ -146,8 +152,8 @@ export async function GET(request, { params }) {
         const result = await startXiaomiMimoProxy();
         return json(result);
       }
-      if (!["chatgpt", "xai"].includes(provider)) {
-        return json({ error: "Proxy only supported for chatgpt/xai" }, { status: 400 });
+      if (!["chatgpt", "chatgpt-usage", "xai"].includes(provider)) {
+        return json({ error: "Proxy only supported for chatgpt/chatgpt-usage/xai" }, { status: 400 });
       }
       const state = searchParams.get("state");
       const appPort = searchParams.get("app_port");
@@ -163,6 +169,22 @@ export async function GET(request, { params }) {
         const result = await startChatgptProxy(Number(appPort));
         const serverSide = result.success
           ? registerChatgptSession({
+              state,
+              redirectUri: attempt.redirectUri,
+              reconnectConnectionId: attempt.reconnectConnectionId,
+            })
+          : false;
+        return json({ ...result, serverSide });
+      }
+      if (provider === "chatgpt-usage") {
+        if (!state) return json({ error: "Missing state" }, { status: 400 });
+        const attempt = getAuthorizationAttempt("chatgpt-usage", state);
+        if (!attempt) {
+          return json({ error: "Usage link sign-in attempt is missing, expired or already used" }, { status: 400 });
+        }
+        const result = await startChatgptUsageProxy(Number(appPort));
+        const serverSide = result.success
+          ? registerChatgptUsageSession({
               state,
               redirectUri: attempt.redirectUri,
               reconnectConnectionId: attempt.reconnectConnectionId,
@@ -189,6 +211,7 @@ export async function GET(request, { params }) {
       if (provider === "zed") session = getZedSessionStatus(state);
       else if (provider === "xai") session = getXaiSessionStatus(state);
       else if (provider === "chatgpt") session = getChatgptSessionStatus(state);
+      else if (provider === "chatgpt-usage") session = getChatgptUsageSessionStatus(state);
       else if (provider === "xiaomi-mimo") session = getXiaomiMimoSessionStatus(state);
       else return json({ error: "Poll only supported for chatgpt/xai/zed/xiaomi-mimo" }, { status: 400 });
       if (!session) return json({ status: "unknown" });
@@ -203,6 +226,7 @@ export async function GET(request, { params }) {
         }
         if (provider === "zed") clearZedSession(state);
         else if (provider === "xai") clearXaiSession(state);
+        else if (provider === "chatgpt-usage") clearChatgptUsageSession(state);
         else clearChatgptSession(state);
         return json(payload);
       }
@@ -213,6 +237,7 @@ export async function GET(request, { params }) {
       if (provider === "zed") stopZedProxy();
       else if (provider === "xai") stopXaiProxy();
       else if (provider === "chatgpt") stopChatgptProxy();
+      else if (provider === "chatgpt-usage") stopChatgptUsageProxy();
       else if (provider === "xiaomi-mimo") stopXiaomiMimoProxy();
       else return json({ error: "Proxy only supported for chatgpt/xai" }, { status: 400 });
       return json({ success: true });
@@ -366,7 +391,7 @@ export async function POST(request, { params }) {
       if (!code) {
         return json({ error: "Missing required fields" }, { status: 400 });
       }
-      if (provider === "chatgpt") {
+      if (provider === "chatgpt" || provider === "chatgpt-usage") {
         if (!state || !String(state).trim()) {
           return json({ error: "Missing state" }, { status: 400 });
         }
@@ -379,6 +404,12 @@ export async function POST(request, { params }) {
         ...(systemId ? { systemId } : {}),
         ...(provider === "chatgpt" && reconnectConnectionId ? { reconnectConnectionId } : {}),
       });
+
+      if (provider === "chatgpt-usage") {
+        const { reconnectConnectionId: targetConnectionId, ...linkTokens } = tokenData;
+        await applyUsageLink(targetConnectionId, linkTokens);
+        return json({ success: true, connection: { id: targetConnectionId, provider: "chatgpt", usageLinked: true } });
+      }
 
       const {
         reconnectConnectionId: attemptReconnectConnectionId,
@@ -463,6 +494,16 @@ export async function POST(request, { params }) {
         errorDescription: result.errorDescription,
         pending: isPending,
       });
+    }
+
+    if (action === "unlink") {
+      if (provider !== "chatgpt-usage") {
+        return json({ error: "Unlink is only supported for the ChatGPT usage link" }, { status: 400 });
+      }
+      const connectionId = typeof body?.connectionId === "string" ? body.connectionId.trim() : "";
+      if (!connectionId) return json({ error: "Missing connectionId" }, { status: 400 });
+      const connection = await unlinkUsage(connectionId);
+      return json({ success: true, connection: { id: connection.id, provider: connection.provider, usageLinked: false } });
     }
 
     if (action === "manual-code") {

@@ -6,6 +6,7 @@ import { extractOpenAIAccountInfo, fetchKiroProfileArn } from "../providerHelper
 
 import claude from "./claude.js";
 import chatgpt from "./chatgpt.js";
+import chatgptUsage from "./chatgpt-usage.js";
 import xai from "./xai.js";
 import grokCli from "./grok-cli.js";
 import geminiCli from "./gemini-cli.js";
@@ -28,6 +29,7 @@ import zed from "./zed.js";
 const PROVIDERS = {
   claude,
   chatgpt,
+  "chatgpt-usage": chatgptUsage,
   xai,
   "grok-cli": grokCli,
   "gemini-cli": geminiCli,
