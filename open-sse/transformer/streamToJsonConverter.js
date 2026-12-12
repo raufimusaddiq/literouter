@@ -27,6 +27,10 @@ function processSSEMessage(msg, state) {
       state.usage.input_tokens = parsed.response.usage.input_tokens || 0;
       state.usage.output_tokens = parsed.response.usage.output_tokens || 0;
       state.usage.total_tokens = parsed.response.usage.total_tokens || 0;
+      for (const key of ["input_tokens_details", "output_tokens_details"]) {
+        const details = parsed.response.usage[key];
+        if (details && typeof details === "object" && !Array.isArray(details)) state.usage[key] = { ...details };
+      }
     }
   } else if (eventType === "response.failed") {
     state.status = "failed";
