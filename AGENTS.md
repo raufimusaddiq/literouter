@@ -2,7 +2,7 @@
 
 LiteRouter: a local AI routing gateway and dashboard. One Bun process serves the OpenAI-compatible `/v1/*` API, the dashboard and the compat APIs, and routes across 40+ upstream providers. Bun only: no Next.js, Node or npm.
 
-Layout: `src/` (server, `app/api` route handlers, `web/` SPA, `shared/`, `lib/`, `sse/` glue), `open-sse/` (the provider-agnostic engine), `cli/` (npm launcher), `tests/` (separate package), `docs/` (`ops.md`, `adr/`). `src/sse/` is app glue and `open-sse/` is the engine: cross that boundary consciously.
+Layout: `src/` (server, `app/api` route handlers, `web/` SPA, `shared/`, `lib/`, `sse/` glue), `open-sse/` (the provider-agnostic engine), `cli/` (npm launcher), `tests/` (property and model tests), `docs/` (`ops.md`, `adr/`). `src/sse/` is app glue and `open-sse/` is the engine: cross that boundary consciously.
 
 ## Commands
 

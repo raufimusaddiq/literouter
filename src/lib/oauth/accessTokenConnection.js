@@ -1,7 +1,7 @@
 import { createProviderConnection } from "@/models";
-import { decodeJwtPayload, extractCodexAccountInfo } from "./providerHelpers.js";
+import { decodeJwtPayload, extractOpenAIAccountInfo } from "./providerHelpers.js";
 
-export const LEGACY_ACCESS_TOKEN_PROVIDERS = new Set(["codex", "openai"]);
+export const LEGACY_ACCESS_TOKEN_PROVIDERS = new Set(["openai"]);
 
 export function isLegacyAccessTokenProvider(provider) {
   return LEGACY_ACCESS_TOKEN_PROVIDERS.has(provider);
@@ -9,11 +9,11 @@ export function isLegacyAccessTokenProvider(provider) {
 
 export async function createLegacyAccessTokenConnection(provider, accessToken) {
   if (!isLegacyAccessTokenProvider(provider)) {
-    throw new Error("Bare access tokens are only supported for the legacy Codex provider");
+    throw new Error("Bare access tokens are only supported for the legacy OpenAI provider");
   }
 
   const payload = decodeJwtPayload(accessToken) || {};
-  const info = extractCodexAccountInfo(accessToken);
+  const info = extractOpenAIAccountInfo(accessToken);
   const auth = payload["https://api.openai.com/auth"] || {};
   const profile = payload["https://api.openai.com/profile"] || {};
 

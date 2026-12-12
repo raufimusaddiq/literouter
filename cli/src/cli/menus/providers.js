@@ -13,7 +13,6 @@ const COLORS = {
 
 const OAUTH_PROVIDERS = {
   claude: { id: "claude", alias: "cc", name: "Claude Code" },
-  codex: { id: "codex", alias: "cx", name: "OpenAI Codex" },
   "gemini-cli": { id: "gemini-cli", alias: "gc", name: "Gemini CLI" },
   github: { id: "github", alias: "gh", name: "GitHub Copilot" },
   antigravity: { id: "antigravity", alias: "ag", name: "Antigravity" },

@@ -1,7 +1,7 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { refreshSignal } from "open-sse/utils/requestTimeouts.js";
 import { CHATGPT_CONFIG } from "../constants/oauth.js";
-import { decodeJwtPayload, extractCodexAccountInfo, extractEmailFromAccessToken } from "../providerHelpers.js";
+import { decodeJwtPayload, extractOpenAIAccountInfo, extractEmailFromAccessToken } from "../providerHelpers.js";
 import { resolveChatgptAgentHostId } from "../utils/chatgptAgentHost.js";
 
 export const CHATGPT_DYNAMIC_CLIENT_ID = "dynamic_agent_client";
@@ -273,7 +273,7 @@ const chatgpt = {
     };
   },
   mapTokens: (tokens) => {
-    const info = extractCodexAccountInfo(tokens.id_token);
+    const info = extractOpenAIAccountInfo(tokens.id_token);
     const mapped = {
       accessToken: tokens.access_token,
       refreshToken: tokens.refresh_token,

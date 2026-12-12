@@ -77,10 +77,7 @@ export async function PATCH(request) {
       resetComboRotation();
     }
 
-    if (
-      Object.prototype.hasOwnProperty.call(body, "claudeAutoPing") ||
-      Object.prototype.hasOwnProperty.call(body, "codexAutoPing")
-    ) {
+    if (Object.prototype.hasOwnProperty.call(body, "claudeAutoPing")) {
       import("@/shared/services/quotaAutoPing")
         .then(({ configureQuotaAutoPing }) => {
           configureQuotaAutoPing(settings);

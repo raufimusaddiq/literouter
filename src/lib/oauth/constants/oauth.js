@@ -13,8 +13,6 @@ function getOAuthPlatformEnum() {
 
 export const CLAUDE_CONFIG = { ...PROVIDER_OAUTH["claude"] };
 
-export const CODEX_CONFIG = { ...PROVIDER_OAUTH["codex"] };
-
 export const CHATGPT_CONFIG = { ...PROVIDER_OAUTH["chatgpt"] };
 
 export const GEMINI_CONFIG = { ...GOOGLE_OAUTH_CLIENT, ...PROVIDER_OAUTH["gemini-cli"] };
@@ -99,7 +97,6 @@ export const OAUTH_TIMEOUT = 300000;
 
 export const PROVIDERS = {
   CLAUDE: "claude",
-  CODEX: "codex",
   CHATGPT: "chatgpt",
   GEMINI: "gemini-cli",
   QODER: "qoder",

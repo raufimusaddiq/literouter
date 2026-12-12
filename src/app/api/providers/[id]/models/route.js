@@ -2,7 +2,8 @@ import { json } from "@/server/http.js";
 import { getProviderConnectionById } from "@/models";
 import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider } from "@/shared/constants/providers";
 import { GEMINI_CONFIG, ZED_HOSTED_CONFIG } from "@/lib/oauth/constants/oauth";
-import { refreshGoogleToken, refreshCodexToken, updateProviderCredentials } from "@/sse/services/tokenRefresh";
+import { refreshGoogleToken, updateProviderCredentials } from "@/sse/services/tokenRefresh";
+import { refreshChatgptToken } from "open-sse/services/tokenRefresh.js";
 import { resolveOllamaLocalHost } from "open-sse/config/providers.js";
 import { getModelsByProviderId } from "open-sse/config/providerModels.js";
 import { isClaudeOAuthConnection } from "@/lib/claudeAgent/install.js";
@@ -24,13 +25,14 @@ import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 
 const GEMINI_CLI_MODELS_URL = "https://cloudcode-pa.googleapis.com/v1internal:fetchAvailableModels";
 
-const CODEX_CLIENT_VERSION = "0.144.6";
-const CODEX_MODELS_URL = `https://chatgpt.com/backend-api/codex/models?client_version=${CODEX_CLIENT_VERSION}`;
-
 const parseOpenAIStyleModels = (data) => {
   if (Array.isArray(data)) return data;
   return data?.data || data?.models || data?.results || [];
 };
+
+const parseChatgptModels = (data) => (Array.isArray(data?.models) ? data.models : [])
+  .filter((model) => model?.visibility === "list" && typeof model.slug === "string")
+  .map((model) => ({ id: model.slug, name: model.display_name || model.slug }));
 
 const parseGeminiCliModels = (data) => {
   if (Array.isArray(data?.models)) {
@@ -54,27 +56,6 @@ const parseGeminiCliModels = (data) => {
 
   return [];
 };
-
-const appendCodexReviewModels = (models) => models.flatMap((model) => {
-  const id = model?.id || model?.slug || model?.model || model?.name;
-  if (!id) return [];
-  const name = model?.display_name || model?.displayName || model?.name || id;
-  const normalized = { ...model, id, name };
-  const isChatModel = (model?.type || "llm") !== "image" && !id.toLowerCase().includes("embed");
-  if (!isChatModel || id.endsWith("-review")) return [normalized];
-  return [
-    normalized,
-    {
-      ...normalized,
-      id: `${id}-review`,
-      name: `${name} Review`,
-      upstreamModelId: id,
-      quotaFamily: "review",
-    },
-  ];
-});
-
-const parseCodexModels = (data) => appendCodexReviewModels(parseOpenAIStyleModels(data));
 
 const createOpenAIModelsConfig = (url) => ({
   url,
@@ -154,6 +135,24 @@ const buildOAuthResolver = ({ refreshFn, fetchFn, parseFn, errorLabel }) => asyn
 };
 
 const PROVIDER_MODELS_CONFIG = {
+  chatgpt: {
+    customResolver: async (connection) => {
+      const result = await buildOAuthResolver({
+        refreshFn: (conn) => refreshChatgptToken(conn.refreshToken, conn),
+        fetchFn: (token) => fetch("https://api.openai.com/v1/models", {
+          method: "GET",
+          headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+        }),
+        parseFn: parseChatgptModels,
+        errorLabel: "Failed to fetch ChatGPT models",
+      })(connection);
+      if (result.models?.length) return result;
+      return {
+        models: getStaticProviderModels("chatgpt"),
+        warning: result.warning || "OpenAI returned no ChatGPT Plan models; falling back to static catalog.",
+      };
+    },
+  },
   claude: {
     customResolver: async (connection, { refresh } = {}) => {
       if (isClaudeOAuthConnection(connection)) {
@@ -185,22 +184,6 @@ const PROVIDER_MODELS_CONFIG = {
     headers: { "Content-Type": "application/json" },
     authQuery: "key",
     parseResponse: (data) => data.models || []
-  },
-  codex: {
-    customResolver: buildOAuthResolver({
-      refreshFn: (conn) => refreshCodexToken(conn.refreshToken),
-      fetchFn: (token) => fetch(CODEX_MODELS_URL, {
-        method: "GET",
-        headers: {
-          "Content-Type": "application/json",
-          "Accept": "application/json",
-          "Authorization": `Bearer ${token}`,
-          "originator": "codex_cli_rs"
-        }
-      }),
-      parseFn: parseCodexModels,
-      errorLabel: "Failed to fetch Codex models"
-    })
   },
   antigravity: {
     url: `${ANTIGRAVITY_IDE_BASE_URL}/v1internal:fetchAvailableModels`,

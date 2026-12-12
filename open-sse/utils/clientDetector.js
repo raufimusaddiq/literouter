@@ -3,7 +3,6 @@ const NATIVE_PAIRS = {
   "claude": ["claude", "anthropic"],
   "gemini-cli": ["gemini-cli"],
   "antigravity": ["antigravity"],
-  "codex": ["codex"],
 };
 
 export function detectClientTool(headers = {}, body = {}) {

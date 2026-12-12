@@ -159,9 +159,7 @@ async function getProviderModels(id) {
 
 
 async function getOAuthAuthUrl(provider) {
-  const redirectUri = provider === "codex" 
-    ? "http://localhost:1455/auth/callback"
-    : "http://localhost:20128/callback";
+  const redirectUri = "http://localhost:20128/callback";
   return makeRequest("GET", `/api/oauth/${provider}/authorize?redirect_uri=${encodeURIComponent(redirectUri)}`);
 }
 

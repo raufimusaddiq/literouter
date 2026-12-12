@@ -13,7 +13,6 @@ import p15 from "./cline.js";
 import p16 from "./clinepass.js";
 import p17 from "./cloudflare-ai.js";
 import p18 from "./codebuddy-cn.js";
-import p19 from "./codex.js";
 import p20 from "./cohere.js";
 import p22 from "./commandcode.js";
 import p24 from "./cursor.js";
@@ -102,7 +101,6 @@ export default [
   p16,
   p17,
   p18,
-  p19,
   p20,
   p22,
   p24,

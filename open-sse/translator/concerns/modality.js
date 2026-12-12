@@ -117,7 +117,6 @@ export function stripUnsupportedModalities(body, sourceFormat, caps) {
       break;
     case FORMATS.OPENAI_RESPONSES:
     case FORMATS.OPENAI_RESPONSE:
-    case FORMATS.CODEX:
       stripResponses(body, caps);
       break;
     case FORMATS.GEMINI:

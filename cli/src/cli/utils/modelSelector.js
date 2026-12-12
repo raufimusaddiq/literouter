@@ -3,14 +3,13 @@ const { prompt } = require("./input");
 const { clearScreen } = require("./display");
 
 const PROVIDER_ALIAS_ORDER = [
-  "cc", "ag", "cx", "if", "qw", "gc", "gh", "kr",
+  "cc", "ag", "if", "qw", "gc", "gh", "kr",
   "openrouter", "glm", "kimi", "minimax", "openai", "anthropic", "gemini"
 ];
 
 const PROVIDER_ALIAS_NAMES = {
   cc: "Claude Code",
   ag: "Antigravity", 
-  cx: "OpenAI Codex",
   if: "iFlow AI",
   qw: "Qwen Code",
   gc: "Gemini CLI",

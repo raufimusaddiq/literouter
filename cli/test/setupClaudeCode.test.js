@@ -11,11 +11,11 @@ afterEach(cleanupHomes);
 describe("literouter setup claude-code", () => {
   it("points Claude Code at the server root, where it appends /v1/messages", async () => {
     const ctx = makeSetup("claude-code", CLAUDE_FILE);
-    expect(await ctx.run("--sonnet", "cx/gpt-5.5")).toBe(0);
+    expect(await ctx.run("--sonnet", "cg/gpt-5.5")).toBe(0);
     expect(ctx.read().env).toEqual({
       ANTHROPIC_BASE_URL: "https://ai.example.com",
       ANTHROPIC_AUTH_TOKEN: KEY,
-      ANTHROPIC_DEFAULT_SONNET_MODEL: "cx/gpt-5.5",
+      ANTHROPIC_DEFAULT_SONNET_MODEL: "cg/gpt-5.5",
     });
   });
 
@@ -23,10 +23,10 @@ describe("literouter setup claude-code", () => {
     const ctx = makeSetup("claude-code", CLAUDE_FILE, {
       existing: { permissions: { allow: ["Bash(ls)"] }, env: { DISABLE_TELEMETRY: "1", ANTHROPIC_DEFAULT_HAIKU_MODEL: "glm/glm-5" } },
     });
-    expect(await ctx.run("--opus", "cx/gpt-5.5")).toBe(0);
+    expect(await ctx.run("--opus", "cg/gpt-5.5")).toBe(0);
     const settings = ctx.read();
     expect(settings.permissions).toEqual({ allow: ["Bash(ls)"] });
-    expect(settings.env).toMatchObject({ DISABLE_TELEMETRY: "1", ANTHROPIC_DEFAULT_HAIKU_MODEL: "glm/glm-5", ANTHROPIC_DEFAULT_OPUS_MODEL: "cx/gpt-5.5" });
+    expect(settings.env).toMatchObject({ DISABLE_TELEMETRY: "1", ANTHROPIC_DEFAULT_HAIKU_MODEL: "glm/glm-5", ANTHROPIC_DEFAULT_OPUS_MODEL: "cg/gpt-5.5" });
   });
 
   it("honours CLAUDE_CONFIG_DIR", async () => {

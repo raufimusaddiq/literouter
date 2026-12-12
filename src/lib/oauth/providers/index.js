@@ -2,11 +2,10 @@ import "open-sse/index.js";
 
 import { generatePKCE, generateState } from "../utils/pkce.js";
 import { createAuthorizationAttempt, consumeAuthorizationAttempt } from "../authorizationAttempts.js";
-import { extractCodexAccountInfo, fetchKiroProfileArn } from "../providerHelpers.js";
+import { extractOpenAIAccountInfo, fetchKiroProfileArn } from "../providerHelpers.js";
 
 import claude from "./claude.js";
 import chatgpt from "./chatgpt.js";
-import codex from "./codex.js";
 import xai from "./xai.js";
 import grokCli from "./grok-cli.js";
 import geminiCli from "./gemini-cli.js";
@@ -29,7 +28,6 @@ import zed from "./zed.js";
 const PROVIDERS = {
   claude,
   chatgpt,
-  codex,
   xai,
   "grok-cli": grokCli,
   "gemini-cli": geminiCli,
@@ -52,7 +50,7 @@ const PROVIDERS = {
 
 export { PROVIDERS };
 
-export { extractCodexAccountInfo, fetchKiroProfileArn };
+export { extractOpenAIAccountInfo, fetchKiroProfileArn };
 
 export function getProvider(name) {
   const key = name === "kimi-coding" ? "kimi" : name;
@@ -203,40 +201,4 @@ export async function pollForToken(providerName, deviceCode, codeVerifier, extra
   }
 
   return { success: false, error: result.data.error, errorDescription: result.data.error_description };
-}
-
-let codexBackfillDone = false;
-
-export async function backfillCodexEmails() {
-  if (codexBackfillDone) return;
-  codexBackfillDone = true;
-  try {
-    const { getProviderConnections, updateProviderConnection } = await import("@/lib/localDb");
-    const connections = await getProviderConnections();
-    const targets = connections.filter((c) => {
-      if (c.provider !== "codex" || c.authType !== "oauth" || !c.idToken) return false;
-      const hasEmail = !!c.email;
-      const hasAccountInfo = !!c.providerSpecificData?.chatgptAccountId;
-      return !hasEmail || !hasAccountInfo;
-    });
-    for (const conn of targets) {
-      const info = extractCodexAccountInfo(conn.idToken);
-      if (!info.email && !info.chatgptAccountId) continue;
-      const patch = {};
-      if (!conn.email && info.email) patch.email = info.email;
-      if (info.chatgptAccountId || info.chatgptPlanType) {
-        patch.providerSpecificData = {
-          ...(conn.providerSpecificData || {}),
-          chatgptAccountId: info.chatgptAccountId,
-          chatgptPlanType: info.chatgptPlanType,
-        };
-      }
-      if (Object.keys(patch).length) {
-        await updateProviderConnection(conn.id, patch);
-      }
-    }
-  } catch (err) {
-    codexBackfillDone = false;
-    console.log("backfillCodexEmails failed:", err?.message || err);
-  }
 }

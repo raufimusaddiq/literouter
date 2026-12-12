@@ -20,7 +20,7 @@ const PROVIDER_ORDER = [
 
 const NO_AUTH_PROVIDER_IDS = Object.keys(FREE_PROVIDERS).filter(id => FREE_PROVIDERS[id].noAuth);
 
-const LIVE_CATALOG_PROVIDERS = ["cursor", "cline", "clinepass"];
+const LIVE_CATALOG_PROVIDERS = ["cursor", "cline", "clinepass", "chatgpt"];
 
 function useLiveProviderModels(isOpen, connectionIds, label) {
   const [models, setModels] = useState([]);
@@ -89,10 +89,12 @@ export default function ModelSelectModal({
   const cursorConnectionIds = liveConnectionIdsByProvider.cursor;
   const clineConnectionIds = liveConnectionIdsByProvider.cline;
   const clinepassConnectionIds = liveConnectionIdsByProvider.clinepass;
+  const chatgptConnectionIds = liveConnectionIdsByProvider.chatgpt;
 
   const cursorModels = useLiveProviderModels(isOpen, cursorConnectionIds, "Cursor");
   const clineModels = useLiveProviderModels(isOpen, clineConnectionIds, "Cline");
   const clinepassModels = useLiveProviderModels(isOpen, clinepassConnectionIds, "ClinePass");
+  const chatgptModels = useLiveProviderModels(isOpen, chatgptConnectionIds, "ChatGPT");
 
   const fetchCombos = async () => {
     try {
@@ -260,7 +262,7 @@ export default function ModelSelectModal({
           hasModels: mergedModels.length > 0,
         };
       } else {
-        const liveModels = providerId === "cursor" ? cursorModels : providerId === "cline" ? clineModels : providerId === "clinepass" ? clinepassModels : [];
+        const liveModels = { cursor: cursorModels, cline: clineModels, clinepass: clinepassModels, chatgpt: chatgptModels }[providerId] || [];
         const hardcodedModels = liveModels.length > 0
           ? liveModels
           : getModelsByProviderId(providerId);
@@ -318,7 +320,7 @@ export default function ModelSelectModal({
     });
 
     return groups;
-  }, [modelAliases, allProviders, providerNodes, customModels, disabledModels, activeProviders, cursorModels, clineModels, clinepassModels]);
+  }, [modelAliases, allProviders, providerNodes, customModels, disabledModels, activeProviders, cursorModels, clineModels, clinepassModels, chatgptModels]);
 
   const filteredCombos = useMemo(() => {
     if (capFilter) return [];

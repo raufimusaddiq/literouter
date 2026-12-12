@@ -28,7 +28,7 @@ jobs:
 
       - run: bun test --preload ./tests/helpers/data-dir.js tests/property
 
-      - run: bunx tear test --runs 100
+      - run: bun run test:model
 
       - name: Tests must not write the real data dir
         run: |

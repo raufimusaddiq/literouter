@@ -90,7 +90,6 @@ export async function getModelInfoCore(modelStr, aliasesOrGetter) {
 }
 
 const MODEL_PREFIX_PROVIDERS = [
-  [/^codex-auto-review$/, "codex"],
   [/^claude-/, "anthropic"],
   [/^gemini-/, "gemini"],
   [/^gpt-/, "openai"],

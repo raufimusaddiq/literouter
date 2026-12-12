@@ -252,11 +252,6 @@ export function findExistingOAuth(all, data) {
   return all.find(c => {
     if (c.authType !== "oauth" || c.email !== data.email) return false;
 
-    if (data.provider === "codex") {
-      const existingWs = c.providerSpecificData?.chatgptAccountId;
-      return !!incomingWs && !!existingWs && incomingWs === existingWs;
-    }
-
     if (data.provider === "chatgpt") {
       const incomingClientId = data.providerSpecificData?.chatgptClientId;
       const existingClientId = c.providerSpecificData?.chatgptClientId;

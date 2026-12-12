@@ -7,15 +7,13 @@ const strip = (text) => text.replace(/\x1b\[[0-9;]*m/g, "");
 describe("provider menu model header", () => {
   it("groups the server's models under their routed alias", () => {
     const grouped = groupModelsByAlias([
-      { routedModel: "cx/gpt-5.2", model: "gpt-5.2" },
       { routedModel: "cc/model-a", model: "model-a" },
-      { routedModel: "cx/gpt-5.2-codex", model: "gpt-5.2-codex" },
+      { routedModel: "cc/model-b", model: "model-b" },
       { routedModel: "broken" },
     ]);
 
     expect(grouped).toEqual({
-      cx: ["gpt-5.2", "gpt-5.2-codex"],
-      cc: ["model-a"],
+      cc: ["model-a", "model-b"],
     });
   });
 
@@ -28,10 +26,10 @@ describe("provider menu model header", () => {
   });
 
   it("shows five models and counts the remaining ones", () => {
-    const models = ["a", "b", "c", "d", "e", "f", "g"].map((id) => ({ routedModel: `cx/${id}`, model: id }));
+    const models = ["a", "b", "c", "d", "e", "f", "g"].map((id) => ({ routedModel: `cc/${id}`, model: id }));
 
-    expect(strip(buildProviderHeader("codex", groupModelsByAlias(models)))).toContain(
-      "Models: cx/a, cx/b, cx/c, cx/d, cx/e (+2 more)"
+    expect(strip(buildProviderHeader("claude", groupModelsByAlias(models)))).toContain(
+      "Models: cc/a, cc/b, cc/c, cc/d, cc/e (+2 more)"
     );
   });
 

@@ -2,8 +2,8 @@
 
 LiteRouter can serve Responses API inference from a user's ChatGPT plan through
 OpenAI's official [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source)
-flow for open-source and locally hosted apps. This is a separate provider
-(`chatgpt`, alias `cg`) from the legacy `codex` provider.
+flow for open-source and locally hosted apps. This is the only
+OpenAI plan provider (`chatgpt`, alias `cg`).
 
 ## What it uses
 
@@ -78,6 +78,22 @@ that sets `service_tier: "fast"` on the Standard model is also sent as
   `previous_response_id`, `prompt_cache_retention`, and the rest of OpenAI's
   documented unsupported list).
 
+## Model list
+
+The provider reads the account's catalog from `GET https://api.openai.com/v1/models`
+with the same access token, keeps entries whose `visibility` is `list`, and shows
+`display_name` while sending `slug` upstream. The picker falls back to the two
+registry models when OpenAI answers empty or fails.
+
+Plan limits are not exposed by this flow: OpenAI publishes no quota endpoint and
+says not to infer a reset time from the limit error. The dashboard quota card for
+this connection therefore names the plan, links to `https://chatgpt.com/settings/usage`,
+and adds LiteRouter's own request and token totals for the last 24 hours.
+When a request fails with `subscription_sharing_usage_limit_exceeded` (or the
+workspace variant), the connection records the time and the card shows "Plan limit
+reached at <time> UTC" in red until a later request succeeds. It never shows a
+reset time, because OpenAI documents none.
+
 ## Limitations
 
 - Only `POST /v1/responses` is used. Chat Completions requests are translated.
@@ -91,22 +107,6 @@ that sets `service_tier: "fast"` on the Standard model is also sent as
   multi-replica deployment must route the callback to the replica that started
   the sign-in.
 - The ChatGPT backend (`chatgpt.com/backend-api`) is never used by this provider.
-
-## Legacy Codex sign-in
-
-The `codex` provider is retained for connections created before this provider
-existed. It keeps its own client ID, Codex transport, refresh tokens, bulk
-import, quota panels and auto-ping; none of that is migrated or deleted.
-
-Differences that matter when choosing a flow:
-
-| | `codex` (legacy) | `chatgpt` (new) |
-| --- | --- | --- |
-| OAuth registration | Fixed public app client | Dynamic user-defined agent |
-| Inference endpoint | `chatgpt.com/backend-api/codex/responses` | `api.openai.com/v1/responses` |
-| Extra client ID | Not needed | Issued per account, stored on the connection |
-| Bare access-token import | Supported | Refused |
-| Fast mode | `service_tier` passthrough | `gpt-6.3-astra-fast` model |
 
 ## Verifying a deployment
 

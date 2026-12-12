@@ -5,7 +5,6 @@ import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, isSystemOneP
 import { getDefaultModel } from "open-sse/config/providerModels.js";
 import { resolveOllamaLocalHost, PROVIDERS } from "open-sse/config/providers.js";
 import { buildKiroIdentityHeaders } from "open-sse/shared/kiroIdentity.js";
-import { CODEX_CLI_VERSION } from "open-sse/config/appConstants.js";
 import { ANTIGRAVITY_IDE_USER_AGENT } from "open-sse/providers/shared.js";
 import { GROK_CLI_PAGER_USER_AGENT, GROK_CLI_VERSION } from "open-sse/config/grokCli.js";
 import {
@@ -25,16 +24,6 @@ import { buildClineHeaders } from "@/shared/utils/clineAuth";
 
 const OAUTH_TEST_CONFIG = {
   claude: { checkExpiry: true, refreshable: true },
-  codex: {
-    url: "https://chatgpt.com/backend-api/codex/responses",
-    method: "POST",
-    authHeader: "Authorization",
-    authPrefix: "Bearer ",
-    extraHeaders: { "Content-Type": "application/json", "originator": "codex_cli_rs", "User-Agent": `codex_cli_rs/${CODEX_CLI_VERSION}` },
-    body: JSON.stringify({ model: "gpt-5.3-codex", input: [], stream: false, store: false }),
-    acceptStatuses: [400],
-    refreshable: true,
-  },
   chatgpt: {
     url: "https://api.openai.com/v1/models",
     method: "GET",
@@ -227,7 +216,7 @@ async function refreshOAuthToken(connection) {
       return { accessToken: data.access_token, expiresIn: data.expires_in, refreshToken: data.refresh_token || refreshToken };
     }
 
-    if (provider === "codex" || provider === "chatgpt" || provider === "grok-cli" || provider === "xai") {
+    if (provider === "chatgpt" || provider === "grok-cli" || provider === "xai") {
       return await refreshProviderCredentials(provider, connection, console);
     }
 

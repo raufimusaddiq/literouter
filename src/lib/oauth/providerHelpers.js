@@ -73,7 +73,7 @@ export async function fetchKiroProfileArn(accessToken) {
   }
 }
 
-export function extractCodexAccountInfo(idToken) {
+export function extractOpenAIAccountInfo(idToken) {
   const payload = decodeJwtPayload(idToken);
   if (!payload) return {};
   const chatgpt = payload["https://api.openai.com/auth"] || {};

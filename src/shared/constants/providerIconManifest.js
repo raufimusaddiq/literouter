@@ -29,7 +29,6 @@ export const PROVIDER_ICON_IDS = new Set([
   "cloudflare-ai",
   "codebuddy-cn",
   "codebuddy-intl",
-  "codex",
   "cohere",
   "comfyui",
   "commandcode",

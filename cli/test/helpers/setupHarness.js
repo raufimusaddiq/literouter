@@ -6,7 +6,7 @@ const { runSetup } = require("../../src/cli/commands/setup");
 const KEY = "sk-live-abcdef123456";
 const MASKED = "sk-l…3456";
 const MODELS = [
-  { id: "cx/gpt-5.5", capabilities: { vision: true, reasoning: true }, context_length: 400000, max_completion_tokens: 128000, thinking_levels: ["none", "low", "high", "xhigh"] },
+  { id: "cg/gpt-5.5", capabilities: { vision: true, reasoning: true }, context_length: 400000, max_completion_tokens: 128000, thinking_levels: ["none", "low", "high", "xhigh"] },
   { id: "glm/glm-5", capabilities: { reasoning: false }, context_length: 200000, max_completion_tokens: 32000 },
   { id: "search", kind: "webSearch" },
 ];

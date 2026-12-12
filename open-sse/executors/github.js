@@ -17,7 +17,7 @@ import crypto from "crypto";
 export class GithubExecutor extends BaseExecutor {
   constructor() {
     super("github", PROVIDERS.github);
-    this.knownCodexModels = new Set();
+    this.knownResponsesModels = new Set();
   }
 
   isClaudeModel(model) {
@@ -105,7 +105,7 @@ export class GithubExecutor extends BaseExecutor {
       return this.executeWithMessagesEndpoint(options);
     }
 
-    if (this.knownCodexModels.has(model) && this.supportsResponsesEndpoint(model)) {
+    if (this.knownResponsesModels.has(model) && this.supportsResponsesEndpoint(model)) {
       log?.debug("GITHUB", `Using cached /responses route for ${model}`);
       return this.executeWithResponsesEndpoint(options);
     }
@@ -122,7 +122,7 @@ export class GithubExecutor extends BaseExecutor {
 
       if (errorBody.includes("not accessible via the /chat/completions endpoint") || errorBody.includes("The requested model is not supported")) {
         log?.warn("GITHUB", `Model ${model} requires /responses. Switching...`);
-        this.knownCodexModels.add(model);
+        this.knownResponsesModels.add(model);
         return this.executeWithResponsesEndpoint(options);
       }
     }

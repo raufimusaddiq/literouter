@@ -274,11 +274,10 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       }
 
       const LOOPBACK_CALLBACKS = {
-        codex: "http://localhost:1455/auth/callback",
         chatgpt: "http://127.0.0.1:1455/auth/callback",
         xai: "http://127.0.0.1:56121/callback",
       };
-      const PROXY_PROVIDERS = new Set(["codex", "chatgpt", "xai"]);
+      const PROXY_PROVIDERS = new Set(["chatgpt", "xai"]);
 
       const appPort = window.location.port || (window.location.protocol === "https:" ? "443" : "80");
       let redirectUri = LOOPBACK_CALLBACKS[provider] || `http://localhost:${appPort}/callback`;

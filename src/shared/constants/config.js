@@ -46,18 +46,6 @@ export const QUOTA_AUTOPING_CONFIG = {
       pingText: "hi",
       pingMaxTokens: 1,
     },
-    codex: {
-      settingsKey: "codexAutoPing",
-      quotaKey: "session",
-      pingWhenResetAtSlides: true,
-      resetAtDriftMs: 30000,
-      minPingIntervalMs: 600000,
-      skipWhenBlockingQuotaExhausted: true,
-      pingModel: "gpt-5.6-terra",
-      pingText: "hi",
-      pingInstructions: "Reply with OK.",
-      pingReasoningEffort: "none",
-    },
   },
 };
 

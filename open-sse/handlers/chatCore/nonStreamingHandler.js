@@ -201,10 +201,6 @@ export async function handleNonStreamingResponse({ providerResponse, provider, m
   trackDone();
   const contentType = providerResponse.headers.get("content-type") || "";
   let responseBody;
-  if (body._compact === true && contentType.includes("text/event-stream")) {
-    return createErrorResult(HTTP_STATUS.BAD_GATEWAY, "Expected JSON from Codex compact endpoint");
-  }
-
   if (contentType.includes("text/event-stream")) {
     const sseText = await readBodyBounded(providerResponse, { signal });
     const parsed = parseSSEToOpenAIResponse(sseText, model);
@@ -227,14 +223,6 @@ export async function handleNonStreamingResponse({ providerResponse, provider, m
       console.error(`[ChatCore] Failed to parse JSON from ${provider}:`, err.message);
       return createErrorResult(HTTP_STATUS.BAD_GATEWAY, `Invalid JSON response from ${provider}`);
     }
-  }
-
-  if (body._compact === true && (
-    responseBody?.object !== "response.compaction"
-    || !Array.isArray(responseBody.output)
-    || !responseBody.output.some((item) => item?.type === "compaction" && typeof item.encrypted_content === "string" && item.encrypted_content.length > 0)
-  )) {
-    return createErrorResult(HTTP_STATUS.BAD_GATEWAY, "Invalid Codex compact response");
   }
 
   responseBody = unwrapClineEnvelope(responseBody, provider);
@@ -283,7 +271,7 @@ export async function handleNonStreamingResponse({ providerResponse, provider, m
     }
   }
 
-  if (translatedResponse?.usage && body._compact !== true) {
+  if (translatedResponse?.usage) {
     translatedResponse.usage = filterUsageForFormat(translatedResponse.usage, sourceFormat);
   }
 

@@ -5,7 +5,7 @@ An OpenAI-compatible routing gateway and dashboard for coding tools: one endpoin
 ## ✨ What it does
 
 - 🔌 **One endpoint.** Point any OpenAI-compatible client at `/v1`; LiteRouter translates each request to the upstream provider's format.
-- 🌐 **40+ upstream providers** (OpenAI, Anthropic, Gemini, DeepSeek, Kimi, Grok, Cursor, Codex, Cloudflare and more) with their models and pricing in the dashboard.
+- 🌐 **40+ upstream providers** (OpenAI, Anthropic, Gemini, DeepSeek, Kimi, Grok, Cursor, Cloudflare and more) with their models and pricing in the dashboard.
 - 🔁 **Combos and multi-account fallback.** Chain providers in a combo; when an account is rate-limited or a provider fails, the next one takes the turn.
 - 🔑 **OAuth or API keys**, with token refresh handled for you.
 - 📊 **Usage and quota tracking**: tokens, cost, latency, per-request details and quota windows, all in one SQLite database.

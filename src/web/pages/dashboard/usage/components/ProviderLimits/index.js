@@ -5,7 +5,6 @@ import ProviderIcon from "@/shared/components/ProviderIcon";
 import Toggle from "@/shared/components/Toggle";
 import ConnectionQuotaCard from "./ConnectionQuotaCard";
 import PaginationBar from "./PaginationBar";
-import ResetCreditsModal from "./ResetCreditsModal";
 import {
   AUTO_PING_SETTINGS_KEYS,
   providerLabel,
@@ -13,7 +12,6 @@ import {
 import {
   parseQuotaData,
   getQuotaVisibilityKey,
-  getConnectionLabel,
   getEarliestQuotaResetTime,
   getQuotaAvailability,
   sortVisibleConnections,
@@ -37,10 +35,9 @@ import {
   ACCOUNT_PAGE_SIZE_OPTIONS,
   ACCOUNT_PAGE_SIZE_MAX,
   ACCOUNT_FILTER_OPTIONS,
-  QUOTA_SORT_OPTIONS,
 } from "./utils";
 import Card from "@/shared/components/Card";
-import { Button, ConfirmModal, EditConnectionModal, Select } from "@/shared/components";
+import { Button, EditConnectionModal, Select } from "@/shared/components";
 import { USAGE_SUPPORTED_PROVIDERS } from "@/shared/constants/providers";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { runWithConcurrency, withTimeout, TimeoutError } from "@/lib/asyncLimits";
@@ -56,23 +53,19 @@ export default function ProviderLimits() {
   const [loading, setLoading] = useState({});
   const [errors, setErrors] = useState({});
   const [autoRefresh, setAutoRefresh] = useState(true);
-  const [autoPingMaps, setAutoPingMaps] = useState({ claude: {}, codex: {} });
+  const [autoPingMaps, setAutoPingMaps] = useState({ claude: {} });
   const [hasHydratedAutoRefresh, setHasHydratedAutoRefresh] = useState(false);
   const [refreshingAll, setRefreshingAll] = useState(false);
   const [countdown, setCountdown] = useState(60);
   const [connectionsLoading, setConnectionsLoading] = useState(true);
   const [deletingId, setDeletingId] = useState(null);
   const [togglingId, setTogglingId] = useState(null);
-  const [resettingLimitId, setResettingLimitId] = useState(null);
-  const [resetConfirmState, setResetConfirmState] = useState(null);
-  const [resetCreditsState, setResetCreditsState] = useState(null);
   const [showEditModal, setShowEditModal] = useState(false);
   const [selectedConnection, setSelectedConnection] = useState(null);
   const [proxyPools, setProxyPools] = useState([]);
   const [providerFilter, setProviderFilter] = useState("all");
   const [providerOptions, setProviderOptions] = useState([]);
   const [accountFilter, setAccountFilter] = useState("all");
-  const [quotaSortMode, setQuotaSortMode] = useState("default");
   const [quotaVisibility, setQuotaVisibility] = useState({});
   const [expiringFirst, setExpiringFirst] = useState(false);
   const [providerMenuOpen, setProviderMenuOpen] = useState(false);
@@ -227,51 +220,6 @@ export default function ProviderLimits() {
     },
     [fetchQuota],
   );
-
-  const handleResetCodexLimit = useCallback(
-    async (connectionId, provider) => {
-      if (provider !== "codex" || resettingLimitId) return;
-
-      setResettingLimitId(connectionId);
-      setErrors((prev) => ({ ...prev, [connectionId]: null }));
-
-      try {
-        const response = await fetch(`/api/usage/${connectionId}/codex-reset-credits`, { method: "POST" });
-        const result = await response.json().catch(() => ({}));
-
-        if (!response.ok) {
-          throw new Error(result.message || result.error || result.code || "Failed to reset Codex limit");
-        }
-
-        await fetchQuota(connectionId, provider);
-      } catch (error) {
-        setErrors((prev) => ({ ...prev, [connectionId]: error.message || "Failed to reset Codex limit" }));
-      } finally {
-        setResettingLimitId(null);
-      }
-    },
-    [fetchQuota, resettingLimitId],
-  );
-
-  const handleViewCodexResetCredits = useCallback(async (connection) => {
-    setResetCreditsState({ connection, loading: true, error: null, data: null });
-    try {
-      const response = await fetch(`/api/usage/${connection.id}/codex-reset-credits`, { cache: "no-store" });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(result.error || result.message || "Failed to load Codex reset credits");
-      }
-      const credits = Array.isArray(result.credits) ? [...result.credits] : [];
-      credits.sort((a, b) => {
-        const aTime = a.expiresAt ? new Date(a.expiresAt).getTime() : Number.POSITIVE_INFINITY;
-        const bTime = b.expiresAt ? new Date(b.expiresAt).getTime() : Number.POSITIVE_INFINITY;
-        return aTime - bTime;
-      });
-      setResetCreditsState({ connection, loading: false, error: null, data: { ...result, credits } });
-    } catch (error) {
-      setResetCreditsState({ connection, loading: false, error: error.message || "Failed to load Codex reset credits", data: null });
-    }
-  }, []);
 
   const handleDeleteConnection = useCallback(
     async (id) => {
@@ -466,7 +414,6 @@ export default function ProviderLimits() {
       .then((s) => {
         setAutoPingMaps({
           claude: s?.claudeAutoPing?.connections || {},
-          codex: s?.codexAutoPing?.connections || {},
         });
         setQuotaVisibility(s?.quotaVisibility || {});
       })
@@ -635,10 +582,8 @@ export default function ProviderLimits() {
         connections,
         quotaData,
         expiringFirst,
-        providerFilter,
-        quotaSortMode,
       ),
-    [connections, quotaData, expiringFirst, providerFilter, quotaSortMode],
+    [connections, quotaData, expiringFirst],
   );
 
   const bulkSetActive = useCallback(
@@ -851,15 +796,6 @@ export default function ProviderLimits() {
             aria-label="Filter accounts by status"
           />
 
-          {providerFilter === "codex" && (
-            <Select
-              value={quotaSortMode}
-              onChange={(event) => setQuotaSortMode(event.target.value)}
-              options={QUOTA_SORT_OPTIONS}
-              aria-label="Sort Codex quotas by remaining"
-            />
-          )}
-
           <Button
             variant={expiringFirst ? "primary" : "secondary"}
             size="lg"
@@ -939,16 +875,12 @@ export default function ProviderLimits() {
             quota={quotaData[conn.id]}
             isLoading={loading[conn.id]}
             error={errors[conn.id]}
-            resettingLimitId={resettingLimitId}
             deletingId={deletingId}
             togglingId={togglingId}
             quotaVisibility={quotaVisibility}
-            quotaSortMode={quotaSortMode}
             autoPingMaps={autoPingMaps}
             copied={copied}
             copy={copy}
-            onResetConfirm={setResetConfirmState}
-            onViewCodexResetCredits={handleViewCodexResetCredits}
             onToggleAutoPing={toggleAutoPing}
             onRefreshProvider={refreshProvider}
             onEditConnection={(connection) => {
@@ -975,30 +907,6 @@ export default function ProviderLimits() {
         pagination={pagination}
         connectionsLoading={connectionsLoading}
         refreshingAll={refreshingAll}
-      />
-
-      <ConfirmModal
-        isOpen={Boolean(resetConfirmState)}
-        onClose={() => {
-          if (!resettingLimitId) setResetConfirmState(null);
-        }}
-        onConfirm={async () => {
-          const connection = resetConfirmState?.connection;
-          if (!connection) return;
-          await handleResetCodexLimit(connection.id, connection.provider);
-          setResetConfirmState(null);
-        }}
-        title="Reset Codex limit?"
-        message={`Use 1 Codex reset credit for ${getConnectionLabel(resetConfirmState?.connection || {}) || "this account"}. This cannot be undone. Remaining credits: ${resetConfirmState?.resetCreditCount ?? 0}.`}
-        confirmText="Reset limit"
-        cancelText="Cancel"
-        variant="danger"
-        loading={Boolean(resettingLimitId)}
-      />
-
-      <ResetCreditsModal
-        resetCreditsState={resetCreditsState}
-        onClose={() => setResetCreditsState(null)}
       />
 
       <EditConnectionModal

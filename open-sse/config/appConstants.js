@@ -6,8 +6,6 @@ import { version } from "../../package.json" with { type: "json" };
 export const GEMINI_CLI_VERSION = PROVIDERS["gemini-cli"]?.cliVersion;
 export const GEMINI_CLI_API_CLIENT = PROVIDERS["gemini-cli"]?.apiClient;
 
-export const CODEX_CLI_VERSION = PROVIDERS["codex"]?.cliVersion;
-
 function geminiCLIArch() {
   const a = arch();
   if (a === "ia32") return "x86";

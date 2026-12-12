@@ -8,7 +8,6 @@ import {
   refreshClineToken,
   refreshClaudeOAuthToken,
   refreshGoogleToken,
-  refreshCodexToken,
   refreshChatgptToken,
   refreshKiroToken,
   refreshIflowToken,
@@ -26,7 +25,6 @@ export {
   refreshClineToken,
   refreshClaudeOAuthToken,
   refreshGoogleToken,
-  refreshCodexToken,
   refreshChatgptToken,
   refreshKiroToken,
   refreshIflowToken,
@@ -136,7 +134,6 @@ const REFRESH_HANDLERS = {
     const { refreshClaudeToken } = await import("../../src/lib/claudeAgent/profile.js");
     return refreshClaudeToken(c, (creds) => refreshClaudeOAuthToken(creds?.refreshToken || c.refreshToken, log));
   },
-  codex: (c, log) => refreshCodexToken(c.refreshToken, log),
   chatgpt: (c, log) => refreshChatgptToken(c.refreshToken, c, log),
   iflow: (c, log) => refreshIflowToken(c.refreshToken, log),
   github: (c, log) => refreshGitHubToken(c.refreshToken, log),
@@ -202,7 +199,6 @@ export function formatProviderCredentials(provider, credentials, log) {
         accessToken: credentials.accessToken
       };
 
-    case "codex":
     case "iflow":
     case "openai":
     case "openrouter":
