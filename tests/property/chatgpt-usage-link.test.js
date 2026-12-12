@@ -148,3 +148,68 @@ describe("ChatGPT usage link secrets", () => {
     }),
   );
 });
+
+describe("ChatGPT usage link failure paths", () => {
+  const HIT = gen.constantFrom(null, "2026-12-12T08:00:00.000Z");
+  const fresh = { accessToken: "a-old", refreshToken: "r-old", expiresAt: "2099-01-01T00:00:00.000Z", accountId: "acct", email: "user@example.com", status: "active" };
+  const stale = { ...fresh, expiresAt: "2000-01-01T00:00:00.000Z" };
+  let run = 0;
+
+  function recorder() {
+    const writes = [];
+    return { writes, persist: async (connectionId, link, expected) => { writes.push({ connectionId, link, expected }); return true; } };
+  }
+
+  propTest(
+    "a wham/usage outage keeps the notice, the limit marker and no quota rows",
+    property(gen.constantFrom(500, 502, 503), HIT, async (status, planLimitHitAt) => {
+      const { writes, persist } = recorder();
+      const usage = await getChatgptUsage(
+        { connectionId: "c1", usageLink: fresh, planLimitHitAt },
+        { fetch: async () => new Response("{}", { status }), persist },
+      );
+      expect(Object.keys(usage.quotas)).toEqual([]);
+      expect(usage.usageLinkStatus).toBe("error");
+      expect(usage.message).toContain(`temporarily unavailable (${status})`);
+      expect(usage.message).toContain("chatgpt.com/settings/usage");
+      expect(usage.limitReached === true).toBe(planLimitHitAt !== null);
+      expect(writes).toEqual([]);
+    }),
+  );
+
+  propTest(
+    "a rejected refresh marks the link expired only against the token it refreshed from",
+    property(gen.constantFrom("invalid_grant", "refresh_token_reused"), HIT, async (code, planLimitHitAt) => {
+      const { writes, persist } = recorder();
+      const usage = await getChatgptUsage(
+        { connectionId: "c1", usageLink: { ...stale, refreshToken: `r-${code}-${++run}` }, planLimitHitAt },
+        { fetch: async () => new Response(JSON.stringify({ error: code }), { status: 400 }), persist },
+      );
+      expect(Object.keys(usage.quotas)).toEqual([]);
+      expect(usage.usageLinkStatus).toBe("expired");
+      expect(usage.message).toContain("relink");
+      expect(usage.limitReached === true).toBe(planLimitHitAt !== null);
+      expect(writes).toHaveLength(1);
+      expect(writes[0].expected).toBe(`r-${code}-${run}`);
+      expect(writes[0].link.status).toBe("expired");
+      expect(JSON.stringify(writes[0].link)).not.toContain("r-");
+    }),
+  );
+
+  propTest(
+    "a successful refresh is persisted against the old token and then read",
+    property(gen.int({ min: 0, max: 100 }), async (usedPercent) => {
+      const { writes, persist } = recorder();
+      const fetchImpl = async (url) => String(url).includes("/oauth/token")
+        ? Response.json({ access_token: "a-new", refresh_token: "r-new", expires_in: 3600 })
+        : Response.json({ plan_type: "plus", rate_limit: { primary_window: { used_percent: usedPercent } } });
+      const oldToken = `r-old-${++run}`;
+      const usage = await getChatgptUsage({ connectionId: "c1", usageLink: { ...stale, refreshToken: oldToken } }, { fetch: fetchImpl, persist });
+      expect(writes).toHaveLength(1);
+      expect(writes[0].expected).toBe(oldToken);
+      expect(writes[0].link.refreshToken).toBe("r-new");
+      expect(usage.usageLinkStatus).toBe("active");
+      expect(usage.quotas["5h limit"].remaining).toBe(100 - usedPercent);
+    }),
+  );
+});

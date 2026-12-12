@@ -100,7 +100,7 @@ The ChatGPT Plan connection can show real plan quota without changing how
 requests are served. The quota card and the connection row offer **Link usage
 (Codex sign-in)**: a separate, legacy Codex CLI sign-in using the Codex OAuth
 client (`app_EMoamEEZ73f0CkXaXp7hrann`) that is stored on the existing ChatGPT
-Plan connection as `providerSpecificData.usageLink`. Nothing else changes: no
+Plan connection as `the connection's top-level `usageLink` field (outside `providerSpecificData`, which the ChatGPT Plan refresh rewrites)`. Nothing else changes: no
 second provider appears in any list, no second connection is created, and
 inference never uses the linked token.
 

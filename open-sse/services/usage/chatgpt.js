@@ -91,12 +91,20 @@ function linkFailure(base, status) {
   return { ...base, message: `${base.message} ${USAGE_LINK_FAILED_SUFFIX}`, usageLinkStatus: "expired" };
 }
 
-async function persistUsageLink(connectionId, usageLink) {
-  if (!connectionId) return;
+export async function persistUsageLink(connectionId, usageLink, expectedRefreshToken) {
+  if (!connectionId) return false;
   try {
     const { mutateProviderConnection } = await import("@/lib/db/index.js");
-    await mutateProviderConnection(connectionId, () => ({ usageLink }));
+    let written = false;
+    await mutateProviderConnection(connectionId, (existing) => {
+      const current = existing.usageLink;
+      if (!current || current.refreshToken !== expectedRefreshToken) return null;
+      written = true;
+      return { usageLink };
+    });
+    return written;
   } catch {
+    return false;
   }
 }
 
@@ -107,12 +115,20 @@ function linkIsFresh(usageLink) {
   return expiresMs - Date.now() > REFRESH_LEAD_MS;
 }
 
-async function refreshUsageLink(connection, usageLink) {
+function expiredLink(usageLink) {
+  return {
+    accountId: usageLink.accountId || null,
+    email: usageLink.email || null,
+    linkedAt: usageLink.linkedAt || null,
+    status: "expired",
+  };
+}
+
+async function refreshUsageLink(connection, usageLink, deps) {
   return dedupRefresh("chatgpt-usage", usageLink.refreshToken, async () => {
-    if (!USAGE_LINK_CONFIG.tokenUrl || !USAGE_LINK_CONFIG.clientId) return null;
     let response;
     try {
-      response = await fetch(USAGE_LINK_CONFIG.tokenUrl, {
+      response = await deps.fetch(USAGE_LINK_CONFIG.tokenUrl, {
         method: "POST",
         headers: {
           "Content-Type": "application/x-www-form-urlencoded",
@@ -122,7 +138,7 @@ async function refreshUsageLink(connection, usageLink) {
           grant_type: "refresh_token",
           client_id: USAGE_LINK_CONFIG.clientId,
           refresh_token: usageLink.refreshToken,
-          scope: USAGE_LINK_CONFIG.scope || "openid profile email offline_access",
+          scope: USAGE_LINK_CONFIG.scope,
         }),
       });
     } catch {
@@ -145,7 +161,7 @@ async function refreshUsageLink(connection, usageLink) {
     }
 
     const tokens = await response.json().catch(() => null);
-    if (!tokens?.access_token) return { error: "permanent" };
+    if (!tokens?.access_token) return null;
 
     const next = {
       ...usageLink,
@@ -157,80 +173,75 @@ async function refreshUsageLink(connection, usageLink) {
         : usageLink.expiresAt || null,
       status: "active",
     };
-    await persistUsageLink(connection.connectionId, next);
+    await deps.persist(connection.connectionId, next, usageLink.refreshToken);
     return next;
   });
 }
 
-async function prepareUsageLink(connection, usageLink) {
-  if (linkIsFresh(usageLink)) return usageLink;
-  if (!usageLink.refreshToken) return { error: "permanent" };
-  return refreshUsageLink(connection, usageLink);
-}
-
-function fetchWhamUsage(usageLink, proxyOptions) {
+function fetchWhamUsage(usageLink, proxyOptions, deps) {
   const headers = {
     Authorization: `Bearer ${usageLink.accessToken}`,
     Accept: "application/json",
     originator: "codex_cli_rs",
   };
   if (usageLink.accountId) headers["chatgpt-account-id"] = usageLink.accountId;
-  return proxyAwareFetch(USAGE_LINK_CONFIG.usageUrl || "https://chatgpt.com/backend-api/wham/usage", {
-    method: "GET",
-    headers,
-  }, proxyOptions);
+  return deps.request(USAGE_LINK_CONFIG.usageUrl, { method: "GET", headers }, proxyOptions);
 }
 
-export async function getChatgptUsage(connection = {}) {
+async function markExpired(connection, usageLink, deps) {
+  await deps.persist(connection.connectionId, expiredLink(usageLink), usageLink.refreshToken);
+}
+
+export async function getChatgptUsage(connection = {}, overrides = {}) {
+  const deps = {
+    fetch: overrides.fetch || fetch,
+    request: overrides.fetch ? (url, init) => overrides.fetch(url, init) : proxyAwareFetch,
+    persist: overrides.persist || persistUsageLink,
+  };
   const base = baseUsage(connection);
   const usageLink = connection.usageLink;
-  if (!usageLink) return base;
+  if (!usageLink || usageLink.status === "expired" || !usageLink.accessToken) {
+    return usageLink ? linkFailure(base) : base;
+  }
 
   try {
-    const prepared = await prepareUsageLink(connection, usageLink);
-    if (prepared?.error === "permanent") {
-      await persistUsageLink(connection.connectionId, {
-        accountId: usageLink.accountId || null,
-        email: usageLink.email || null,
-        linkedAt: usageLink.linkedAt || null,
-        status: "expired",
-      });
-      return linkFailure(base);
-    }
-    if (!prepared) return linkFailure(base);
-
-    let active = prepared;
-    let response = await fetchWhamUsage(active, connection.proxyOptions);
-    if (response.status === 401 || response.status === 403) {
-      const retried = await refreshUsageLink(connection, active);
-      if (!retried) return linkFailure(base);
-      if (retried.error === "permanent") {
-        await persistUsageLink(connection.connectionId, {
-          accountId: usageLink.accountId || null,
-          email: usageLink.email || null,
-          linkedAt: usageLink.linkedAt || null,
-          status: "expired",
-        });
+    let active = usageLink;
+    if (!linkIsFresh(usageLink)) {
+      if (!usageLink.refreshToken) {
+        await markExpired(connection, usageLink, deps);
         return linkFailure(base);
       }
+      const refreshed = await refreshUsageLink(connection, usageLink, deps);
+      if (refreshed?.error === "permanent") {
+        await markExpired(connection, usageLink, deps);
+        return linkFailure(base);
+      }
+      if (!refreshed) return linkFailure(base, 503);
+      active = refreshed;
+    }
+
+    let response = await fetchWhamUsage(active, connection.proxyOptions, deps);
+    if ((response.status === 401 || response.status === 403) && active.refreshToken) {
+      const retried = await refreshUsageLink(connection, active, deps);
+      if (retried?.error === "permanent") {
+        await markExpired(connection, active, deps);
+        return linkFailure(base);
+      }
+      if (!retried) return linkFailure(base);
       active = retried;
-      response = await fetchWhamUsage(active, connection.proxyOptions);
+      response = await fetchWhamUsage(active, connection.proxyOptions, deps);
     }
     if (!response.ok) return linkFailure(base, response.status);
 
     const parsed = parseWhamUsage(await response.json().catch(() => null));
-    const plan = parsed.plan ? formatChatgptPlan(parsed.plan) : base.plan;
-    const limitNotice = formatPlanLimitNotice(connection.planLimitHitAt);
     return {
-      plan,
-      ...(limitNotice ? { planLimitHitAt: connection.planLimitHitAt, limitReached: true } : {}),
-      message: limitNotice
-        ? `${limitNotice} ${CHATGPT_USAGE_MESSAGE}`
-        : "Live ChatGPT plan quota from the linked Codex sign-in.",
+      ...base,
+      plan: parsed.plan ? formatChatgptPlan(parsed.plan) : base.plan,
+      message: base.limitReached ? base.message : "Live ChatGPT plan quota from the linked Codex sign-in.",
       usageLinkStatus: "active",
       quotas: parsed.quotas,
     };
   } catch {
-    return linkFailure(base);
+    return linkFailure(base, 503);
   }
 }
