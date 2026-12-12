@@ -7,7 +7,7 @@ import { Badge, Toggle, Tooltip } from "@/shared/components";
 import { translate } from "@/i18n/runtime";
 import CooldownTimer from "./CooldownTimer";
 
-export default function ConnectionRow({ connection, proxyPools, isOAuth, isFirst, isLast, onMoveUp, onMoveDown, onToggleActive, onUpdateProxy, onEdit, onDelete, onSignInAgain, oneByOneStatus = null, autoPing = null }) {
+export default function ConnectionRow({ connection, proxyPools, isOAuth, isFirst, isLast, onMoveUp, onMoveDown, onToggleActive, onUpdateProxy, onEdit, onDelete, onSignInAgain, oneByOneStatus = null, autoPing = null, usageLink = null, onLinkUsage, onUnlinkUsage }) {
   const [showProxyDropdown, setShowProxyDropdown] = useState(false);
   const [updatingProxy, setUpdatingProxy] = useState(false);
   const proxyDropdownRef = useRef(null);
@@ -83,7 +83,7 @@ export default function ConnectionRow({ connection, proxyPools, isOAuth, isFirst
       : null;
 
   const [isCooldown, setIsCooldown] = useState(false);
-  const actionCount = ((proxyPools || []).length > 0 ? 1 : 0) + (autoPing ? 1 : 0) + 2 + (onSignInAgain ? 1 : 0);
+  const actionCount = ((proxyPools || []).length > 0 ? 1 : 0) + (autoPing ? 1 : 0) + 2 + (onSignInAgain ? 1 : 0) + (usageLink ? 1 : 0);
 
   const modelLockUntil = Object.entries(connection)
     .filter(([k]) => k.startsWith("modelLock_"))
@@ -270,6 +270,23 @@ export default function ConnectionRow({ connection, proxyPools, isOAuth, isFirst
               <span className="text-[11px] leading-tight">{translate("Sign in")}</span>
             </button>
           )}
+          {usageLink && (
+            <button
+              type="button"
+              onClick={() => (usageLink.linked && usageLink.status !== "expired" ? onUnlinkUsage?.(connection) : onLinkUsage?.(connection))}
+              title={usageLink.linked && usageLink.status !== "expired"
+                ? "Remove the Codex usage link"
+                : "Read plan quota with an optional Codex CLI sign-in"}
+              className="flex flex-col items-center rounded-md px-2 py-1 text-muted transition-colors hover:bg-surface-2 hover:text-ink"
+            >
+              <span aria-hidden="true" className="material-symbols-outlined text-[18px]">
+                {usageLink.linked && usageLink.status !== "expired" ? "link_off" : "link"}
+              </span>
+              <span className="text-[11px] leading-tight">
+                {usageLink.linked && usageLink.status !== "expired" ? "Unlink usage" : usageLink.linked ? "Relink usage" : "Link usage (Codex sign-in)"}
+              </span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onEdit}
@@ -333,6 +350,13 @@ ConnectionRow.propTypes = {
     state: PropTypes.string,
     error: PropTypes.string,
   }),
+  usageLink: PropTypes.shape({
+    linked: PropTypes.bool,
+    status: PropTypes.string,
+    email: PropTypes.string,
+  }),
+  onLinkUsage: PropTypes.func,
+  onUnlinkUsage: PropTypes.func,
   autoPing: PropTypes.shape({
     on: PropTypes.bool,
     onToggle: PropTypes.func,

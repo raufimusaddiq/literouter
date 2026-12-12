@@ -27,7 +27,7 @@ Upstream quirks that look wrong but are required. Most were found from live fail
 
 ## OAuth
 
-- **ChatGPT Plan quota is shown as a limit-hit marker, not numbers**: `wham/usage` answers 401 `rejected_by_access_enforcement` to a token-sharing token, so the only signal is the documented 429 code, recorded as `planLimitHitAt` and cleared on the next success. Where: `open-sse/services/usage/chatgpt.js`
+- **ChatGPT Plan quota needs a separate optional Codex usage link**: `wham/usage` answers 401 to a token-sharing token, so the connection may carry a second, hidden `chatgpt-usage` OAuth sign-in used only for that GET; it is bound to the existing ChatGPT connection by the server-side attempt and refused when the account email differs, because inference must never use it and a mismatch would show another account's quota. Without the link the documented 429 code is still recorded as `planLimitHitAt`. Where: `src/lib/oauth/providers/chatgpt-usage.js`
 
 - **ChatGPT plan usage is its own provider**: it registers a user-defined agent with `client_id=dynamic_agent_client`, keeps the issued per-account `client_id` on the connection, and must never borrow another app's client identity. Where: `open-sse/providers/registry/chatgpt.js`
 - **Bare OpenAI access-token import is legacy-only**: the generic OAuth exchange keeps it for `openai` connections that already rely on it, refuses it for `chatgpt`, and there is one helper instead of a second endpoint. Where: `src/lib/oauth/accessTokenConnection.js`
