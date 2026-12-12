@@ -7,11 +7,12 @@ Layout: `src/` (server, `app/api` route handlers, `web/` SPA, `shared/`, `lib/`,
 ## Commands
 
 ```bash
-cp .env.example .env && bun install && (cd tests && bun install)
+cp .env.example .env && bun install
 bun run dev                      # hot reload on :20128
 bun run build && bun run start   # bundle to dist/app
 bun --bun run eslint .
-cd tests && bun test --parallel  # tests/ is its own package; a whole-suite run needs --parallel
+bun run test                     # property tests, in bun test
+bun run test:model               # model tests, through tear
 ```
 
 ## Working rules

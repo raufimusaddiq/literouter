@@ -127,7 +127,7 @@ export function renderRouteTable(routes, rewrites) {
 async function main() {
   const check = process.argv.includes("--check");
   const rewrites = JSON.parse(
-    readFileSync(join(repoRoot, "tests/server/fixtures/next-rewrites.json"), "utf8"),
+    readFileSync(join(repoRoot, "scripts/next-rewrites.json"), "utf8"),
   );
   const next = renderRouteTable(scanApiRoutes(join(repoRoot, "src/app/api")), rewrites);
   if (check) {

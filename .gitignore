@@ -12,6 +12,7 @@
 
 # testing
 /coverage
+.tear-failures/
 
 /out/
 cli/.build-home/
@@ -100,9 +101,6 @@ debug.log
 
 # benchmark output
 bench-results/
-test-results.xml
-
-!tests/server/helpers/tls/*.pem
 
 /dist/
 cli/app/
