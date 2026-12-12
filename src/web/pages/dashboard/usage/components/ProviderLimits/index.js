@@ -249,7 +249,7 @@ export default function ProviderLimits() {
         });
         const result = await response.json().catch(() => ({}));
 
-        if (response.ok || (response.status >= 400 && response.status < 500)) pending.delete(connectionId);
+        if (response.ok || (response.status === 409 && result.code === "no_credit")) pending.delete(connectionId);
         creditCountRequestedRef.current.delete(connectionId);
         setFetchedCreditCounts((prev) => {
           const next = { ...prev };
@@ -303,9 +303,9 @@ export default function ProviderLimits() {
         .then((response) => (response.ok ? response.json() : null))
         .then((result) => {
           const count = Number(result?.availableCount);
-          if (Number.isFinite(count)) setFetchedCreditCounts((prev) => ({ ...prev, [conn.id]: Math.max(0, count) }));
+          setFetchedCreditCounts((prev) => ({ ...prev, [conn.id]: Number.isFinite(count) ? Math.max(0, count) : "error" }));
         })
-        .catch(() => {});
+        .catch(() => setFetchedCreditCounts((prev) => ({ ...prev, [conn.id]: "error" })));
     }
   }, [connections, quotaData]);
 

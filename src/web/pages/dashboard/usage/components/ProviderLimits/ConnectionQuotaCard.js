@@ -52,7 +52,8 @@ export default function ConnectionQuotaCard({
   const isInactive = conn.isActive === false;
   const isResettingLimit = resettingLimitId === conn.id;
   const rowBusy = deletingId === conn.id || togglingId === conn.id || isResettingLimit;
-  const resetCreditCount = getChatgptResetCreditCount(quota) ?? knownResetCreditCount;
+  const resetCreditCount = getChatgptResetCreditCount(quota) ?? (typeof knownResetCreditCount === "number" ? knownResetCreditCount : null);
+  const creditCheckLabel = knownResetCreditCount === "error" ? "Couldn't read reset credits" : "Checking reset credits";
   const canSpendCredit = typeof resetCreditCount === "number" && resetCreditCount > 0;
   const rawQuotas = quota?.quotas || [];
   const visibleQuotas = filterQuotasByVisibility(conn.provider, rawQuotas, quotaVisibility);
@@ -143,7 +144,7 @@ export default function ConnectionQuotaCard({
                 <Tooltip
                   text={
                     resetCreditCount === null
-                      ? "Checking reset credits"
+                      ? creditCheckLabel
                       : resetCreditCount > 0
                         ? `Use one reset credit. Available: ${resetCreditCount}`
                         : "No reset credits available"
@@ -155,7 +156,7 @@ export default function ConnectionQuotaCard({
                     disabled={!canSpendCredit || isLoading || rowBusy}
                     aria-label={
                       resetCreditCount === null
-                        ? "Checking reset credits"
+                        ? creditCheckLabel
                         : resetCreditCount > 0
                           ? `Use one reset credit. ${resetCreditCount} available.`
                           : "No reset credits available"

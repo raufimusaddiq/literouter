@@ -368,6 +368,19 @@ describe("ChatGPT reset credit safety", () => {
   );
 
   propTest(
+    "a credit list still rejected after a refresh asks for a relink, never a raw 401",
+    property(gen.constantFrom(401, 403), async (status) => {
+      const token = `r-list-${++seq}`;
+      const fetchImpl = async (url) => String(url).includes("/oauth/token")
+        ? Response.json({ access_token: "a-new", refresh_token: `r-list-next-${seq}`, expires_in: 3600 })
+        : Response.json({ detail: "unauthorized" }, { status });
+      const fresh = { ...staleRow(token), usageLink: { ...staleRow(token).usageLink, expiresAt: "2099-01-01T00:00:00.000Z" } };
+      const result = await listChatgptResetCredits(fresh, { fetch: fetchImpl, persist: async () => true });
+      expect(result.error).toBe("expired");
+    }),
+  );
+
+  propTest(
     "an auth failure on the spend refreshes the token but never re-sends the spend",
     property(gen.constantFrom(401, 403), async (status) => {
       let spends = 0;

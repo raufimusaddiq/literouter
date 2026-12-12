@@ -335,6 +335,7 @@ export async function listChatgptResetCredits(connection = {}, overrides = {}) {
       connection.proxyOptions,
     ));
   if (result.error) return result;
+  if (result.response.status === 401 || result.response.status === 403) return { error: "expired" };
 
   const data = await result.response.json().catch(() => null);
   if (!result.response.ok) {
