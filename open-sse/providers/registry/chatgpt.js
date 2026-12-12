@@ -9,7 +9,7 @@ export default {
   uiAlias: "cg",
   display: {
     name: "ChatGPT Plan",
-    icon: "code",
+    icon: "openai",
     color: "#10A37F",
     website: "https://developers.openai.com/siwc/token-sharing-open-source",
     notice: {
