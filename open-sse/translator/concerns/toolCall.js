@@ -102,6 +102,16 @@ export function hasToolResults(msg, toolCallIds) {
   return false;
 }
 
+function idsAnsweredFrom(messages, start, ids) {
+  const answered = new Set();
+  for (let j = start; j < messages.length; j++) {
+    const hit = ids.filter((id) => hasToolResults(messages[j], [id]));
+    if (hit.length === 0) break;
+    for (const id of hit) answered.add(id);
+  }
+  return answered;
+}
+
 export function fixMissingToolResponses(body) {
   if (!body.messages || !Array.isArray(body.messages)) return body;
 
@@ -109,21 +119,20 @@ export function fixMissingToolResponses(body) {
 
   for (let i = 0; i < body.messages.length; i++) {
     const msg = body.messages[i];
-    const nextMsg = body.messages[i + 1];
 
     newMessages.push(msg);
 
     const toolCallIds = getToolCallIds(msg);
     if (toolCallIds.length === 0) continue;
 
-    if (nextMsg && !hasToolResults(nextMsg, toolCallIds)) {
-      for (const id of toolCallIds) {
-        newMessages.push({
-          role: "tool",
-          tool_call_id: id,
-          content: ""
-        });
-      }
+    const answered = idsAnsweredFrom(body.messages, i + 1, toolCallIds);
+    for (const id of toolCallIds) {
+      if (answered.has(id)) continue;
+      newMessages.push({
+        role: "tool",
+        tool_call_id: id,
+        content: ""
+      });
     }
   }
 

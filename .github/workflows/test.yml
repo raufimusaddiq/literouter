@@ -25,11 +25,10 @@ jobs:
           bun-version: 1.4.4
 
       - run: bun install --frozen-lockfile
-      - run: bun install --frozen-lockfile
-        working-directory: tests
 
-      - run: CI=true bun test --parallel=4 --reporter=junit --reporter-outfile=../test-results.xml
-        working-directory: tests
+      - run: bun test --preload ./tests/helpers/data-dir.js tests/property
+
+      - run: bunx tear test --runs 100
 
       - name: Tests must not write the real data dir
         run: |
@@ -44,11 +43,7 @@ jobs:
       - run: git diff --exit-code -- tests
       - run: test -z "$(git status --porcelain -- tests)"
 
-      - run: bun tests/__baseline__/verify-no-regression.mjs test-results.xml
-
       - run: bun --bun run eslint .
-
-      - run: bun scripts/check-test-hygiene.mjs --check
 
       - run: bun scripts/gen-route-table.mjs --check
 

@@ -7,7 +7,7 @@ Bun and its built-ins only (no new dependencies). Results go to `bench-results/`
 | `mock-upstream.mjs` | OpenAI-compatible mock upstream: non-stream + SSE, configurable first-byte delay, chunk count/delay, tokens per chunk; `GET /_stats` exposes in-flight / open sockets |
 | `run.mjs` | Load generator against any `/v1` endpoint; TTFB, TTFT, total, tok/s, chunks, status, errors by type; JSON + markdown report |
 | `mock-suite.mjs` | Full MOCK run: spawns mocks + the built gateway with a temp `DATA_DIR`, provisions node + API key via the dashboard API, runs sections a-d |
-| `stats.mjs` | percentile / summary helpers (unit-tested in `tests/unit/bench-stats.test.js`) |
+| `stats.mjs` | percentile / summary helpers |
 
 ## REAL mode (a real model through a deployed gateway)
 
