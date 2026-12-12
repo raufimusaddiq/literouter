@@ -24,6 +24,7 @@ const ALIAS_TOKENS = [
   "syn","synthetic","synthetic-new","sensenova-intl",
   "odg","opendesign","opendesign-go","dr","relay","deeprelay",
   "subq","subquadratic","ok","openkodo",
+  "cg","chatgpt",
 ];
 
 const sortedIdToAlias = Object.fromEntries(

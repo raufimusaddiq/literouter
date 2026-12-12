@@ -6,7 +6,7 @@ export default {
   alias: "cx",
   uiAlias: "cx",
   display: {
-    name: "OpenAI Codex",
+    name: "OpenAI Codex (legacy)",
     icon: "code",
     color: "#3B82F6",
     website: "https://chatgpt.com/codex",
@@ -16,7 +16,7 @@ export default {
     deprecated: true,
     deprecationNotice: "RISK_NOTICE",
     kindNotice: {
-      image: "Requires a ChatGPT Plus (or higher) account. Free accounts are not supported for image generation.",
+      image: "Legacy Codex sign-in is kept for existing connections only. New ChatGPT plan sign-ins use the ChatGPT Plan provider.",
     },
   },
   category: "oauth",

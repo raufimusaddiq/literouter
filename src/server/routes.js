@@ -34,7 +34,6 @@ export const routeTable = [
   { path: "/api/models/test", source: "api/models/test", methods: ["POST"], load: () => import("../app/api/models/test/route.js") },
   { path: "/api/oauth/:provider/:action", source: "api/oauth/[provider]/[action]", methods: ["GET","POST"], load: () => import("../app/api/oauth/[provider]/[action]/route.js") },
   { path: "/api/oauth/codex/bulk-import", source: "api/oauth/codex/bulk-import", methods: ["POST"], load: () => import("../app/api/oauth/codex/bulk-import/route.js") },
-  { path: "/api/oauth/codex/import-token", source: "api/oauth/codex/import-token", methods: ["POST"], load: () => import("../app/api/oauth/codex/import-token/route.js") },
   { path: "/api/oauth/cursor/auto-import", source: "api/oauth/cursor/auto-import", methods: ["GET"], load: () => import("../app/api/oauth/cursor/auto-import/route.js") },
   { path: "/api/oauth/cursor/import", source: "api/oauth/cursor/import", methods: ["GET","POST"], load: () => import("../app/api/oauth/cursor/import/route.js") },
   { path: "/api/oauth/gitlab/pat", source: "api/oauth/gitlab/pat", methods: ["POST"], load: () => import("../app/api/oauth/gitlab/pat/route.js") },

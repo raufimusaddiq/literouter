@@ -8,6 +8,8 @@ import {
   pollForToken
 } from "@/lib/oauth/providers";
 import { createProviderConnection, getProviderConnectionById, updateProviderConnection } from "@/models";
+import { isLegacyAccessTokenProvider, createLegacyAccessTokenConnection } from "@/lib/oauth/accessTokenConnection";
+import { getAuthorizationAttempt } from "@/lib/oauth/authorizationAttempts";
 import { parseGitLabBaseUrl } from "@/shared/utils/gitlabBaseUrl";
 import { readDesktopPassToken } from "open-sse/shared/mimoAccount.js";
 import {
@@ -16,6 +18,11 @@ import {
   registerCodexSession,
   getCodexSessionStatus,
   clearCodexSession,
+  startChatgptProxy,
+  stopChatgptProxy,
+  registerChatgptSession,
+  getChatgptSessionStatus,
+  clearChatgptSession,
   startXaiProxy,
   stopXaiProxy,
   registerXaiSession,
@@ -144,14 +151,30 @@ export async function GET(request, { params }) {
         const result = await startXiaomiMimoProxy();
         return json(result);
       }
-      if (!["codex", "xai"].includes(provider)) {
-        return json({ error: "Proxy only supported for codex/xai/zed" }, { status: 400 });
+      if (!["codex", "chatgpt", "xai"].includes(provider)) {
+        return json({ error: "Proxy only supported for codex/chatgpt/xai/zed" }, { status: 400 });
       }
+      const state = searchParams.get("state");
       const appPort = searchParams.get("app_port");
       if (!appPort) {
         return json({ error: "Missing app_port" }, { status: 400 });
       }
-      const state = searchParams.get("state");
+      if (provider === "chatgpt") {
+        if (!state) return json({ error: "Missing state" }, { status: 400 });
+        const attempt = getAuthorizationAttempt("chatgpt", state);
+        if (!attempt) {
+          return json({ error: "ChatGPT sign-in attempt is missing, expired or already used" }, { status: 400 });
+        }
+        const result = await startChatgptProxy(Number(appPort));
+        const serverSide = result.success
+          ? registerChatgptSession({
+              state,
+              redirectUri: attempt.redirectUri,
+              reconnectConnectionId: attempt.reconnectConnectionId,
+            })
+          : false;
+        return json({ ...result, serverSide });
+      }
       const codeVerifier = searchParams.get("code_verifier");
       const redirectUri = searchParams.get("redirect_uri");
       const result = provider === "xai"
@@ -175,8 +198,9 @@ export async function GET(request, { params }) {
       if (provider === "zed") session = getZedSessionStatus(state);
       else if (provider === "xai") session = getXaiSessionStatus(state);
       else if (provider === "codex") session = getCodexSessionStatus(state);
+      else if (provider === "chatgpt") session = getChatgptSessionStatus(state);
       else if (provider === "xiaomi-mimo") session = getXiaomiMimoSessionStatus(state);
-      else return json({ error: "Poll only supported for codex/xai/zed/xiaomi-mimo" }, { status: 400 });
+      else return json({ error: "Poll only supported for codex/chatgpt/xai/zed/xiaomi-mimo" }, { status: 400 });
       if (!session) return json({ status: "unknown" });
       if (session.status === "done" || session.status === "error") {
         const payload = { ...session };
@@ -189,6 +213,7 @@ export async function GET(request, { params }) {
         }
         if (provider === "zed") clearZedSession(state);
         else if (provider === "xai") clearXaiSession(state);
+        else if (provider === "chatgpt") clearChatgptSession(state);
         else clearCodexSession(state);
         return json(payload);
       }
@@ -199,8 +224,9 @@ export async function GET(request, { params }) {
       if (provider === "zed") stopZedProxy();
       else if (provider === "xai") stopXaiProxy();
       else if (provider === "codex") stopCodexProxy();
+      else if (provider === "chatgpt") stopChatgptProxy();
       else if (provider === "xiaomi-mimo") stopXiaomiMimoProxy();
-      else return json({ error: "Proxy only supported for codex/xai/zed/xiaomi-mimo" }, { status: 400 });
+      else return json({ error: "Proxy only supported for codex/chatgpt/xai/zed/xiaomi-mimo" }, { status: 400 });
       return json({ success: true });
     }
 
@@ -333,33 +359,10 @@ export async function POST(request, { params }) {
       }
 
       if (code && code.startsWith("eyJ") && code.includes(".")) {
-        const { extractCodexAccountInfo } = await import("@/lib/oauth/providers");
-        const info = extractCodexAccountInfo(code);
-
-        let directPayload = {};
-        try {
-          const b64 = code.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
-          const padded = b64 + "=".repeat((4 - b64.length % 4) % 4);
-          directPayload = JSON.parse(Buffer.from(padded, "base64").toString("utf8"));
-        } catch {}
-
-        const accountId = info.chatgptAccountId || directPayload.account_id;
-        const planType = info.chatgptPlanType || directPayload.plan_type;
-        const email = info.email || directPayload.email;
-
-        const providerSpecificData = { authMethod: "access_token" };
-        if (accountId) providerSpecificData.chatgptAccountId = accountId;
-        if (planType) providerSpecificData.chatgptPlanType = planType;
-
-        const connection = await createProviderConnection({
-          provider,
-          authType: "access_token",
-          accessToken: code,
-          email: email || null,
-          providerSpecificData,
-          testStatus: "active",
-        });
-
+        if (!isLegacyAccessTokenProvider(provider)) {
+          return json({ error: "Bare access tokens are only supported for the legacy Codex provider" }, { status: 400 });
+        }
+        const connection = await createLegacyAccessTokenConnection(provider, code);
         return json({
           success: true,
           connection: {
@@ -372,24 +375,40 @@ export async function POST(request, { params }) {
       }
 
       const noPkceExchangeProviders = ["cline", "clinepass", "kimchi"];
-      if (!code || !redirectUri || (!codeVerifier && !noPkceExchangeProviders.includes(provider))) {
+      if (!code) {
+        return json({ error: "Missing required fields" }, { status: 400 });
+      }
+      if (provider === "chatgpt") {
+        if (!state || !String(state).trim()) {
+          return json({ error: "Missing state" }, { status: 400 });
+        }
+      } else if (!redirectUri || (!codeVerifier && !noPkceExchangeProviders.includes(provider))) {
         return json({ error: "Missing required fields" }, { status: 400 });
       }
 
       const tokenData = await exchangeTokens(provider, code, redirectUri, codeVerifier, state, {
         ...(meta || {}),
         ...(systemId ? { systemId } : {}),
+        ...(provider === "chatgpt" && reconnectConnectionId ? { reconnectConnectionId } : {}),
       });
+
+      const {
+        reconnectConnectionId: attemptReconnectConnectionId,
+        ...connectionData
+      } = tokenData;
+      const targetReconnectConnectionId = provider === "chatgpt"
+        ? (attemptReconnectConnectionId || reconnectConnectionId)
+        : reconnectConnectionId;
 
       const connection = await saveOAuthConnection(provider, {
         provider,
         authType: "oauth",
-        ...tokenData,
-        expiresAt: tokenData.expiresIn 
-          ? new Date(Date.now() + tokenData.expiresIn * 1000).toISOString() 
+        ...connectionData,
+        expiresAt: connectionData.expiresIn
+          ? new Date(Date.now() + connectionData.expiresIn * 1000).toISOString()
           : null,
         testStatus: "active",
-      }, reconnectConnectionId);
+      }, targetReconnectConnectionId);
 
       return json({ 
         success: true, 
@@ -469,7 +488,7 @@ export async function POST(request, { params }) {
 
     return json({ error: "Unknown action" }, { status: 400 });
   } catch (error) {
-    console.log("OAuth POST error:", error);
+    console.log("OAuth POST error:", error?.message || "unknown error");
     return json({ error: error.message }, { status: error.code === "RECONNECT_NOT_FOUND" ? 404 : 500 });
   }
 }

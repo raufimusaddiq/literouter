@@ -29,7 +29,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
   );
   const callbackProcessedRef = useRef(false);
 
-  const exchangeTokens = useCallback(async (code, state) => {
+  const exchangeTokens = useCallback(async (code, state, extraMeta) => {
     if (!authData) return;
     try {
       if (provider === "antigravity" && !matchesOAuthState(authData.state, state)) {
@@ -37,6 +37,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       }
       if (callbackProcessedRef.current) return;
       callbackProcessedRef.current = true;
+      const meta = { ...(oauthMeta || {}), ...(extraMeta || {}) };
       const res = await fetch(`/api/oauth/${provider}/exchange`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -46,7 +47,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
           codeVerifier: authData.codeVerifier,
           state,
           ...(authData.systemId ? { systemId: authData.systemId } : {}),
-          ...(oauthMeta ? { meta: oauthMeta } : {}),
+          ...(Object.keys(meta).length ? { meta } : {}),
           ...(reconnectConnectionId ? { reconnectConnectionId } : {}),
         }),
       });
@@ -272,18 +273,21 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
         return;
       }
 
+      const LOOPBACK_CALLBACKS = {
+        codex: "http://localhost:1455/auth/callback",
+        chatgpt: "http://127.0.0.1:1455/auth/callback",
+        xai: "http://127.0.0.1:56121/callback",
+      };
+      const PROXY_PROVIDERS = new Set(["codex", "chatgpt", "xai"]);
+
       const appPort = window.location.port || (window.location.protocol === "https:" ? "443" : "80");
-      let redirectUri;
-      if (provider === "codex") {
-        redirectUri = "http://localhost:1455/auth/callback";
-      } else if (provider === "xai") {
-        redirectUri = "http://127.0.0.1:56121/callback";
-      } else {
-        redirectUri = `http://localhost:${appPort}/callback`;
-      }
+      let redirectUri = LOOPBACK_CALLBACKS[provider] || `http://localhost:${appPort}/callback`;
 
       const authorizeUrl = new URL(`/api/oauth/${provider}/authorize`, window.location.origin);
       authorizeUrl.searchParams.set("redirect_uri", redirectUri);
+      if (provider === "chatgpt" && reconnectConnectionId) {
+        authorizeUrl.searchParams.set("reconnect_connection_id", reconnectConnectionId);
+      }
       if (oauthMeta) {
         Object.entries(oauthMeta).forEach(([k, v]) => { if (v) authorizeUrl.searchParams.set(k, v); });
       }
@@ -293,50 +297,32 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
 
       redirectUri = data.redirectUri || redirectUri;
 
-      let codexProxyActive = false;
-      let codexServerSide = false;
-      if (provider === "codex") {
+      let proxyActive = false;
+      let proxyServerSide = false;
+      if (PROXY_PROVIDERS.has(provider)) {
         try {
-          const proxyUrl = new URL(`/api/oauth/codex/start-proxy`, window.location.origin);
+          const proxyUrl = new URL(`/api/oauth/${provider}/start-proxy`, window.location.origin);
           proxyUrl.searchParams.set("app_port", appPort);
           proxyUrl.searchParams.set("state", data.state);
-          proxyUrl.searchParams.set("code_verifier", data.codeVerifier);
+          if (data.codeVerifier) proxyUrl.searchParams.set("code_verifier", data.codeVerifier);
           proxyUrl.searchParams.set("redirect_uri", redirectUri);
           const proxyRes = await fetch(proxyUrl.toString());
           const proxyData = await proxyRes.json();
-          codexProxyActive = proxyData.success;
-          codexServerSide = !!proxyData.serverSide;
-        } catch (err) {
-          console.error("Codex proxy start failed:", err);
-          codexProxyActive = false;
-        }
-      }
-
-      let xaiProxyActive = false;
-      let xaiServerSide = false;
-      if (provider === "xai") {
-        try {
-          const proxyUrl = new URL(`/api/oauth/xai/start-proxy`, window.location.origin);
-          proxyUrl.searchParams.set("app_port", appPort);
-          proxyUrl.searchParams.set("state", data.state);
-          proxyUrl.searchParams.set("code_verifier", data.codeVerifier);
-          proxyUrl.searchParams.set("redirect_uri", redirectUri);
-          const proxyRes = await fetch(proxyUrl.toString());
-          const proxyData = await proxyRes.json();
-          xaiProxyActive = proxyData.success;
-          xaiServerSide = !!proxyData.serverSide;
-          if (!xaiProxyActive && proxyData.reason === "port_busy") {
+          proxyActive = !!proxyData.success;
+          proxyServerSide = !!proxyData.serverSide;
+          if (provider === "xai" && !proxyActive && proxyData.reason === "port_busy") {
             throw new Error("Port 56121 in use; close the conflicting process and retry");
           }
-        } catch (e) {
-          if (e?.message) throw e;
-          xaiProxyActive = false;
+        } catch (err) {
+          if (provider === "xai" && err?.message) throw err;
+          console.error(`${provider} proxy start failed:`, err);
+          proxyActive = false;
         }
       }
 
-      setAuthData({ ...data, redirectUri, codexServerSide, xaiServerSide });
+      setAuthData({ ...data, redirectUri, proxyServerSide: proxyServerSide ? provider : null });
 
-      if ((provider === "codex" && codexProxyActive) || (provider === "xai" && xaiProxyActive)) {
+      if (proxyActive) {
         flowRef.current.proxyStarted = true;
         flowRef.current.proxyProvider = provider;
         flowRef.current.stopSent = false;
@@ -351,27 +337,15 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
         throw new Error("No authorization URL returned from OAuth provider");
       }
 
-      if (provider === "codex" && codexProxyActive) {
+      if (proxyActive || (PROXY_PROVIDERS.has(provider) === false && new URL(redirectUri).origin === window.location.origin)) {
         setStep("waiting");
         popupRef.current = window.open(data.authUrl, "oauth_popup", "width=600,height=700");
         if (!popupRef.current) {
           setStep("input");
         }
-      } else if (provider === "xai" && xaiProxyActive) {
-        setStep("waiting");
-        popupRef.current = window.open(data.authUrl, "oauth_popup", "width=600,height=700");
-        if (!popupRef.current) {
-          setStep("input");
-        }
-      } else if (new URL(redirectUri).origin !== window.location.origin || provider === "codex" || provider === "xai") {
+      } else {
         setStep("input");
         window.open(data.authUrl, "_blank");
-      } else {
-        setStep("waiting");
-        popupRef.current = window.open(data.authUrl, "oauth_popup", "width=600,height=700");
-        if (!popupRef.current) {
-          setStep("input");
-        }
       }
     } catch (err) {
       setError(err.message);
@@ -410,13 +384,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
   }, [isOpen, provider, stopOwnedProxy]);
 
   useEffect(() => {
-    const pollProvider = authData?.codexServerSide
-      ? "codex"
-      : authData?.xaiServerSide
-        ? "xai"
-        : authData?.proxyProvider
-          ? authData.proxyProvider
-          : null;
+    const pollProvider = authData?.proxyServerSide || authData?.proxyProvider || null;
     if (!pollProvider || !authData?.state) return;
     if (callbackProcessedRef.current) return;
     let cancelled = false;
@@ -466,7 +434,14 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       if (callbackProcessedRef.current) return;
       if (!data || (provider === "antigravity" && !matchesOAuthState(authData.state, data.state))) return;
 
-      const { code, token, state, error: callbackError, errorDescription } = data;
+      const { code, token, state, error: callbackError, errorDescription, client_id: callbackClientId } = data;
+
+      if (provider === "chatgpt" && !matchesOAuthState(authData.state, state)) {
+        callbackProcessedRef.current = true;
+        setError("ChatGPT callback state does not match this sign-in attempt");
+        setStep("error");
+        return;
+      }
 
       if (callbackError) {
         callbackProcessedRef.current = true;
@@ -476,7 +451,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       }
 
       if (token || code) {
-        await exchangeTokens(token || code, state);
+        await exchangeTokens(token || code, state, provider === "chatgpt" && callbackClientId ? { chatgptClientId: callbackClientId } : undefined);
       }
     };
 
@@ -576,6 +551,14 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       const token = url.searchParams.get("token");
       const state = url.searchParams.get("state");
       const errorParam = url.searchParams.get("error");
+      const issuedClientId = url.searchParams.get("client_id");
+
+      if (provider === "chatgpt" && (url.origin + url.pathname !== authData?.redirectUri || url.username || url.password || url.hash)) {
+        throw new Error("Paste the full callback URL from this ChatGPT sign-in");
+      }
+      if (provider === "chatgpt" && !matchesOAuthState(authData?.state, state)) {
+        throw new Error("ChatGPT callback state does not match this sign-in attempt");
+      }
 
       if (errorParam) {
         throw new Error(url.searchParams.get("error_description") || errorParam);
@@ -591,7 +574,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
         );
       }
 
-      await exchangeTokens(token || code, state);
+      await exchangeTokens(token || code, state, provider === "chatgpt" ? { chatgptClientId: issuedClientId } : undefined);
     } catch (err) {
       setError(err.message);
       setStep("error");

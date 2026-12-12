@@ -23,6 +23,7 @@ function CallbackContent() {
     const state = searchParams.get("state");
     const error = searchParams.get("error");
     const errorDescription = searchParams.get("error_description");
+    const clientId = searchParams.get("client_id");
 
     const callbackData = {
       code,
@@ -30,6 +31,7 @@ function CallbackContent() {
       state,
       error,
       errorDescription,
+      client_id: clientId,
       fullUrl: window.location.href,
     };
 

@@ -1,6 +1,6 @@
 import http from "http";
 import { URL } from "url";
-import { CODEX_CONFIG, ZED_HOSTED_CONFIG } from "../constants/oauth.js";
+import { CODEX_CONFIG, CHATGPT_CONFIG, ZED_HOSTED_CONFIG } from "../constants/oauth.js";
 import { decryptCallback } from "../providers/xiaomi-mimo.js";
 import { createProviderConnection } from "@/models";
 
@@ -130,6 +130,40 @@ function renderCodexResultPage(success, message) {
 </div></body></html>`;
 }
 
+export async function persistProxyConnection({ provider, tokenData, reconnectConnectionId = null }) {
+  const {
+    reconnectConnectionId: resultReconnectId,
+    ...connectionData
+  } = tokenData;
+  const targetConnectionId = provider === "chatgpt"
+    ? (resultReconnectId || reconnectConnectionId)
+    : null;
+  const expiresAt = connectionData.expiresIn
+    ? new Date(Date.now() + connectionData.expiresIn * 1000).toISOString()
+    : null;
+
+  if (targetConnectionId) {
+    const { getProviderConnectionById, updateProviderConnection } = await import("@/models");
+    const existing = await getProviderConnectionById(targetConnectionId);
+    if (!existing || existing.provider !== provider) {
+      throw new Error("Connection to reconnect not found for this provider");
+    }
+    return updateProviderConnection(targetConnectionId, {
+      ...connectionData,
+      expiresAt,
+      testStatus: "active",
+    });
+  }
+
+  return createProviderConnection({
+    provider,
+    authType: "oauth",
+    ...connectionData,
+    expiresAt,
+    testStatus: "active",
+  });
+}
+
 export function createFixedPortProxy({ provider, port, timeoutMs, exchange }) {
   const sessions = new Map();
   let server = null;
@@ -167,7 +201,15 @@ export function createFixedPortProxy({ provider, port, timeoutMs, exchange }) {
         const state = url.searchParams.get("state");
         const session = state ? sessions.get(state) : null;
 
+        if (provider === "chatgpt" && (!session || session.status !== "pending" ||
+          url.pathname !== "/auth/callback" || req.headers.host !== `127.0.0.1:${activePort}`)) {
+          res.writeHead(400);
+          res.end("Invalid ChatGPT callback");
+          return;
+        }
+
         if (session) {
+          if (provider === "chatgpt") session.status = "exchanging";
           try {
             const errorParam = url.searchParams.get("error");
             if (errorParam) {
@@ -176,15 +218,11 @@ export function createFixedPortProxy({ provider, port, timeoutMs, exchange }) {
             const code = url.searchParams.get("code");
             if (!code) throw new Error("No authorization code received");
 
-            const tokenData = await exchange({ provider, code, state, session });
-            const connection = await createProviderConnection({
+            const tokenData = await exchange({ provider, code, state, session, clientId: url.searchParams.get("client_id") });
+            const connection = await persistProxyConnection({
               provider,
-              authType: "oauth",
-              ...tokenData,
-              expiresAt: tokenData.expiresIn
-                ? new Date(Date.now() + tokenData.expiresIn * 1000).toISOString()
-                : null,
-              testStatus: "active",
+              tokenData,
+              reconnectConnectionId: session.reconnectConnectionId,
             });
 
             session.status = "done";
@@ -227,14 +265,16 @@ export function createFixedPortProxy({ provider, port, timeoutMs, exchange }) {
       });
     });
 
-  const registerSession = ({ state, codeVerifier, redirectUri }) => {
-    if (!state || !codeVerifier || !redirectUri) return false;
+  const registerSession = ({ state, codeVerifier, redirectUri, reconnectConnectionId }) => {
+    if (!state || (!codeVerifier && provider !== "chatgpt") || !redirectUri) return false;
     sessions.set(state, {
-      codeVerifier,
+      ...(provider === "chatgpt" ? {} : { codeVerifier }),
       redirectUri,
+      reconnectConnectionId: reconnectConnectionId || null,
       status: "pending",
       createdAt: Date.now(),
     });
+    if (provider === "chatgpt") setTimeout(() => sessions.delete(state), timeoutMs + 60000).unref();
     return true;
   };
 
@@ -249,9 +289,10 @@ export function createFixedPortProxy({ provider, port, timeoutMs, exchange }) {
   };
 }
 
-async function exchangeProviderCode(provider, { code, state, session }) {
+async function exchangeProviderCode(provider, { code, state, session, clientId }) {
   const { exchangeTokens } = await import("../providers.js");
-  return exchangeTokens(provider, code, session.redirectUri, session.codeVerifier, state);
+  const meta = provider === "chatgpt" && clientId ? { chatgptClientId: clientId } : undefined;
+  return exchangeTokens(provider, code, session.redirectUri, session.codeVerifier, state, meta);
 }
 
 const codexProxy = createFixedPortProxy({
@@ -259,6 +300,13 @@ const codexProxy = createFixedPortProxy({
   port: CODEX_CONFIG.fixedPort,
   timeoutMs: 300000,
   exchange: (ctx) => exchangeProviderCode("codex", ctx),
+});
+
+const chatgptProxy = createFixedPortProxy({
+  provider: "chatgpt",
+  port: CHATGPT_CONFIG.fixedPort,
+  timeoutMs: 300000,
+  exchange: (ctx) => exchangeProviderCode("chatgpt", ctx),
 });
 
 const xaiProxy = createFixedPortProxy({
@@ -286,6 +334,26 @@ export function startCodexProxy(appPort) {
 
 export function stopCodexProxy() {
   codexProxy.stop();
+}
+
+export function registerChatgptSession(session) {
+  return chatgptProxy.registerSession(session);
+}
+
+export function getChatgptSessionStatus(state) {
+  return chatgptProxy.getSession(state);
+}
+
+export function clearChatgptSession(state) {
+  chatgptProxy.clearSession(state);
+}
+
+export function startChatgptProxy(appPort) {
+  return chatgptProxy.start(appPort);
+}
+
+export function stopChatgptProxy() {
+  chatgptProxy.stop();
 }
 
 export function registerXaiSession(session) {

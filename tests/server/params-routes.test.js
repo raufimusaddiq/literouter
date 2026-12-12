@@ -89,6 +89,46 @@ describe("dynamic route params", () => {
     expect(await res.json()).toEqual({ error: "No accounts provided" });
   });
 
+  it("legacy Codex still imports a bare access token through the generic exchange", async () => {
+    const claims = Buffer.from(JSON.stringify({
+      email: "legacy@example.com",
+      exp: 4070908800,
+      "https://api.openai.com/auth": { chatgpt_account_id: "ws_legacy", chatgpt_plan_type: "plus" },
+    })).toString("base64url");
+    const token = `eyJhbGciOiJub25lIn0.${claims}.`;
+    const res = await api(`/api/oauth/codex/exchange`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ code: token }),
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.success).toBe(true);
+    expect(body.connection.provider).toBe("codex");
+    expect(body.connection.email).toBe("legacy@example.com");
+  });
+
+  it("the ChatGPT plan provider refuses a bare access token", async () => {
+    const token = "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ4In0.";
+    const res = await api(`/api/oauth/chatgpt/exchange`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ code: token }),
+    });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toMatch(/legacy Codex provider/);
+  });
+
+  it("the retired Codex import-token endpoint is gone", async () => {
+    const res = await api(`/api/oauth/codex/import-token`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ accessToken: "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ4In0." }),
+    });
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: "Unknown action" });
+  });
+
   it("percent-encoded id is decoded", async () => {
     const res = await api(`/api/providers/${encodeAll(connection.id)}`);
     expect(res.status).toBe(200);

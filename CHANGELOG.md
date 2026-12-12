@@ -1,4 +1,6 @@
 # Unreleased
+- **ChatGPT Plan**: Sign in with ChatGPT to use `cg/gpt-6.3-astra` or `cg/gpt-6.3-astra-fast` (priority tier) through the Responses API. See [setup and limits](docs/siwc-chatgpt.md).
+- **Legacy Codex**: Existing connections still refresh. For bare token imports, use `/api/oauth/codex/exchange` instead of the retired `/api/oauth/codex/import-token`.
 - **Dashboard**: the Overview fits a 1440×900 desktop screen without scrolling: the shared cache hero replaces the totals row, the hourly request chart stays on Usage, and the recent-request and provider lists show four rows. The extra `/api/usage/chart` call leaves the Overview, which now reads one usage response.
 - **Dashboard**: the Overview and Usage heroes lead with the cache story instead of a flat totals row: the input split into read, written and fresh tokens, a Claude-only cache meter, and the five most used models with each one's share of requests. Every figure comes from the same per-period usage response as the rest of the screen.
 - **Dashboard**: the usage summary also shows a Claude-only cache-efficiency figure next to the all-provider one, so a cache-hostile Claude lane is not hidden by heavy cached traffic from other providers. Computed from Claude usage rows for the selected period, with reads and writes split in the tooltip.

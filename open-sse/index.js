@@ -43,6 +43,7 @@ export {
   refreshClaudeOAuthToken,
   refreshGoogleToken,
   refreshCodexToken,
+  refreshChatgptToken,
   refreshIflowToken,
   refreshGitHubToken,
   refreshCopilotToken,

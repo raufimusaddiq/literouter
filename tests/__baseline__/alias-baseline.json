@@ -131,7 +131,9 @@
     "subq": "subq",
     "subquadratic": "subq",
     "ok": "openkodo",
-    "openkodo": "openkodo"
+    "openkodo": "openkodo",
+    "cg": "chatgpt",
+    "chatgpt": "chatgpt"
   },
   "idToAlias": {
     "alicode": "alicode",
@@ -148,6 +150,7 @@
     "bluesminds": "bm",
     "byteplus": "byteplus",
     "cerebras": "cerebras",
+    "chatgpt": "cg",
     "chutes": "chutes",
     "claude": "cc",
     "cline": "cl",
@@ -238,6 +241,7 @@
     "cbcn",
     "cc",
     "cerebras",
+    "cg",
     "cl",
     "clinepass",
     "cloudflare-ai",

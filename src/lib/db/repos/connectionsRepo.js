@@ -257,6 +257,15 @@ export function findExistingOAuth(all, data) {
       return !!incomingWs && !!existingWs && incomingWs === existingWs;
     }
 
+    if (data.provider === "chatgpt") {
+      const incomingClientId = data.providerSpecificData?.chatgptClientId;
+      const existingClientId = c.providerSpecificData?.chatgptClientId;
+      const incomingSubject = data.providerSpecificData?.chatgptSubject;
+      const existingSubject = c.providerSpecificData?.chatgptSubject;
+      return !!incomingClientId && !!existingClientId && incomingClientId === existingClientId
+        && !!incomingSubject && existingSubject === incomingSubject;
+    }
+
     const existingWs = c.providerSpecificData?.chatgptAccountId;
     if (incomingWs && existingWs) return incomingWs === existingWs;
     if (incomingWs && !existingWs) return false;
