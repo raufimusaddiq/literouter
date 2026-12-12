@@ -96,6 +96,35 @@ describe("translator round trip keeps the tool protocol", () => {
   );
 
   propTest(
+    "a partially answered parallel turn is repaired rather than left dangling",
+    property(gen.constantFrom("first", "second", "both"), (answered) => {
+      const calls = [
+        { id: "call_1", type: "function", function: { name: "read_file", arguments: "{}" } },
+        { id: "call_2", type: "function", function: { name: "read_file", arguments: "{}" } },
+      ];
+      const replies = [];
+      if (answered !== "second") replies.push({ role: "tool", tool_call_id: "call_1", content: "one" });
+      if (answered !== "first") replies.push({ role: "tool", tool_call_id: "call_2", content: "two" });
+      const messages = [
+        { role: "user", content: "go" },
+        { role: "assistant", content: null, tool_calls: calls },
+        ...replies,
+        { role: "user", content: "next" },
+      ];
+
+      const claude = toClaude(messages);
+      const uses = blocks(claude.messages, "tool_use").map((block) => block.id);
+      const answers = blocks(claude.messages, "tool_result");
+      expect(uses.slice().sort(), "uses").toEqual(["call_1", "call_2"]);
+      expect(answers.map((block) => block.tool_use_id).sort(), "answers").toEqual(["call_1", "call_2"]);
+
+      const text = Object.fromEntries(answers.map((block) => [block.tool_use_id, block.content]));
+      if (answered !== "second") expect(text.call_1, "kept:call_1").toBe("one");
+      if (answered !== "first") expect(text.call_2, "kept:call_2").toBe("two");
+    }),
+  );
+
+  propTest(
     "tool result text survives verbatim",
     property(gen.string({ minLength: 0, maxLength: 40 }), (text) => {
       const messages = [
