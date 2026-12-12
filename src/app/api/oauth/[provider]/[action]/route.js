@@ -147,7 +147,7 @@ export async function GET(request, { params }) {
         return json(result);
       }
       if (!["chatgpt", "xai"].includes(provider)) {
-        return json({ error: "Proxy only supported for chatgpt/xai/zed/xiaomi-mimo" }, { status: 400 });
+        return json({ error: "Proxy only supported for chatgpt/xai" }, { status: 400 });
       }
       const state = searchParams.get("state");
       const appPort = searchParams.get("app_port");
@@ -214,7 +214,7 @@ export async function GET(request, { params }) {
       else if (provider === "xai") stopXaiProxy();
       else if (provider === "chatgpt") stopChatgptProxy();
       else if (provider === "xiaomi-mimo") stopXiaomiMimoProxy();
-      else return json({ error: "Proxy only supported for chatgpt/xai/zed/xiaomi-mimo" }, { status: 400 });
+      else return json({ error: "Proxy only supported for chatgpt/xai" }, { status: 400 });
       return json({ success: true });
     }
 

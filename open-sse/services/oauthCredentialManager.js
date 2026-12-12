@@ -34,7 +34,7 @@ export function getCredentialLastRefreshMs(credentials) {
   );
 }
 
-function isRefreshStale(credentials, nowMs = Date.now(), maxAgeMs = 0) {
+function isRefreshStale(credentials, nowMs, maxAgeMs) {
   const lastRefreshMs = getCredentialLastRefreshMs(credentials);
   return !lastRefreshMs || nowMs - lastRefreshMs >= maxAgeMs;
 }
