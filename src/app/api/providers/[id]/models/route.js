@@ -3,6 +3,7 @@ import { getProviderConnectionById } from "@/models";
 import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider } from "@/shared/constants/providers";
 import { GEMINI_CONFIG, ZED_HOSTED_CONFIG } from "@/lib/oauth/constants/oauth";
 import { refreshGoogleToken, updateProviderCredentials } from "@/sse/services/tokenRefresh";
+import { refreshChatgptToken } from "open-sse/services/tokenRefresh.js";
 import { resolveOllamaLocalHost } from "open-sse/config/providers.js";
 import { getModelsByProviderId } from "open-sse/config/providerModels.js";
 import { isClaudeOAuthConnection } from "@/lib/claudeAgent/install.js";
@@ -28,6 +29,10 @@ const parseOpenAIStyleModels = (data) => {
   if (Array.isArray(data)) return data;
   return data?.data || data?.models || data?.results || [];
 };
+
+const parseChatgptModels = (data) => (Array.isArray(data?.models) ? data.models : [])
+  .filter((model) => model?.visibility === "list" && typeof model.slug === "string")
+  .map((model) => ({ id: model.slug, name: model.display_name || model.slug }));
 
 const parseGeminiCliModels = (data) => {
   if (Array.isArray(data?.models)) {
@@ -130,6 +135,17 @@ const buildOAuthResolver = ({ refreshFn, fetchFn, parseFn, errorLabel }) => asyn
 };
 
 const PROVIDER_MODELS_CONFIG = {
+  chatgpt: {
+    customResolver: buildOAuthResolver({
+      refreshFn: (conn) => refreshChatgptToken(conn.refreshToken, conn),
+      fetchFn: (token) => fetch("https://api.openai.com/v1/models", {
+        method: "GET",
+        headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+      }),
+      parseFn: parseChatgptModels,
+      errorLabel: "Failed to fetch ChatGPT models",
+    }),
+  },
   claude: {
     customResolver: async (connection, { refresh } = {}) => {
       if (isClaudeOAuthConnection(connection)) {

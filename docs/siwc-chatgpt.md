@@ -78,6 +78,16 @@ that sets `service_tier: "fast"` on the Standard model is also sent as
   `previous_response_id`, `prompt_cache_retention`, and the rest of OpenAI's
   documented unsupported list).
 
+## Model list
+
+The provider reads the account's catalog from `GET https://api.openai.com/v1/models`
+with the same access token, keeps entries whose `visibility` is `list`, and shows
+`display_name` while sending `slug` upstream. The picker falls back to the two
+registry models when OpenAI answers empty or fails.
+
+Plan limits are not exposed by this flow: OpenAI publishes no quota endpoint for
+it, so the connection shows recorded token usage only, not remaining plan quota.
+
 ## Limitations
 
 - Only `POST /v1/responses` is used. Chat Completions requests are translated.
