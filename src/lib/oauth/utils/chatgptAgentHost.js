@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DATA_DIR } from "@/lib/dataDir.js";
 
@@ -43,11 +43,15 @@ export async function resolveChatgptAgentHostId(env = process.env, dataDir = DAT
 
   await mkdir(dataDir, { recursive: true });
   const hostId = `urn:uuid:${randomUUID()}`;
+  const pending = `${file}.${randomUUID()}.tmp`;
+  await writeFile(pending, hostId, { mode: 0o600, flag: "wx" });
   try {
-    await writeFile(file, hostId, { mode: 0o600, flag: "wx" });
+    await link(pending, file);
     return hostId;
   } catch (err) {
     if (err?.code !== "EEXIST") throw err;
     return readStoredHostId(file);
+  } finally {
+    await unlink(pending);
   }
 }

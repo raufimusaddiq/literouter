@@ -176,12 +176,11 @@ describe("ChatGPT agent host ID storage", () => {
 
   it("creates one host ID under a creation race", async () => {
     const dir = tempDir();
-    const [first, second] = await Promise.all([
-      resolveChatgptAgentHostId({}, dir),
-      resolveChatgptAgentHostId({}, dir),
-    ]);
-    expect(first).toBe(second);
-    expect(first).toMatch(/^urn:uuid:/);
+    const ids = await Promise.all(Array.from({ length: 16 }, () => resolveChatgptAgentHostId({}, dir)));
+    const stored = fs.readFileSync(path.join(dir, CHATGPT_AGENT_HOST_ID_FILE), "utf8");
+    expect(stored).toMatch(/^urn:uuid:/);
+    expect(new Set(ids)).toEqual(new Set([stored]));
+    expect(fs.readdirSync(dir)).toEqual([CHATGPT_AGENT_HOST_ID_FILE]);
     expect(fs.statSync(path.join(dir, CHATGPT_AGENT_HOST_ID_FILE)).mode & 0o777).toBe(0o600);
   });
 

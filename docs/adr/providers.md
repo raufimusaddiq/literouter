@@ -36,7 +36,7 @@ Upstream quirks that look wrong but are required. Most were found from live fail
 - **ChatGPT plan sign-in keeps the PKCE verifier and a fresh nonce in a server-side single-use attempt**: the attempt expires in 10 minutes and binds provider, state, exact redirect URI, verifier, reconnect target and expected subject; the verifier is never returned to the browser or placed in a URL. Where: `src/lib/oauth/authorizationAttempts.js`
 - **A ChatGPT reconnect reuses the selected connection's issued client ID and refuses a conflicting callback or a different verified subject**: tokens are written only after the `sub` matches the stored connection. Where: `src/lib/oauth/providers/chatgpt.js`
 - **ChatGPT connections are identified by email plus issued client ID and verified subject**: two registrations for the same email are separate rows, including connections created by the loopback proxy. Where: `src/lib/db/repos/connectionsRepo.js`
-- **A malformed stored ChatGPT host ID fails sign-in closed instead of being overwritten**: creation uses exclusive create and a losing race re-reads the winner. Where: `src/lib/oauth/utils/chatgptAgentHost.js`
+- **Publish the ChatGPT host ID with a hard link after writing it** so concurrent sign-ins only read complete IDs and never overwrite an existing registration. Malformed IDs fail closed. Where: `src/lib/oauth/utils/chatgptAgentHost.js`
 
 - **Trae and Windsurf were removed, not ported**: both lacked tool calling, so their executors, OAuth providers and reverse-engineered protocols were deleted rather than hidden. Where: `src/web/pages/dashboard/providers/[id]/page.js`
 - **Zed login is RSA-OAEP SHA-256 only and fails closed**, because PKCS#1 v1.5 has no integrity check. Where: `open-sse/shared/zedAuth.js`
