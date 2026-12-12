@@ -31,7 +31,7 @@ describe("ChatGPT plan limit", () => {
 
   propTest(
     "a recorded hit shows a notice with no invented reset time; no hit shows none",
-    property(HIT_MS, gen.boolean(), async (hitMs, hit) => {
+    property(HIT_MS, gen.constantFrom(true, false), async (hitMs, hit) => {
       const planLimitHitAt = hit ? new Date(hitMs).toISOString() : null;
       const usage = await getChatgptUsage({ planLimitHitAt });
       expect(usage.limitReached === true).toBe(hit);
