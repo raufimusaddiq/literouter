@@ -1,12 +1,36 @@
 const BIG_INTEGER = /\d{16,}/;
+const KEY = /"(?:[^"\\]|\\.)*"\s*:/g;
+
+export function looksLikeJson(text) {
+  if (typeof text !== "string") return false;
+  let start = 0;
+  let end = text.length - 1;
+  while (start <= end && /\s/.test(text[start])) start++;
+  while (end > start && /\s/.test(text[end])) end--;
+  if (end - start < 1) return false;
+  const head = text[start];
+  const tail = text[end];
+  return (head === "{" && tail === "}") || (head === "[" && tail === "]");
+}
+
+function isUnsafeNumber(value) {
+  return !Number.isFinite(value) || Object.is(value, -0);
+}
+
+function hasUnsafeNumber(value) {
+  if (typeof value === "number") return isUnsafeNumber(value);
+  if (Array.isArray(value)) return value.some(hasUnsafeNumber);
+  if (value && typeof value === "object") return Object.values(value).some(hasUnsafeNumber);
+  return false;
+}
+
+function keyCount(text) {
+  return (text.match(KEY) || []).length;
+}
 
 export function minifyJson(input) {
-  if (typeof input !== "string") return input;
+  if (!looksLikeJson(input)) return input;
   const text = input.trim();
-  if (text.length < 2) return input;
-  const head = text[0];
-  const tail = text[text.length - 1];
-  if (!((head === "{" && tail === "}") || (head === "[" && tail === "]"))) return input;
   if (BIG_INTEGER.test(text)) return input;
 
   let value;
@@ -15,13 +39,18 @@ export function minifyJson(input) {
   } catch {
     return input;
   }
+
   let out;
   try {
+    if (hasUnsafeNumber(value)) return input;
     out = JSON.stringify(value);
   } catch {
     return input;
   }
-  return out.length < input.length ? out : input;
+
+  if (out.length >= input.length) return input;
+  if (keyCount(out) !== keyCount(text)) return input;
+  return out;
 }
 
 minifyJson.filterName = "minify-json";

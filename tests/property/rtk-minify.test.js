@@ -49,8 +49,19 @@ describe("rtk minify-json", () => {
   );
 
   propTest(
-    "malformed, already compact and oversized-integer documents pass through untouched",
-    property(gen.constantFrom("{\"a\":1}", "[1,2,3]", "{\"a\":1,", "{\"id\":12345678901234567890}", "not json", "[]", "{}"), (input) => {
+    "malformed, already compact, non-finite, duplicate-key and oversized-integer documents pass through untouched",
+    property(gen.constantFrom(
+      "{\"a\":1}",
+      "[1,2,3]",
+      "{\"a\":1,",
+      "{\"id\":12345678901234567890}",
+      "{\n  \"n\": 1e400\n}",
+      "{\n  \"a\": 1,\n  \"a\": 2\n}",
+      "{\n  \"z\": -0\n}",
+      "not json",
+      "[]",
+      "{}",
+    ), (input) => {
       expect(minifyJson(input), `untouched:${input}`).toBe(input);
     }),
   );
