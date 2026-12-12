@@ -79,6 +79,7 @@ export const routeTable = [
   { path: "/api/settings/require-login", source: "api/settings/require-login", methods: ["GET"], load: () => import("../app/api/settings/require-login/route.js") },
   { path: "/api/tags", source: "api/tags", methods: ["GET","OPTIONS"], load: () => import("../app/api/tags/route.js") },
   { path: "/api/usage/:connectionId", source: "api/usage/[connectionId]", methods: ["GET"], load: () => import("../app/api/usage/[connectionId]/route.js") },
+  { path: "/api/usage/:connectionId/chatgpt-reset-credits", source: "api/usage/[connectionId]/chatgpt-reset-credits", methods: ["GET","POST"], load: () => import("../app/api/usage/[connectionId]/chatgpt-reset-credits/route.js") },
   { path: "/api/usage/chart", source: "api/usage/chart", methods: ["GET"], load: () => import("../app/api/usage/chart/route.js") },
   { path: "/api/usage/keys", source: "api/usage/keys", methods: ["GET"], load: () => import("../app/api/usage/keys/route.js") },
   { path: "/api/usage/providers", source: "api/usage/providers", methods: ["GET"], load: () => import("../app/api/usage/providers/route.js") },

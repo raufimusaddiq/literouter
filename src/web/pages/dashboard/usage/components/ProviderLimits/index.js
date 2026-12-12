@@ -5,6 +5,7 @@ import ProviderIcon from "@/shared/components/ProviderIcon";
 import Toggle from "@/shared/components/Toggle";
 import ConnectionQuotaCard from "./ConnectionQuotaCard";
 import PaginationBar from "./PaginationBar";
+import ResetCreditsModal from "./ResetCreditsModal";
 import {
   AUTO_PING_SETTINGS_KEYS,
   providerLabel,
@@ -35,9 +36,10 @@ import {
   ACCOUNT_PAGE_SIZE_OPTIONS,
   ACCOUNT_PAGE_SIZE_MAX,
   ACCOUNT_FILTER_OPTIONS,
+  getConnectionLabel,
 } from "./utils";
 import Card from "@/shared/components/Card";
-import { Button, EditConnectionModal, OAuthModal, Select } from "@/shared/components";
+import { Button, ConfirmModal, EditConnectionModal, OAuthModal, Select } from "@/shared/components";
 import { USAGE_SUPPORTED_PROVIDERS } from "@/shared/constants/providers";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { runWithConcurrency, withTimeout, TimeoutError } from "@/lib/asyncLimits";
@@ -60,6 +62,9 @@ export default function ProviderLimits() {
   const [connectionsLoading, setConnectionsLoading] = useState(true);
   const [deletingId, setDeletingId] = useState(null);
   const [togglingId, setTogglingId] = useState(null);
+  const [resettingLimitId, setResettingLimitId] = useState(null);
+  const [resetConfirmState, setResetConfirmState] = useState(null);
+  const [resetCreditsState, setResetCreditsState] = useState(null);
   const [showEditModal, setShowEditModal] = useState(false);
   const [usageLinkConnection, setUsageLinkConnection] = useState(null);
   const [selectedConnection, setSelectedConnection] = useState(null);
@@ -221,6 +226,51 @@ export default function ProviderLimits() {
     },
     [fetchQuota],
   );
+
+  const handleResetChatgptLimit = useCallback(
+    async (connectionId, provider) => {
+      if (provider !== "chatgpt" || resettingLimitId) return;
+
+      setResettingLimitId(connectionId);
+      setErrors((prev) => ({ ...prev, [connectionId]: null }));
+
+      try {
+        const response = await fetch(`/api/usage/${connectionId}/chatgpt-reset-credits`, { method: "POST" });
+        const result = await response.json().catch(() => ({}));
+
+        if (!response.ok) {
+          throw new Error(result.message || result.error || result.code || "Failed to reset limit");
+        }
+
+        await fetchQuota(connectionId, provider, { force: true });
+      } catch (error) {
+        setErrors((prev) => ({ ...prev, [connectionId]: error.message || "Failed to reset limit" }));
+      } finally {
+        setResettingLimitId(null);
+      }
+    },
+    [fetchQuota, resettingLimitId],
+  );
+
+  const handleViewResetCredits = useCallback(async (connection) => {
+    setResetCreditsState({ connection, loading: true, error: null, data: null });
+    try {
+      const response = await fetch(`/api/usage/${connection.id}/chatgpt-reset-credits`, { cache: "no-store" });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(result.error || result.message || "Failed to load reset credits");
+      }
+      const credits = Array.isArray(result.credits) ? [...result.credits] : [];
+      credits.sort((a, b) => {
+        const aTime = a.expiresAt ? new Date(a.expiresAt).getTime() : Number.POSITIVE_INFINITY;
+        const bTime = b.expiresAt ? new Date(b.expiresAt).getTime() : Number.POSITIVE_INFINITY;
+        return aTime - bTime;
+      });
+      setResetCreditsState({ connection, loading: false, error: null, data: { ...result, credits } });
+    } catch (error) {
+      setResetCreditsState({ connection, loading: false, error: error.message || "Failed to load reset credits", data: null });
+    }
+  }, []);
 
   const handleDeleteConnection = useCallback(
     async (id) => {
@@ -915,10 +965,13 @@ export default function ProviderLimits() {
             error={errors[conn.id]}
             deletingId={deletingId}
             togglingId={togglingId}
+            resettingLimitId={resettingLimitId}
             quotaVisibility={quotaVisibility}
             autoPingMaps={autoPingMaps}
             copied={copied}
             copy={copy}
+            onResetConfirm={setResetConfirmState}
+            onViewResetCredits={handleViewResetCredits}
             onToggleAutoPing={toggleAutoPing}
             onRefreshProvider={refreshProvider}
             onEditConnection={(connection) => {
@@ -963,6 +1016,30 @@ export default function ProviderLimits() {
           setShowEditModal(false);
           setSelectedConnection(null);
         }}
+      />
+
+      <ConfirmModal
+        isOpen={Boolean(resetConfirmState)}
+        onClose={() => {
+          if (!resettingLimitId) setResetConfirmState(null);
+        }}
+        onConfirm={async () => {
+          const connection = resetConfirmState?.connection;
+          if (!connection) return;
+          await handleResetChatgptLimit(connection.id, connection.provider);
+          setResetConfirmState(null);
+        }}
+        title="Reset limit?"
+        message={`Use 1 reset credit for ${getConnectionLabel(resetConfirmState?.connection || {}) || "this account"}. This cannot be undone. Remaining credits: ${resetConfirmState?.resetCreditCount ?? 0}.`}
+        confirmText="Reset limit"
+        cancelText="Cancel"
+        variant="danger"
+        loading={Boolean(resettingLimitId)}
+      />
+
+      <ResetCreditsModal
+        resetCreditsState={resetCreditsState}
+        onClose={() => setResetCreditsState(null)}
       />
 
       <OAuthModal

@@ -104,7 +104,19 @@ Plan connection as `the connection's top-level `usageLink` field (outside `provi
 second provider appears in any list, no second connection is created, and
 inference never uses the linked token.
 
-The link is only a read path to
+The link is also the only path to the plan's reset credits: the quota card
+shows the available count next to a **reset** button and a **schedule** button
+that lists each credit's status, grant time and expiry. Spending one credit
+sends `POST https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume`
+to end the current 5-hour and weekly windows early; the list comes from
+`GET .../rate-limit-reset-credits`. Both are the same unofficial endpoints as
+`wham/usage`, so they may break at any time. **Spending a credit is
+irreversible** and the card asks for confirmation first; the reset buttons only
+appear while the link is active, and a successful reset clears LiteRouter's own
+model locks and plan-limit marker on that connection. Without the link the card
+looks exactly as before.
+
+The link reads
 `GET https://chatgpt.com/backend-api/wham/usage`, an endpoint OpenAI documents
 only for the Codex CLI, not for apps. It is unofficial and may break at any
 time. The dashboard reads the 5-hour and weekly windows from it and names the
@@ -135,7 +147,8 @@ ChatGPT Plan sign-in does.
   multi-replica deployment must route the callback to the replica that started
   the sign-in.
 - The ChatGPT backend (`chatgpt.com/backend-api`) is never used for model
-  traffic. The optional usage link reads `wham/usage` from it, and only that.
+  traffic. The optional usage link reads `wham/usage` and the
+  `wham/rate-limit-reset-credits` endpoints from it, and nothing else.
 
 ## Verifying a deployment
 
