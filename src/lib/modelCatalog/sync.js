@@ -84,6 +84,7 @@ export function build(catalog, entries) {
     const seen = new Set();
     for (const [modelId, model] of Object.entries(provider?.models || {})) {
       const id = baseId(modelId);
+      const variant = modelId.includes(":") ? modelId.slice(modelId.indexOf(":")).toLowerCase() : "";
       modelsById[id] = model;
       if (!registryIds.has(providerId)) {
         const { context, output } = model?.limit || {};
@@ -93,13 +94,15 @@ export function build(catalog, entries) {
         };
         if (Object.keys(limits).length) (providers[providerId] ||= {})[modelId] = limits;
       }
-      if (seen.has(id)) continue;
-      seen.add(id);
       const pricing = toPricing(model?.cost);
       if (pricing) {
-        for (const local of locals) prices[`${local}:${id}`] = pricing;
-        if (!locals.includes(providerId)) prices[`${providerId}:${id}`] = pricing;
+        const keys = new Set([id + variant]);
+        if (variant && prices[`${locals[0]}:${id}`] === undefined) keys.add(id);
+        for (const local of locals) for (const key of keys) prices[`${local}:${key}`] = pricing;
+        if (!locals.includes(providerId)) for (const key of keys) prices[`${providerId}:${key}`] = pricing;
       }
+      if (seen.has(id)) continue;
+      seen.add(id);
       const declared = {};
       for (const input of model?.modalities?.input || []) {
         const key = MODALITY_BY_INPUT[input];
