@@ -401,7 +401,8 @@ export function hoistToolResultImages(body) {
 }
 
 export function prepareClaudeRequest(body, provider = null) {
-  if (PROVIDERS[provider]?.quirks?.dropOutputConfig) {
+  const supportsM4Effort = (provider === "minimax" || provider === "minimax-cn") && body.model === "MiniMax-M4";
+  if (PROVIDERS[provider]?.quirks?.dropOutputConfig && !supportsM4Effort) {
     delete body.output_config;
   }
 

@@ -128,7 +128,7 @@ async function fetchWithBackstop(url, options) {
   }
 }
 
-async function directFetch(url, options, forceFreshSocket = false) {
+async function fetchWithStaleReplay(url, options, forceFreshSocket = false) {
   try {
     return await fetchWithBackstop(url, forceFreshSocket ? { ...options, keepalive: false } : options);
   } catch (err) {
@@ -140,7 +140,7 @@ async function directFetch(url, options, forceFreshSocket = false) {
       && isStaleSocketError(err)
     ) {
       dbg("FETCH", `stale keep-alive socket (${err.cause?.code || err.code || err.message}), retrying on fresh socket: ${url}`);
-      return directFetch(url, options, true);
+      return fetchWithStaleReplay(url, options, true);
     }
     throw err;
   }
@@ -260,13 +260,13 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
   if (proxyUrl) {
     guardProxyRuntime(proxyOptions);
     try {
-      return await fetchWithBackstop(url, { ...options, proxy: proxyUrl });
+      return await fetchWithStaleReplay(url, { ...options, proxy: proxyUrl }, proxyOptions?.forceFreshSocket === true);
     } catch (proxyError) {
       if (proxyOptions?.strictProxy === true) {
         throw new Error(`[ProxyFetch] Proxy required but failed (strictProxy=true): ${proxyError.message}`);
       }
       console.warn(`[ProxyFetch] Proxy failed, falling back to direct: ${proxyError.message}`);
-      return directFetch(url, options, proxyOptions?.forceFreshSocket === true);
+      return fetchWithStaleReplay(url, options, proxyOptions?.forceFreshSocket === true);
     }
   }
 
@@ -275,7 +275,7 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
   }
 
   const forceFreshSocket = proxyOptions?.forceFreshSocket === true;
-  return directFetch(url, options, forceFreshSocket);
+  return fetchWithStaleReplay(url, options, forceFreshSocket);
 }
 
 async function patchedFetch(url, options = {}) {
