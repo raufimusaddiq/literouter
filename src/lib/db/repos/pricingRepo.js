@@ -45,6 +45,16 @@ export async function getPricing() {
     }
   }
 
+  const { getCatalogPrices } = await import("open-sse/providers/catalogOverride.js");
+  for (const [key, pricing] of Object.entries(getCatalogPrices())) {
+    const sep = key.indexOf(":");
+    if (sep <= 0) continue;
+    const provider = key.slice(0, sep);
+    const model = key.slice(sep + 1);
+    if (!merged[provider]) merged[provider] = {};
+    if (!merged[provider][model]) merged[provider][model] = pricing;
+  }
+
   cache.value = merged;
   cache.expiresAt = now + CACHE_TTL_MS;
   return merged;

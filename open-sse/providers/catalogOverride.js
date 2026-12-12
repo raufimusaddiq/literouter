@@ -48,9 +48,16 @@ export function getCatalogLimits(provider, model) {
   return byProvider[model] || byProvider[baseId(model)] || null;
 }
 
+export function getCatalogPrices() {
+  return load().prices;
+}
+
 export function getCatalogPricing(provider, model) {
   if (!provider || !model) return null;
-  return load().prices[`${provider}:${baseId(model)}`] || null;
+  const prices = load().prices;
+  const id = baseId(model);
+  const variant = model.includes(":") ? model.slice(model.indexOf(":")).toLowerCase() : "";
+  return prices[`${provider}:${id}${variant}`] || prices[`${provider}:${id}`] || null;
 }
 
 export function invalidateCatalog() {
