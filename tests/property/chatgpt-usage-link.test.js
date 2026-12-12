@@ -1,7 +1,7 @@
 import { describe, expect } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
-import { parseWhamUsage, getChatgptUsage } from "../../open-sse/services/usage/chatgpt.js";
+import { parseWhamUsage, getChatgptUsage, parseResetCredits, parseResetCreditConsume, listChatgptResetCredits, consumeChatgptResetCredit, withUsageLink } from "../../open-sse/services/usage/chatgpt.js";
 import { sanitizeProviderConnection } from "../../src/app/api/providers/client/route.js";
 import { toProviderConnectionResponse } from "../../src/lib/providerConnectionResponse.js";
 
@@ -210,6 +210,200 @@ describe("ChatGPT usage link failure paths", () => {
       expect(writes[0].link.refreshToken).toBe("r-new");
       expect(usage.usageLinkStatus).toBe("active");
       expect(usage.quotas["5h limit"].remaining).toBe(100 - usedPercent);
+    }),
+  );
+});
+
+describe("ChatGPT reset credits", () => {
+  const secret = (label, raw) => `SECRET-${label}-${raw.replace(/[^A-Za-z0-9]/g, "x")}-END`;
+  const COUNT = gen.oneOf(
+    gen.int({ min: -50, max: 50 }),
+    gen.constantFrom(null, "3", "", "abc", 2.5),
+  );
+  const TIME = gen.oneOf(
+    gen.int({ min: 0, max: 4_102_444_800_000 }),
+    gen.constantFrom(null, "2026-01-01T00:00:00.000Z", "1800000000", "", "not-a-date"),
+  );
+  const CREDITS = gen.record({
+    available_count: COUNT,
+    credits: gen.array(
+      gen.record({
+        status: gen.constantFrom("available", "used", "", null),
+        granted_at: TIME,
+        expires_at: TIME,
+      }),
+      { maxLength: 4 },
+    ),
+  });
+  const freshLink = { accessToken: "a-old", refreshToken: "r-old", expiresAt: "2099-01-01T00:00:00.000Z", accountId: "acct", status: "active" };
+  const staleLink = { ...freshLink, expiresAt: "2000-01-01T00:00:00.000Z" };
+  let run = 0;
+
+  propTest(
+    "the credit list keeps a non-negative count and ISO-or-null dates",
+    property(CREDITS, (payload) => {
+      const parsed = parseResetCredits(payload);
+      expect(Number.isFinite(parsed.availableCount)).toBe(true);
+      expect(parsed.availableCount).toBeGreaterThanOrEqual(0);
+      expect(parsed.credits).toHaveLength(payload.credits.length);
+      for (const credit of parsed.credits) {
+        expect(typeof credit.status).toBe("string");
+        for (const date of [credit.grantedAt, credit.expiresAt]) {
+          if (date === null) continue;
+          expect(typeof date).toBe("string");
+          expect(Number.isFinite(Date.parse(date))).toBe(true);
+        }
+      }
+    }),
+  );
+
+  propTest(
+    "without available_count, the count is the number of available credits listed",
+    property(gen.array(gen.constantFrom("available", "AVAILABLE", "used", "expired", null), { maxLength: 6 }), (statuses) => {
+      const parsed = parseResetCredits({ credits: statuses.map((status) => ({ status })) });
+      expect(parsed.availableCount).toBe(statuses.filter((s) => String(s || "").toLowerCase() === "available").length);
+      expect(parsed.credits).toHaveLength(statuses.length);
+    }),
+  );
+
+  propTest(
+    "a payload without a credit array parses to an empty, zeroed list",
+    property(gen.constantFrom(null, "", 0, true, "credits"), (payload) => {
+      const parsed = parseResetCredits(payload);
+      expect(parsed.availableCount).toBe(0);
+      expect(parsed.credits).toEqual([]);
+    }),
+  );
+
+  const STATUS = gen.constantFrom(200, 201, 400, 404, 409, 429, 500, 502);
+  const CODE = gen.constantFrom("reset", "no_credit", "other", null);
+  const WINDOWS = gen.oneOf(gen.int({ min: -3, max: 5 }), gen.constantFrom(null, "2", "x"));
+
+  propTest(
+    "consume maps success, no_credit and every other status consistently",
+    property(gen.record({ status: STATUS, code: CODE, windowsReset: WINDOWS }), ({ status, code, windowsReset }) => {
+      const result = parseResetCreditConsume({ code, windows_reset: windowsReset, message: "m" }, status);
+      const normalized = Math.max(0, typeof windowsReset === "number" ? windowsReset : typeof windowsReset === "string" && Number.isFinite(Number(windowsReset)) ? Number(windowsReset) : 0);
+      expect(result.status).toBe(status);
+      expect(result.windowsReset).toBe(normalized);
+      expect(result.noCredit).toBe(code === "no_credit");
+      expect(result.ok).toBe(status >= 200 && status < 300 && (code === "reset" || normalized > 0));
+    }),
+  );
+
+  propTest(
+    "the credit list never echoes the stored access token",
+    property(TOKEN, async (raw) => {
+      const token = secret("reset", raw);
+      const result = await listChatgptResetCredits(
+        { connectionId: "c1", usageLink: { ...freshLink, accessToken: token, refreshToken: token } },
+        {
+          fetch: async () => Response.json({ available_count: 1, credits: [{ status: "available", granted_at: 1_800_000_000, expires_at: "2030-01-01T00:00:00.000Z" }] }),
+          persist: async () => true,
+        },
+      );
+      expect(result.ok).toBe(true);
+      expect(result.availableCount).toBe(1);
+      expect(result.credits[0].expiresAt).toBe("2030-01-01T00:00:00.000Z");
+      expect(JSON.stringify(result).includes(token)).toBe(false);
+    }),
+  );
+
+  propTest(
+    "the shared helper refreshes only over the refresh token it read",
+    property(gen.int({ min: 0, max: 1_000 }), async (tag) => {
+      const writes = [];
+      const persist = async (connectionId, link, expected) => {
+        writes.push({ connectionId, link, expected });
+        return true;
+      };
+      const oldToken = `r-cas-${++run}-${tag}`;
+      const fetchImpl = async (url) => String(url).includes("/oauth/token")
+        ? Response.json({ access_token: "a-new", refresh_token: "r-new", expires_in: 3600 })
+        : Response.json({});
+      const result = await withUsageLink(
+        { connectionId: "c1", usageLink: { ...staleLink, refreshToken: oldToken } },
+        { fetch: fetchImpl, persist },
+        async () => Response.json({}),
+      );
+      expect(result.response.ok).toBe(true);
+      expect(writes).toHaveLength(1);
+      expect(writes[0].connectionId).toBe("c1");
+      expect(writes[0].expected).toBe(oldToken);
+      expect(writes[0].link.refreshToken).not.toBe(oldToken);
+    }),
+  );
+
+  propTest(
+    "live quota drops the caption and surfaces the credit count when reported",
+    property(gen.record({
+      withCredits: gen.constantFrom(true, false),
+      count: gen.constantFrom(-5, 0, 4, "2", null),
+      planLimitHitAt: gen.constantFrom(null, "2026-12-12T08:00:00.000Z"),
+    }), async ({ withCredits, count, planLimitHitAt }) => {
+      const payload = {
+        plan_type: "plus",
+        rate_limit: { primary_window: { used_percent: 10 } },
+        ...(withCredits ? { rate_limit_reset_credits: { available_count: count } } : {}),
+      };
+      const usage = await getChatgptUsage(
+        { connectionId: "c1", usageLink: freshLink, planLimitHitAt },
+        { fetch: async () => Response.json(payload), persist: async () => true },
+      );
+      expect(usage.quotas["5h limit"].used).toBe(10);
+      expect(Object.hasOwn(usage, "message")).toBe(planLimitHitAt !== null);
+      if (planLimitHitAt) expect(usage.message).toContain("Plan limit reached");
+      expect(Object.hasOwn(usage, "resetCredits")).toBe(withCredits);
+      if (withCredits) expect(usage.resetCredits.availableCount).toBeGreaterThanOrEqual(0);
+    }),
+  );
+});
+
+describe("ChatGPT reset credit safety", () => {
+  let seq = 0;
+  const staleRow = (token) => ({ id: "row-1", provider: "chatgpt", usageLink: { accessToken: "a", refreshToken: token, expiresAt: "2000-01-01T00:00:00.000Z", accountId: "acct", status: "active" } });
+
+  propTest(
+    "a database row (id, no connectionId) still persists the rotated token to that row",
+    property(gen.int({ min: 0, max: 1_000 }), async (tag) => {
+      const writes = [];
+      const token = `r-row-${++seq}-${tag}`;
+      const fetchImpl = async (url) => String(url).includes("/oauth/token")
+        ? Response.json({ access_token: "a-new", refresh_token: `r-new-${seq}`, expires_in: 3600 })
+        : Response.json({ available_count: 1, credits: [] });
+      await listChatgptResetCredits(staleRow(token), { fetch: fetchImpl, persist: async (id, link, expected) => { writes.push({ id, expected }); return true; } });
+      expect(writes).toEqual([{ id: "row-1", expected: token }]);
+    }),
+  );
+
+  propTest(
+    "a credit list still rejected after a refresh asks for a relink, never a raw 401",
+    property(gen.constantFrom(401, 403), async (status) => {
+      const token = `r-list-${++seq}`;
+      const fetchImpl = async (url) => String(url).includes("/oauth/token")
+        ? Response.json({ access_token: "a-new", refresh_token: `r-list-next-${seq}`, expires_in: 3600 })
+        : Response.json({ detail: "unauthorized" }, { status });
+      const fresh = { ...staleRow(token), usageLink: { ...staleRow(token).usageLink, expiresAt: "2099-01-01T00:00:00.000Z" } };
+      const result = await listChatgptResetCredits(fresh, { fetch: fetchImpl, persist: async () => true });
+      expect(result.error).toBe("expired");
+    }),
+  );
+
+  propTest(
+    "an auth failure on the spend refreshes the token but never re-sends the spend",
+    property(gen.constantFrom(401, 403), async (status) => {
+      let spends = 0;
+      const token = `r-spend-${++seq}`;
+      const fetchImpl = async (url) => {
+        if (String(url).includes("/oauth/token")) return Response.json({ access_token: "a-new", refresh_token: `r-next-${seq}`, expires_in: 3600 });
+        spends += 1;
+        return Response.json({ detail: "unauthorized" }, { status });
+      };
+      const fresh = { ...staleRow(token), usageLink: { ...staleRow(token).usageLink, expiresAt: "2099-01-01T00:00:00.000Z" } };
+      const result = await consumeChatgptResetCredit(fresh, "123e4567-e89b-42d3-a456-426614174000", { fetch: fetchImpl, persist: async () => true });
+      expect(spends).toBe(1);
+      expect(result.error).toBe("upstream");
+      expect(result.status).toBe(503);
     }),
   );
 });

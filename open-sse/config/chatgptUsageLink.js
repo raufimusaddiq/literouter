@@ -12,5 +12,7 @@ export const CHATGPT_USAGE_LINK_OAUTH = Object.freeze({
     originator: "codex_cli_rs",
   }),
   usageUrl: "https://chatgpt.com/backend-api/wham/usage",
+  resetCreditsUrl: "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits",
+  resetCreditsConsumeUrl: "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume",
   refreshLeadMs: 600000,
 });

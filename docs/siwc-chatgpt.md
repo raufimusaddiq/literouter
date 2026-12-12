@@ -88,7 +88,9 @@ registry models when OpenAI answers empty or fails.
 Plan limits are not exposed by this flow: OpenAI publishes no quota endpoint and
 says not to infer a reset time from the limit error. The dashboard quota card for
 this connection therefore names the plan, links to `https://chatgpt.com/settings/usage`,
-and adds LiteRouter's own request and token totals for the last 24 hours.
+and adds LiteRouter's own request and token totals for the last 24 hours. With
+an active usage link the card shows the live 5h and weekly bars instead and
+drops that text block, totals included.
 When a request fails with `subscription_sharing_usage_limit_exceeded` (or the
 workspace variant), the connection records the time and the card shows "Plan limit
 reached at <time> UTC" in red until a later request succeeds. It never shows a
@@ -104,7 +106,19 @@ Plan connection as `the connection's top-level `usageLink` field (outside `provi
 second provider appears in any list, no second connection is created, and
 inference never uses the linked token.
 
-The link is only a read path to
+The link is also the only path to the plan's reset credits: the quota card
+shows the available count next to a **reset** button and a **schedule** button
+that lists each credit's status, grant time and expiry. Spending one credit
+sends `POST https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume`
+to end the current 5-hour and weekly windows early; the list comes from
+`GET .../rate-limit-reset-credits`. Both are the same unofficial endpoints as
+`wham/usage`, so they may break at any time. **Spending a credit is
+irreversible** and the card asks for confirmation first; the reset buttons only
+appear while the link is active, and a successful reset clears LiteRouter's own
+model locks and plan-limit marker on that connection. Without the link the card
+looks exactly as before.
+
+The link reads
 `GET https://chatgpt.com/backend-api/wham/usage`, an endpoint OpenAI documents
 only for the Codex CLI, not for apps. It is unofficial and may break at any
 time. The dashboard reads the 5-hour and weekly windows from it and names the
@@ -135,7 +149,8 @@ ChatGPT Plan sign-in does.
   multi-replica deployment must route the callback to the replica that started
   the sign-in.
 - The ChatGPT backend (`chatgpt.com/backend-api`) is never used for model
-  traffic. The optional usage link reads `wham/usage` from it, and only that.
+  traffic. The optional usage link reads `wham/usage` and the
+  `wham/rate-limit-reset-credits` endpoints from it, and nothing else.
 
 ## Verifying a deployment
 

@@ -19,6 +19,7 @@ import {
   kiroMethodLabel,
   getConnectionSecondaryLabel,
   kiroRegion,
+  getChatgptResetCreditCount,
   providerLabel,
 } from "./helpers";
 
@@ -29,10 +30,13 @@ export default function ConnectionQuotaCard({
   error,
   deletingId,
   togglingId,
+  resettingLimitId,
   quotaVisibility,
   autoPingMaps,
   copied,
   copy,
+  onResetConfirm,
+  onViewResetCredits,
   onToggleAutoPing,
   onRefreshProvider,
   onEditConnection,
@@ -43,13 +47,21 @@ export default function ConnectionQuotaCard({
   usageLink,
   onLinkUsage,
   onUnlinkUsage,
+  knownResetCreditCount = null,
 }) {
   const isInactive = conn.isActive === false;
-  const rowBusy = deletingId === conn.id || togglingId === conn.id;
+  const isResettingLimit = resettingLimitId === conn.id;
+  const rowBusy = deletingId === conn.id || togglingId === conn.id || isResettingLimit;
+  const resetCreditCount = getChatgptResetCreditCount(quota) ?? (typeof knownResetCreditCount === "number" ? knownResetCreditCount : null);
+  const creditCheckLabel = knownResetCreditCount === "error" ? "Couldn't read reset credits" : "Checking reset credits";
+  const canSpendCredit = typeof resetCreditCount === "number" && resetCreditCount > 0;
   const rawQuotas = quota?.quotas || [];
   const visibleQuotas = filterQuotasByVisibility(conn.provider, rawQuotas, quotaVisibility);
   const hiddenQuotaRows = getHiddenQuotaRows(conn.provider, rawQuotas, quotaVisibility);
   const usageLinkStatus = quota?.raw?.usageLinkStatus || usageLink?.status || "active";
+  const canResetUsageLimit = conn.provider === "chatgpt"
+    && usageLink?.linked
+    && usageLinkStatus === "active";
   const kiroStatusDot = isInactive
     ? "bg-faint"
     : conn.testStatus === "active" || conn.testStatus === "success"
@@ -127,6 +139,53 @@ export default function ConnectionQuotaCard({
           </div>
 
           <div className="flex items-center gap-1 max-sm:gap-2 shrink-0">
+            {canResetUsageLimit && (
+              <>
+                <Tooltip
+                  text={
+                    resetCreditCount === null
+                      ? creditCheckLabel
+                      : resetCreditCount > 0
+                        ? `Use one reset credit. Available: ${resetCreditCount}`
+                        : "No reset credits available"
+                  }
+                >
+                  <button
+                    type="button"
+                    onClick={() => onResetConfirm({ connection: conn, resetCreditCount })}
+                    disabled={!canSpendCredit || isLoading || rowBusy}
+                    aria-label={
+                      resetCreditCount === null
+                        ? creditCheckLabel
+                        : resetCreditCount > 0
+                          ? `Use one reset credit. ${resetCreditCount} available.`
+                          : "No reset credits available"
+                    }
+                    className={`flex h-8 min-w-10 items-center justify-center gap-1 rounded-md border px-2 font-mono text-[11px] font-medium tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mark-line disabled:cursor-not-allowed disabled:opacity-60 ${
+                      canSpendCredit
+                        ? "border-line-strong text-ink hover:bg-bg"
+                        : "border-line text-faint"
+                    }`}
+                  >
+                    <span aria-hidden="true" className={`material-symbols-outlined text-[15px] ${isResettingLimit ? "animate-spin" : ""}`}>
+                      {isResettingLimit ? "progress_activity" : "restart_alt"}
+                    </span>
+                    {resetCreditCount !== null && <span>{resetCreditCount}</span>}
+                  </button>
+                </Tooltip>
+                <Tooltip text="View reset credit expiry">
+                  <button
+                    type="button"
+                    onClick={() => onViewResetCredits(conn)}
+                    disabled={isLoading || rowBusy}
+                    aria-label="View reset credit expiry"
+                    className={ICON_BUTTON}
+                  >
+                    <span aria-hidden="true" className="material-symbols-outlined text-[17px]">schedule</span>
+                  </button>
+                </Tooltip>
+              </>
+            )}
             {AUTO_PING_SETTINGS_KEYS[conn.provider] && conn.authType === "oauth" && (
               <Tooltip text={AUTO_PING_TOOLTIPS[conn.provider]}>
                 <button
@@ -242,12 +301,7 @@ export default function ConnectionQuotaCard({
           </p>
         )}
         {conn.provider === "chatgpt" && usageLink && (
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-line px-1 pt-2 text-[11px] text-muted">
-            <span className="min-w-0 break-words">
-              {usageLink.linked
-                ? `Quota read from the linked Codex sign-in${usageLink.email ? ` (${usageLink.email})` : ""}.`
-                : "Read plan quota with an optional Codex CLI sign-in."}
-            </span>
+          <div className="mt-2 flex flex-wrap items-center justify-end gap-2 border-t border-line px-1 pt-2 text-[11px] text-muted">
             {usageLink.linked && usageLinkStatus !== "expired" ? (
               <Button
                 variant="ghost"

@@ -158,7 +158,7 @@ export async function GET(request, { params }) {
       if (connection.provider === "chatgpt" && !usage?.error) {
         const since = new Date(Date.now() - 86400000).toISOString();
         const tracked = await getConnectionUsageTotals(connection.id, since);
-        if (tracked?.requests) {
+        if (tracked?.requests && usage.message) {
           usage = {
             ...usage,
             message: `${usage.message} LiteRouter recorded ${tracked.requests} request${tracked.requests === 1 ? "" : "s"} and ${(tracked.promptTokens + tracked.completionTokens).toLocaleString()} tokens in the last 24 hours.`,
