@@ -25,6 +25,30 @@ function foldSystemRole(input) {
   });
 }
 
+const FAST_SUFFIX = "-fast";
+
+export function splitFastModel(model) {
+  if (typeof model !== "string" || !model.endsWith(FAST_SUFFIX) || model.length === FAST_SUFFIX.length) {
+    return { model, fast: false };
+  }
+  return { model: model.slice(0, -FAST_SUFFIX.length), fast: true };
+}
+
+export function parseChatgptCatalog(data) {
+  const entries = Array.isArray(data?.models) ? data.models : [];
+  return entries
+    .filter((entry) => entry?.visibility === "list" && typeof entry.slug === "string" && entry.slug)
+    .flatMap((entry) => {
+      const name = entry.display_name || entry.slug;
+      const fastTier = Array.isArray(entry.service_tiers)
+        ? entry.service_tiers.find((tier) => tier?.id === "priority")
+        : null;
+      const base = { id: entry.slug, name };
+      if (!fastTier) return [base];
+      return [base, { id: `${entry.slug}${FAST_SUFFIX}`, name: `${name} ${fastTier.name || "Fast"}` }];
+    });
+}
+
 export class ChatgptExecutor extends BaseExecutor {
   constructor() {
     super("chatgpt", PROVIDERS.chatgpt);
@@ -38,8 +62,8 @@ export class ChatgptExecutor extends BaseExecutor {
   transformRequest(model, body) {
     const next = { ...(body || {}) };
     const requested = typeof next.model === "string" ? next.model : model;
-    const fast = requested === "gpt-6.3-astra-fast";
-    next.model = fast ? "gpt-6.3-astra" : requested;
+    const { model: upstreamModel, fast } = splitFastModel(requested);
+    next.model = upstreamModel;
     next.store = false;
     delete next.conversation;
     delete next.previous_response_id;

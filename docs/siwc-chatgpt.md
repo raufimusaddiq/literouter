@@ -28,6 +28,7 @@ The ChatGPT Plan provider uses its own registration and credentials.
 | --- | --- | --- |
 | `cg/gpt-6.3-astra` | `gpt-6.3-astra` | Standard |
 | `cg/gpt-6.3-astra-fast` | `gpt-6.3-astra` | `service_tier: "priority"` (Fast mode) |
+| `cg/<model>-fast` | `<model>` | `service_tier: "priority"`, listed for every catalog model that offers the `priority` tier |
 
 LiteRouter estimates Fast usage at twice the Standard rate. A request
 that sets `service_tier: "fast"` on the Standard model is also sent as
