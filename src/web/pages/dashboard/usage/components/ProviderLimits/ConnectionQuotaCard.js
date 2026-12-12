@@ -233,7 +233,7 @@ export default function ConnectionQuotaCard({
           />
         ) : null}
         {quota?.message && !error && !isLoading && (
-          <p className={rawQuotas.length > 0 ? "mt-2 px-1 text-[11px] leading-relaxed text-muted" : "py-5 text-center text-xs text-muted"}>
+          <p className={`${rawQuotas.length > 0 ? "mt-2 px-1 text-[11px] leading-relaxed" : "py-5 text-center text-xs"} ${quota.raw?.limitReached ? "text-danger" : "text-muted"}`}>
             {quota.message}
           </p>
         )}

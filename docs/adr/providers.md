@@ -27,6 +27,8 @@ Upstream quirks that look wrong but are required. Most were found from live fail
 
 ## OAuth
 
+- **ChatGPT Plan quota is shown as a limit-hit marker, not numbers**: `wham/usage` answers 401 `rejected_by_access_enforcement` to a token-sharing token, so the only signal is the documented 429 code, recorded as `planLimitHitAt` and cleared on the next success. Where: `open-sse/services/usage/chatgpt.js`
+
 - **ChatGPT plan usage is its own provider**: it registers a user-defined agent with `client_id=dynamic_agent_client`, keeps the issued per-account `client_id` on the connection, and must never borrow another app's client identity. Where: `open-sse/providers/registry/chatgpt.js`
 - **Bare OpenAI access-token import is legacy-only**: the generic OAuth exchange keeps it for `openai` connections that already rely on it, refuses it for `chatgpt`, and there is one helper instead of a second endpoint. Where: `src/lib/oauth/accessTokenConnection.js`
 - **The ChatGPT agent host ID is persisted once per host and validated on read**: an operator override that is not a `urn:uuid:` v4, JWK thumbprint URI or `did:key:` fails sign-in closed instead of minting a new identity. Where: `src/lib/oauth/utils/chatgptAgentHost.js`

@@ -82,5 +82,6 @@ export async function getUsageForProvider(connection, proxyOptions = null, optio
     providerDataWithProjectId,
     proxyOptions,
     force: options.force === true,
+    planLimitHitAt: connection.planLimitHitAt || null,
   });
 }

@@ -89,6 +89,10 @@ Plan limits are not exposed by this flow: OpenAI publishes no quota endpoint and
 says not to infer a reset time from the limit error. The dashboard quota card for
 this connection therefore names the plan, links to `https://chatgpt.com/settings/usage`,
 and adds LiteRouter's own request and token totals for the last 24 hours.
+When a request fails with `subscription_sharing_usage_limit_exceeded` (or the
+workspace variant), the connection records the time and the card shows "Plan limit
+reached at <time> UTC" in red until a later request succeeds. It never shows a
+reset time, because OpenAI documents none.
 
 ## Limitations
 

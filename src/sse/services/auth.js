@@ -4,6 +4,7 @@ import { formatRetryAfter, checkFallbackError, shouldRotateAccount, isModelLockA
 import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
 import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
+import { isPlanLimitError } from "open-sse/services/usage/chatgpt.js";
 import { isClaudeOAuthConnection } from "@/lib/claudeAgent/install.js";
 import { catalogListsModel, readClaudeCatalog } from "open-sse/services/claudeCatalog.js";
 import { getAntigravityQuotaCache } from "./antigravityQuota.js";
@@ -237,6 +238,7 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
 
   const githubResetAtMs = githubMonthlyResetMs(status, errorText, provider);
   const reason = typeof errorText === "string" ? errorText.slice(0, 200) : "Provider error";
+  const planLimitHit = isPlanLimitError(resolveProviderId(provider), errorText);
 
   let decision = { shouldFallback: false, cooldownMs: 0 };
   let lockUpdate = null;
@@ -268,7 +270,8 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
       lastError: reason,
       errorCode: status,
       lastErrorAt: new Date().toISOString(),
-      backoffLevel: newBackoffLevel ?? backoffLevel
+      backoffLevel: newBackoffLevel ?? backoffLevel,
+      ...(planLimitHit ? { planLimitHitAt: new Date().toISOString() } : {}),
     };
   });
   if (!decision.shouldFallback) return { shouldFallback: false, cooldownMs: 0 };
@@ -292,7 +295,7 @@ export async function clearAccountError(connectionId, currentConnection, model =
   const now = Date.now();
   const allLockKeys = Object.keys(conn).filter(k => k.startsWith("modelLock_") && conn[k]);
 
-  if (!conn.testStatus && !conn.lastError && allLockKeys.length === 0) return;
+  if (!conn.testStatus && !conn.lastError && !conn.planLimitHitAt && allLockKeys.length === 0) return;
 
   const keysToClear = allLockKeys.filter(k => {
     if (model && k === `modelLock_${model}`) return true;
@@ -300,7 +303,7 @@ export async function clearAccountError(connectionId, currentConnection, model =
     return new Date(conn[k]).getTime() <= now;
   });
 
-  if (keysToClear.length === 0 && conn.testStatus !== "unavailable" && !conn.lastError) return;
+  if (keysToClear.length === 0 && conn.testStatus !== "unavailable" && !conn.lastError && !conn.planLimitHitAt) return;
 
   const remainingActiveLocks = allLockKeys.filter(k => {
     if (keysToClear.includes(k)) return false;
@@ -315,6 +318,7 @@ export async function clearAccountError(connectionId, currentConnection, model =
       lastError: null,
       errorCode: null,
       lastErrorAt: null,
+      planLimitHitAt: null,
       backoffLevel: 0
     });
   }
