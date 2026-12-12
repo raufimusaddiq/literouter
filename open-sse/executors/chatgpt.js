@@ -1,6 +1,7 @@
 import { BaseExecutor } from "./base.js";
 import { PROVIDERS } from "../config/providers.js";
 import { refreshProviderCredentials } from "../services/oauthCredentialManager.js";
+import { resolveSessionId } from "../utils/sessionManager.js";
 
 const CHATGPT_UNSUPPORTED_FIELDS = [
   "background", "max_output_tokens", "max_tool_calls", "metadata",
@@ -59,8 +60,17 @@ export class ChatgptExecutor extends BaseExecutor {
     return refreshProviderCredentials("chatgpt", credentials, log);
   }
 
-  transformRequest(model, body) {
+  transformRequest(model, body, stream, credentials) {
     const next = { ...(body || {}) };
+    if (typeof next.prompt_cache_key !== "string" || !next.prompt_cache_key.trim()) {
+      const sessionId = resolveSessionId({
+        headers: credentials?.rawHeaders,
+        body: next,
+        connectionId: credentials?.connectionId,
+        scope: "chatgpt",
+      });
+      if (sessionId) next.prompt_cache_key = sessionId;
+    }
     const requested = typeof next.model === "string" ? next.model : model;
     const { model: upstreamModel, fast } = splitFastModel(requested);
     next.model = upstreamModel;

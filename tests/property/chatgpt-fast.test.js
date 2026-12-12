@@ -41,4 +41,34 @@ describe("ChatGPT Fast models", () => {
       for (const id of ids) expect(id.endsWith("-fast-fast")).toBe(false);
     }),
   );
+
+  propTest(
+    "a client prompt_cache_key is kept; without one the session anchors the cache",
+    property(gen.constantFrom("sess-a", "sess-b", "sess-c"), gen.constantFrom("conn-1", "conn-2"), gen.constantFrom(null, "client-key"), (session, connectionId, clientKey) => {
+      const executor = new ChatgptExecutor();
+      const credentials = { connectionId, rawHeaders: { "x-session-id": session } };
+      const body = { model: "gpt-6.3-astra", input: "hi", ...(clientKey ? { prompt_cache_key: clientKey } : {}) };
+      const first = executor.transformRequest("gpt-6.3-astra", body, true, credentials);
+      const again = executor.transformRequest("gpt-6.3-astra", { ...body, input: "next turn" }, true, credentials);
+      if (clientKey) {
+        expect(first.prompt_cache_key).toBe(clientKey);
+      } else {
+        expect(first.prompt_cache_key).toBe(session);
+        expect(again.prompt_cache_key).toBe(first.prompt_cache_key);
+      }
+      expect(body.prompt_cache_key).toBe(clientKey ?? undefined);
+    }),
+  );
+
+  propTest(
+    "without any session signal the anchor is stable per connection",
+    property(gen.constantFrom("conn-1", "conn-2", "conn-3"), (connectionId) => {
+      const executor = new ChatgptExecutor();
+      const a = executor.transformRequest("gpt-6.3-astra", { input: "hi" }, true, { connectionId, rawHeaders: {} });
+      const b = executor.transformRequest("gpt-6.3-astra", { input: "other" }, true, { connectionId, rawHeaders: {} });
+      expect(typeof a.prompt_cache_key).toBe("string");
+      expect(a.prompt_cache_key.length).toBeGreaterThan(0);
+      expect(b.prompt_cache_key).toBe(a.prompt_cache_key);
+    }),
+  );
 });
