@@ -49,7 +49,6 @@ describe("quota auto-ping", () => {
   let deps;
   let state;
   let getClaudeUsage;
-  let getExecutor;
 
   beforeEach(async () => {
     vi.resetModules();
@@ -58,7 +57,6 @@ describe("quota auto-ping", () => {
     delete global.__quotaAutoPing;
 
     ({ getClaudeUsage } = await import("open-sse/services/usage/claude.js"));
-    ({ getExecutor } = await import("open-sse/executors/index.js"));
     ({ runQuotaAutoPingTick, configureQuotaAutoPing } = await import("../../src/shared/services/quotaAutoPing.js"));
 
     deps = {

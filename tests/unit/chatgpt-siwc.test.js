@@ -12,10 +12,7 @@ import {
 } from "../../src/lib/oauth/providers/chatgpt.js";
 import { getProvider } from "../../src/lib/oauth/providers/index.js";
 import { assertChatgptAgentHostId } from "../../src/lib/oauth/utils/chatgptAgentHost.js";
-import { refreshChatgptToken } from "open-sse/services/tokenRefresh/providers.js";
 import { isLegacyAccessTokenProvider, createLegacyAccessTokenConnection } from "../../src/lib/oauth/accessTokenConnection.js";
-
-const HTTP_ONLY = "HTTP_ONLY";
 
 function validClaims(overrides = {}) {
   return {
