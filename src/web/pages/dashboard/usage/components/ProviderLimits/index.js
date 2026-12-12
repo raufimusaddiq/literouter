@@ -9,6 +9,7 @@ import ResetCreditsModal from "./ResetCreditsModal";
 import {
   AUTO_PING_SETTINGS_KEYS,
   getChatgptResetCreditCount,
+  newRedeemRequestId,
   providerLabel,
 } from "./helpers";
 import {
@@ -231,45 +232,6 @@ export default function ProviderLimits() {
     [fetchQuota],
   );
 
-  const handleResetChatgptLimit = useCallback(
-    async (connectionId, provider) => {
-      if (provider !== "chatgpt" || resettingLimitId) return;
-
-      setResettingLimitId(connectionId);
-      setErrors((prev) => ({ ...prev, [connectionId]: null }));
-
-      try {
-        const pending = pendingRedeemIdsRef.current;
-        const redeemRequestId = pending.get(connectionId) || crypto.randomUUID();
-        pending.set(connectionId, redeemRequestId);
-        const response = await fetch(`/api/usage/${connectionId}/chatgpt-reset-credits`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ redeemRequestId }),
-        });
-        const result = await response.json().catch(() => ({}));
-
-        if (response.ok || (response.status === 409 && result.code === "no_credit")) pending.delete(connectionId);
-        creditCountRequestedRef.current.delete(connectionId);
-        setFetchedCreditCounts((prev) => {
-          const next = { ...prev };
-          delete next[connectionId];
-          return next;
-        });
-        if (!response.ok) {
-          throw new Error(result.message || result.error || result.code || "Failed to reset limit");
-        }
-
-        await fetchQuota(connectionId, provider, { force: true });
-      } catch (error) {
-        setErrors((prev) => ({ ...prev, [connectionId]: error.message || "Failed to reset limit" }));
-      } finally {
-        setResettingLimitId(null);
-      }
-    },
-    [fetchQuota, resettingLimitId],
-  );
-
   const loadResetCredits = useCallback(async (connectionId) => {
     try {
       const response = await fetch(`/api/usage/${connectionId}/chatgpt-reset-credits`, { cache: "no-store" });
@@ -283,6 +245,40 @@ export default function ProviderLimits() {
       throw error;
     }
   }, []);
+
+  const handleResetChatgptLimit = useCallback(
+    async (connectionId, provider) => {
+      if (provider !== "chatgpt" || resettingLimitId) return;
+
+      setResettingLimitId(connectionId);
+      setErrors((prev) => ({ ...prev, [connectionId]: null }));
+
+      try {
+        const pending = pendingRedeemIdsRef.current;
+        const redeemRequestId = pending.get(connectionId) || newRedeemRequestId();
+        pending.set(connectionId, redeemRequestId);
+        const response = await fetch(`/api/usage/${connectionId}/chatgpt-reset-credits`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ redeemRequestId }),
+        });
+        const result = await response.json().catch(() => ({}));
+
+        if (response.ok || (response.status === 409 && result.code === "no_credit")) pending.delete(connectionId);
+        loadResetCredits(connectionId).catch(() => {});
+        if (!response.ok) {
+          throw new Error(result.message || result.error || result.code || "Failed to reset limit");
+        }
+
+        await fetchQuota(connectionId, provider, { force: true });
+      } catch (error) {
+        setErrors((prev) => ({ ...prev, [connectionId]: error.message || "Failed to reset limit" }));
+      } finally {
+        setResettingLimitId(null);
+      }
+    },
+    [fetchQuota, loadResetCredits, resettingLimitId],
+  );
 
   const handleViewResetCredits = useCallback(async (connection) => {
     setResetCreditsState({ connection, loading: true, error: null, data: null });

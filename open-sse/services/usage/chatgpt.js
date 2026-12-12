@@ -90,7 +90,10 @@ export function parseResetCredits(data) {
   const root = data && typeof data === "object" && !Array.isArray(data) ? data : {};
   const credits = Array.isArray(root.credits) ? root.credits : [];
   return {
-    availableCount: Math.max(0, toFiniteNumber(root.available_count ?? root.availableCount, 0)),
+    availableCount: Math.max(0, toFiniteNumber(
+      root.available_count ?? root.availableCount,
+      credits.filter((credit) => String(credit?.status || "").toLowerCase() === "available").length,
+    )),
     credits: credits.map((credit) => ({
       status: String(credit?.status || "unknown"),
       grantedAt: toIsoDate(credit?.granted_at ?? credit?.grantedAt),

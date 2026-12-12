@@ -258,6 +258,15 @@ describe("ChatGPT reset credits", () => {
   );
 
   propTest(
+    "without available_count, the count is the number of available credits listed",
+    property(gen.array(gen.constantFrom("available", "AVAILABLE", "used", "expired", null), { maxLength: 6 }), (statuses) => {
+      const parsed = parseResetCredits({ credits: statuses.map((status) => ({ status })) });
+      expect(parsed.availableCount).toBe(statuses.filter((s) => String(s || "").toLowerCase() === "available").length);
+      expect(parsed.credits).toHaveLength(statuses.length);
+    }),
+  );
+
+  propTest(
     "a payload without a credit array parses to an empty, zeroed list",
     property(gen.constantFrom(null, "", 0, true, "credits"), (payload) => {
       const parsed = parseResetCredits(payload);
