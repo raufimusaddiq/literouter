@@ -8,18 +8,16 @@ import { consumeChatgptResetCredit, listChatgptResetCredits } from "open-sse/ser
 const LINK_REQUIRED =
   "Link usage first: add a Codex sign-in to this ChatGPT Plan connection from its quota card, then retry.";
 
-function upstreamError(result) {
-  const status = result.status >= 400 && result.status < 500 ? result.status : 502;
-  return Response.json({ error: result.message }, { status });
-}
+const FAILURE_MESSAGES = {
+  expired: "Usage link expired or rejected; relink.",
+  unavailable: "Usage link refresh failed; try again.",
+};
 
-function linkError(result) {
-  const message = result.error === "expired"
-    ? "Usage link expired or rejected; relink."
-    : result.error === "unavailable"
-      ? "Usage link refresh failed; try again."
-      : result.message || LINK_REQUIRED;
-  return Response.json({ error: message }, { status: result.error === "unavailable" ? 502 : 400 });
+function failure(result, extra = {}) {
+  const status = result.error === "expired"
+    ? 400
+    : result.status >= 400 && result.status < 500 ? result.status : 502;
+  return Response.json({ error: FAILURE_MESSAGES[result.error] || result.message, ...extra }, { status });
 }
 
 async function getResetConnection(connectionId) {
@@ -65,10 +63,7 @@ export async function GET(_request, { params }) {
     if (resolved.response) return resolved.response;
 
     const result = await listChatgptResetCredits(resolved.connection);
-    if (result.error) {
-      if (result.error !== "upstream") return linkError(result);
-      return upstreamError(result);
-    }
+    if (result.error) return failure(result);
     return Response.json({ availableCount: result.availableCount, credits: result.credits });
   } catch (error) {
     console.warn(`[ChatGPT Reset Credits] ${error.message}`);
@@ -91,10 +86,7 @@ export async function POST(request, { params }) {
       return Response.json({ error: "A redeemRequestId UUID is required; the dashboard reuses it when retrying an unconfirmed reset." }, { status: 400 });
     }
     const result = await consumeChatgptResetCredit(connection, redeemRequestId);
-    if (result.error) {
-      if (result.error !== "upstream") return linkError(result);
-      return upstreamError(result);
-    }
+    if (result.error) return failure(result);
 
     if (result.ok) {
       await clearLocalLocks(connection);
@@ -115,12 +107,10 @@ export async function POST(request, { params }) {
       }, { status: 409 });
     }
 
-    return Response.json({
-      code: result.code || "unknown_response",
-      reset: false,
-      windows_reset: result.windowsReset,
-      message: result.message || "Reset credit consume returned an unexpected response.",
-    }, { status: result.status >= 400 && result.status < 500 ? result.status : 502 });
+    return failure(
+      { status: result.status, message: result.message || "Reset credit consume returned an unexpected response." },
+      { code: result.code || "unknown_response", reset: false, windows_reset: result.windowsReset },
+    );
   } catch (error) {
     console.warn(`[ChatGPT Reset Credits] ${error.message}`);
     return Response.json({ error: error.message }, { status: 500 });

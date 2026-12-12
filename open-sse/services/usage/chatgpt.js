@@ -77,20 +77,13 @@ export function parseWhamUsage(data) {
   };
 }
 
-export function toIsoDate(value) {
+function toIsoDate(value) {
   if (!value) return null;
   const date = value instanceof Date
     ? value
     : new Date(typeof value === "number" && value < 1e12 ? value * 1000 : value);
   const time = date.getTime();
   return Number.isFinite(time) ? date.toISOString() : null;
-}
-
-function errorMessage(value, fallback) {
-  if (!value) return fallback;
-  if (typeof value === "string") return value;
-  if (typeof value.message === "string") return value.message;
-  return fallback;
 }
 
 export function parseResetCredits(data) {
@@ -230,14 +223,18 @@ async function refreshUsageLink(connection, usageLink, deps) {
   });
 }
 
-function fetchWhamUsage(usageLink, proxyOptions, deps) {
-  const headers = {
+function linkHeaders(usageLink, extra = {}) {
+  return {
     Authorization: `Bearer ${usageLink.accessToken}`,
     Accept: "application/json",
     originator: "codex_cli_rs",
+    ...(usageLink.accountId ? { "chatgpt-account-id": usageLink.accountId } : {}),
+    ...extra,
   };
-  if (usageLink.accountId) headers["chatgpt-account-id"] = usageLink.accountId;
-  return deps.request(USAGE_LINK_CONFIG.usageUrl, { method: "GET", headers }, proxyOptions);
+}
+
+function fetchWhamUsage(usageLink, proxyOptions, deps) {
+  return deps.request(USAGE_LINK_CONFIG.usageUrl, { method: "GET", headers: linkHeaders(usageLink) }, proxyOptions);
 }
 
 async function markExpired(connection, usageLink, deps) {
@@ -316,22 +313,13 @@ export async function getChatgptUsage(connection = {}, overrides = {}) {
   };
 }
 
-function resetCreditHeaders(usageLink) {
-  const headers = {
-    Authorization: `Bearer ${usageLink.accessToken}`,
-    Accept: "application/json",
-    "OpenAI-Beta": "codex-1",
-    originator: "codex_cli_rs",
-  };
-  if (usageLink.accountId) headers["chatgpt-account-id"] = usageLink.accountId;
-  return headers;
-}
+const RESET_CREDIT_HEADERS = { "OpenAI-Beta": "codex-1" };
 
 export async function listChatgptResetCredits(connection = {}, overrides = {}) {
   const result = await withUsageLink(connection, overrides, (usageLink, deps) =>
     deps.request(
       USAGE_LINK_CONFIG.resetCreditsUrl,
-      { method: "GET", headers: resetCreditHeaders(usageLink) },
+      { method: "GET", headers: linkHeaders(usageLink, RESET_CREDIT_HEADERS) },
       connection.proxyOptions,
     ));
   if (result.error) return result;
@@ -339,25 +327,23 @@ export async function listChatgptResetCredits(connection = {}, overrides = {}) {
 
   const data = await result.response.json().catch(() => null);
   if (!result.response.ok) {
+    const detail = data?.message || data?.error?.message || data?.error || data?.detail;
     return {
       error: "upstream",
       status: result.response.status,
-      message: errorMessage(data?.message || data?.error || data?.detail, `Reset credits API unavailable (${result.response.status}).`),
+      message: typeof detail === "string" ? detail : `Reset credits API unavailable (${result.response.status}).`,
     };
   }
   return { ok: true, ...parseResetCredits(data) };
 }
 
 export async function consumeChatgptResetCredit(connection = {}, redeemRequestId, overrides = {}) {
-  if (!redeemRequestId || typeof redeemRequestId !== "string") {
-    return { error: "request", status: 400, message: "A redeem request id is required to consume a reset credit." };
-  }
   const result = await withUsageLink(connection, overrides, (usageLink, deps) =>
     deps.request(
       USAGE_LINK_CONFIG.resetCreditsConsumeUrl,
       {
         method: "POST",
-        headers: { ...resetCreditHeaders(usageLink), "Content-Type": "application/json" },
+        headers: linkHeaders(usageLink, { ...RESET_CREDIT_HEADERS, "Content-Type": "application/json" }),
         body: JSON.stringify({ redeem_request_id: redeemRequestId }),
       },
       connection.proxyOptions,

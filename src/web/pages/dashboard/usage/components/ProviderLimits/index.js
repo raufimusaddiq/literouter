@@ -270,14 +270,24 @@ export default function ProviderLimits() {
     [fetchQuota, resettingLimitId],
   );
 
+  const loadResetCredits = useCallback(async (connectionId) => {
+    try {
+      const response = await fetch(`/api/usage/${connectionId}/chatgpt-reset-credits`, { cache: "no-store" });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || result.message || "Failed to load reset credits");
+      const count = Number(result.availableCount);
+      setFetchedCreditCounts((prev) => ({ ...prev, [connectionId]: Number.isFinite(count) ? Math.max(0, count) : "error" }));
+      return result;
+    } catch (error) {
+      setFetchedCreditCounts((prev) => ({ ...prev, [connectionId]: "error" }));
+      throw error;
+    }
+  }, []);
+
   const handleViewResetCredits = useCallback(async (connection) => {
     setResetCreditsState({ connection, loading: true, error: null, data: null });
     try {
-      const response = await fetch(`/api/usage/${connection.id}/chatgpt-reset-credits`, { cache: "no-store" });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        throw new Error(result.error || result.message || "Failed to load reset credits");
-      }
+      const result = await loadResetCredits(connection.id);
       const credits = Array.isArray(result.credits) ? [...result.credits] : [];
       credits.sort((a, b) => {
         const aTime = a.expiresAt ? new Date(a.expiresAt).getTime() : Number.POSITIVE_INFINITY;
@@ -285,12 +295,10 @@ export default function ProviderLimits() {
         return aTime - bTime;
       });
       setResetCreditsState({ connection, loading: false, error: null, data: { ...result, credits } });
-      const count = Number(result.availableCount);
-      if (Number.isFinite(count)) setFetchedCreditCounts((prev) => ({ ...prev, [connection.id]: Math.max(0, count) }));
     } catch (error) {
       setResetCreditsState({ connection, loading: false, error: error.message || "Failed to load reset credits", data: null });
     }
-  }, []);
+  }, [loadResetCredits]);
 
   useEffect(() => {
     for (const conn of connections) {
@@ -299,15 +307,9 @@ export default function ProviderLimits() {
       if (getChatgptResetCreditCount(quota) !== null) continue;
       if (creditCountRequestedRef.current.has(conn.id)) continue;
       creditCountRequestedRef.current.add(conn.id);
-      fetch(`/api/usage/${conn.id}/chatgpt-reset-credits`, { cache: "no-store" })
-        .then((response) => (response.ok ? response.json() : null))
-        .then((result) => {
-          const count = Number(result?.availableCount);
-          setFetchedCreditCounts((prev) => ({ ...prev, [conn.id]: Number.isFinite(count) ? Math.max(0, count) : "error" }));
-        })
-        .catch(() => setFetchedCreditCounts((prev) => ({ ...prev, [conn.id]: "error" })));
+      loadResetCredits(conn.id).catch(() => {});
     }
-  }, [connections, quotaData]);
+  }, [connections, quotaData, loadResetCredits]);
 
   const handleDeleteConnection = useCallback(
     async (id) => {
