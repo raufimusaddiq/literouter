@@ -2,10 +2,11 @@ import { describe, expect } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
 import { ChatgptExecutor, parseChatgptCatalog, splitFastModel } from "../../open-sse/executors/chatgpt.js";
+import { MODEL_PRICING, getPricingForModel } from "../../open-sse/providers/pricing.js";
 
 const SLUG = gen.constantFrom("gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna", "gpt-5.6-luna", "o-mini");
 const ENTRY = gen.record({
-  slug: SLUG,
+  slug: gen.constantFrom("gpt-6.3-astra", "gpt-6.2-sol", "o-mini", "turbo-fast"),
   display_name: gen.constantFrom("GPT-6.3 Astra", "Sol", null),
   visibility: gen.constantFrom("list", "hide"),
   fast: gen.constantFrom(true, false),
@@ -36,7 +37,7 @@ describe("ChatGPT Fast models", () => {
       };
       const ids = parseChatgptCatalog(data).map((m) => m.id);
       const listed = entries.filter((e) => e.visibility === "list");
-      const expected = listed.flatMap((e) => (e.fast ? [e.slug, `${e.slug}-fast`] : [e.slug]));
+      const expected = listed.flatMap((e) => (e.fast && !e.slug.endsWith("-fast") ? [e.slug, `${e.slug}-fast`] : [e.slug]));
       expect(ids).toEqual(expected);
       for (const id of ids) expect(id.endsWith("-fast-fast")).toBe(false);
     }),
@@ -69,6 +70,29 @@ describe("ChatGPT Fast models", () => {
       expect(typeof a.prompt_cache_key).toBe("string");
       expect(a.prompt_cache_key.length).toBeGreaterThan(0);
       expect(b.prompt_cache_key).toBe(a.prompt_cache_key);
+    }),
+  );
+
+  propTest(
+    "a Fast model is priced at twice its base model, long-context threshold unchanged",
+    property(gen.constantFrom(...Object.keys(MODEL_PRICING).filter((id) => id.startsWith("gpt-6"))), (base) => {
+      const baseRates = getPricingForModel("chatgpt", base);
+      const fastRates = getPricingForModel("chatgpt", `${base}-fast`);
+      expect(fastRates).not.toBeNull();
+      for (const key of ["input", "output", "cached"]) {
+        if (typeof baseRates[key] === "number") expect(fastRates[key]).toBe(baseRates[key] * 2);
+      }
+      if (baseRates.long_context) {
+        expect(fastRates.long_context.threshold).toBe(baseRates.long_context.threshold);
+        expect(fastRates.long_context.input).toBe(baseRates.long_context.input * 2);
+      }
+    }),
+  );
+
+  propTest(
+    "an unknown model has no Fast price invented for it",
+    property(gen.constantFrom("not-a-model", "zz-unknown"), (id) => {
+      expect(getPricingForModel("chatgpt", `${id}-fast`)).toBeNull();
     }),
   );
 });

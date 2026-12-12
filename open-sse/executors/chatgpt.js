@@ -45,7 +45,7 @@ export function parseChatgptCatalog(data) {
         ? entry.service_tiers.find((tier) => tier?.id === "priority")
         : null;
       const base = { id: entry.slug, name };
-      if (!fastTier) return [base];
+      if (!fastTier || entry.slug.endsWith(FAST_SUFFIX)) return [base];
       return [base, { id: `${entry.slug}${FAST_SUFFIX}`, name: `${name} ${fastTier.name || "Fast"}` }];
     });
 }
