@@ -13,6 +13,7 @@ import { readNumbered, READ_NUMBERED_LINE_RE } from "./filters/readNumbered.js";
 import { searchList, SEARCH_LIST_HEADER_RE } from "./filters/searchList.js";
 import { pytest } from "./filters/pytest.js";
 import { goTest, isGoTestJson } from "./filters/goTest.js";
+import { minifyJson } from "./filters/minifyJson.js";
 
 const RE_GIT_DIFF = /^diff --git /m;
 const RE_GIT_DIFF_HUNK = /^@@ /m;
@@ -42,6 +43,7 @@ export function detectFilter(text) {
 
   if (RE_BUILD_OUTPUT.test(head)) return buildOutput;
 
+  if (isJsonDocument(text)) return minifyJson;
   if (isMostlyPorcelain(head)) return gitStatus;
 
   const lines = head.split("\n");
@@ -67,6 +69,14 @@ export function detectFilter(text) {
   if (hasAtLeastLines(text, SMART_TRUNCATE_MIN_LINES)) return smartTruncate;
 
   return null;
+}
+
+function isJsonDocument(text) {
+  const trimmed = text.trim();
+  if (trimmed.length < 2) return false;
+  const head = trimmed[0];
+  const tail = trimmed[trimmed.length - 1];
+  return (head === "{" && tail === "}") || (head === "[" && tail === "]");
 }
 
 function isGrepLine(line) {
