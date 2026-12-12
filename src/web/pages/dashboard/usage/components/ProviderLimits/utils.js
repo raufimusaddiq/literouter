@@ -49,7 +49,6 @@ export function sortVisibleConnections(
   connections,
   quotaData,
   expiringFirst,
-  providerFilter,
 ) {
   if (!expiringFirst) return groupByProviderStable(connections);
 

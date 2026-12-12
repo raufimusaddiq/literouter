@@ -580,10 +580,10 @@ export default function ProviderLimits() {
     () =>
       sortVisibleConnections(
         connections,
+        quotaData,
         expiringFirst,
-        providerFilter,
       ),
-    [connections, expiringFirst, providerFilter],
+    [connections, quotaData, expiringFirst],
   );
 
   const bulkSetActive = useCallback(
