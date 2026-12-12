@@ -57,7 +57,10 @@ export function getCatalogPricing(provider, model) {
   const prices = load().prices;
   const id = baseId(model);
   const variant = model.includes(":") ? model.slice(model.indexOf(":")).toLowerCase() : "";
-  return prices[`${provider}:${id}${variant}`] || prices[`${provider}:${id}`] || null;
+  const exact = prices[`${provider}:${id}${variant}`];
+  if (exact) return exact;
+  if (variant === ":free") return null;
+  return prices[`${provider}:${id}`] || null;
 }
 
 export function invalidateCatalog() {
