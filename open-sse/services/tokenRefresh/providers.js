@@ -257,7 +257,7 @@ export async function refreshCodexToken(refreshToken, log) {
   if (!refreshToken) return null;
   return dedupRefresh("codex", refreshToken, async () => {
     try {
-      const response = await fetch(OAUTH_ENDPOINTS.openai.token, {
+      const response = await fetch(PROVIDER_OAUTH.codex.tokenUrl, {
         signal: refreshSignal(),
         method: "POST",
         headers: {
@@ -308,6 +308,79 @@ export async function refreshCodexToken(refreshToken, log) {
       };
     } catch (error) {
       log?.error?.("TOKEN_REFRESH", `Network error refreshing Codex token: ${error.message}`);
+      return null;
+    }
+  }, log);
+}
+
+export async function refreshChatgptToken(refreshToken, credentials, log) {
+  if (!refreshToken) return null;
+  const clientId = credentials?.providerSpecificData?.chatgptClientId;
+  if (!clientId || clientId === PROVIDER_OAUTH.chatgpt.clientId) {
+    log?.error?.("TOKEN_REFRESH", "ChatGPT connection has no issued client ID; sign in again");
+    return { error: "unrecoverable_refresh_error", code: "missing_client_id" };
+  }
+
+  const tokenUrl = PROVIDER_OAUTH.chatgpt?.tokenUrl;
+  const resource = PROVIDER_OAUTH.chatgpt?.resource;
+  if (!tokenUrl || !resource) {
+    log?.error?.("TOKEN_REFRESH", "ChatGPT token endpoint is not configured");
+    return null;
+  }
+
+  return dedupRefresh("chatgpt", refreshToken, async () => {
+    try {
+      const response = await fetch(tokenUrl, {
+        signal: refreshSignal(),
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          Accept: "application/json",
+        },
+        body: new URLSearchParams({
+          grant_type: "refresh_token",
+          client_id: clientId,
+          refresh_token: refreshToken,
+          resource,
+        }),
+      });
+
+      if (!response.ok) {
+        const errorText = await response.text();
+        const failure = classifyOAuthRefreshError(errorText, response.status);
+        if (failure.permanent) {
+          log?.error?.("TOKEN_REFRESH", "ChatGPT refresh token is unusable. Sign in again.", {
+            status: response.status,
+            code: failure.code,
+          });
+          return { error: "unrecoverable_refresh_error", code: failure.code };
+        }
+        log?.error?.("TOKEN_REFRESH", "Failed to refresh ChatGPT token", {
+          status: response.status,
+          code: failure.code,
+          permanent: failure.permanent,
+        });
+        return null;
+      }
+
+      const tokens = await response.json();
+      if (!tokens.access_token || !tokens.refresh_token || !(tokens.expires_in > 0)) return null;
+      if (typeof tokens.scope !== "string" || !tokens.scope.split(/\s+/).includes("chatgpt.tokens.use.direct")) {
+        return { error: "unrecoverable_refresh_error", code: "missing_plan_scope" };
+      }
+      log?.info?.("TOKEN_REFRESH", "Successfully refreshed ChatGPT token", {
+        hasNewAccessToken: !!tokens.access_token,
+        hasNewRefreshToken: !!tokens.refresh_token,
+        expiresIn: tokens.expires_in,
+      });
+
+      return {
+        accessToken: tokens.access_token,
+        refreshToken: tokens.refresh_token,
+        expiresIn: tokens.expires_in,
+      };
+    } catch (error) {
+      log?.error?.("TOKEN_REFRESH", `Network error refreshing ChatGPT token: ${error.message}`);
       return null;
     }
   }, log);

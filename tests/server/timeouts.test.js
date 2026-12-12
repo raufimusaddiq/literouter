@@ -20,22 +20,27 @@ describe("idle timeout wiring", () => {
     entry.load = load;
   }
 
-  function silentStream() {
+  function silentStream(pauseMs) {
+    let timer;
     return new Response(
       new ReadableStream({
-        async start(controller) {
+        start(controller) {
           controller.enqueue(new TextEncoder().encode("a"));
-          await Bun.sleep(2000);
-          controller.enqueue(new TextEncoder().encode("b"));
-          controller.close();
+          timer = setTimeout(() => {
+            controller.enqueue(new TextEncoder().encode("b"));
+            controller.close();
+          }, pauseMs);
+        },
+        cancel() {
+          clearTimeout(timer);
         },
       }),
     );
   }
 
   beforeAll(() => {
-    stubRoute("/v1/chat/completions", async () => ({ POST: async () => silentStream() }));
-    stubRoute("/api/health", async () => ({ GET: async () => silentStream() }));
+    stubRoute("/v1/chat/completions", async () => ({ POST: async () => silentStream(2000) }));
+    stubRoute("/api/health", async () => ({ GET: async () => silentStream(3500) }));
   });
 
   afterAll(() => {

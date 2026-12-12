@@ -7,6 +7,7 @@ import { QoderExecutor } from "./qoder.js";
 import { KiroExecutor } from "./kiro.js";
 import { KimchiExecutor } from "./kimchi.js";
 import { CodexExecutor } from "./codex.js";
+import { ChatgptExecutor } from "./chatgpt.js";
 import { CursorExecutor } from "./cursor.js";
 import { VertexExecutor } from "./vertex.js";
 import { OpenCodeExecutor } from "./opencode.js";
@@ -37,6 +38,7 @@ const factories = {
   kiro: () => new KiroExecutor(),
   kimchi: () => new KimchiExecutor(),
   codex: () => new CodexExecutor(),
+  chatgpt: () => new ChatgptExecutor(),
   cursor: () => new CursorExecutor(),
   vertex: () => new VertexExecutor("vertex"),
   "vertex-partner": () => new VertexExecutor("vertex-partner"),
@@ -96,6 +98,7 @@ export { QoderExecutor } from "./qoder.js";
 export { KiroExecutor } from "./kiro.js";
 export { KimchiExecutor } from "./kimchi.js";
 export { CodexExecutor } from "./codex.js";
+export { ChatgptExecutor } from "./chatgpt.js";
 export { CursorExecutor } from "./cursor.js";
 export { VertexExecutor } from "./vertex.js";
 export { DefaultExecutor } from "./default.js";

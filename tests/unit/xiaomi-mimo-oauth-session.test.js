@@ -36,6 +36,8 @@ vi.mock("@/lib/oauth/utils/server", () => {
   return {
     startCodexProxy: notUsed, stopCodexProxy: noop, registerCodexSession: noop,
     getCodexSessionStatus: () => null, clearCodexSession: noop,
+    startChatgptProxy: notUsed, stopChatgptProxy: noop, registerChatgptSession: noop,
+    getChatgptSessionStatus: () => null, clearChatgptSession: noop,
     startXaiProxy: notUsed, stopXaiProxy: noop, registerXaiSession: noop,
     getXaiSessionStatus: () => null, clearXaiSession: noop,
     startZedProxy: notUsed, stopZedProxy: noop, registerZedSession: noop,

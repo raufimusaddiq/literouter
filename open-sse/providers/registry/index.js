@@ -86,6 +86,7 @@ import p129 from "./opendesign-go.js";
 import p130 from "./deeprelay.js";
 import p131 from "./openkodo.js";
 import p132 from "./subq.js";
+import p133 from "./chatgpt.js";
 export default [
   p0,
   p1,
@@ -174,4 +175,5 @@ export default [
   p130,
   p131,
   p132,
+  p133,
 ];

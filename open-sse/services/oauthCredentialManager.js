@@ -121,6 +121,7 @@ function getRefreshLockKey(provider, credentials) {
   const stableId =
     credentials?.connectionId ||
     credentials?.id ||
+    (provider === "chatgpt" && credentials?.providerSpecificData?.chatgptClientId) ||
     credentials?.email ||
     credentials?.name ||
     credentials?.refreshToken?.slice?.(-16) ||

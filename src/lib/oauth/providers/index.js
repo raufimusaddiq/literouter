@@ -1,9 +1,11 @@
 import "open-sse/index.js";
 
-import { generatePKCE } from "../utils/pkce.js";
+import { generatePKCE, generateState } from "../utils/pkce.js";
+import { createAuthorizationAttempt, consumeAuthorizationAttempt } from "../authorizationAttempts.js";
 import { extractCodexAccountInfo, fetchKiroProfileArn } from "../providerHelpers.js";
 
 import claude from "./claude.js";
+import chatgpt from "./chatgpt.js";
 import codex from "./codex.js";
 import xai from "./xai.js";
 import grokCli from "./grok-cli.js";
@@ -26,6 +28,7 @@ import zed from "./zed.js";
 
 const PROVIDERS = {
   claude,
+  chatgpt,
   codex,
   xai,
   "grok-cli": grokCli,
@@ -63,12 +66,29 @@ export function getProvider(name) {
 export async function generateAuthData(providerName, redirectUri, meta) {
   const provider = getProvider(providerName);
   if (providerName === "antigravity") redirectUri = resolveAntigravityRedirectUri(redirectUri);
+  if (typeof provider.validateRedirectUri === "function") provider.validateRedirectUri(redirectUri);
   const config = provider.prepareConfig
     ? await provider.prepareConfig(provider.config, meta || {})
     : provider.config;
   const { codeVerifier: pkceVerifier, codeChallenge, state: pkceState } = generatePKCE(provider.pkceVerifierBytes);
   const state = config.loginTraceID || pkceState;
   const codeVerifier = config.privateKeyVerifier || pkceVerifier;
+
+  if (provider.usesServerSideAttempt) {
+    const nonce = generateState();
+    config.nonce = nonce;
+    createAuthorizationAttempt({
+      provider: providerName,
+      state,
+      redirectUri,
+      codeVerifier,
+      codeChallenge,
+      nonce,
+      reconnectConnectionId: config.reconnectConnectionId || null,
+      issuedClientId: config.issuedClientId || null,
+      expectedSubject: config.expectedSubject || null,
+    });
+  }
 
   let authUrl;
   if (provider.flowType === "device_code") {
@@ -82,8 +102,7 @@ export async function generateAuthData(providerName, redirectUri, meta) {
   return {
     authUrl,
     state,
-    codeVerifier,
-    codeChallenge,
+    ...(provider.usesServerSideAttempt ? {} : { codeVerifier, codeChallenge }),
     redirectUri,
     flowType: provider.flowType,
     fixedPort: provider.fixedPort,
@@ -94,14 +113,40 @@ export async function generateAuthData(providerName, redirectUri, meta) {
 
 export async function exchangeTokens(providerName, code, redirectUri, codeVerifier, state, meta) {
   const provider = getProvider(providerName);
+  let effectiveMeta = meta || {};
+
+  if (provider.usesServerSideAttempt) {
+    const attemptState = typeof state === "string" ? state.trim() : "";
+    if (!attemptState) throw new Error("ChatGPT callback is missing state");
+    const attempt = consumeAuthorizationAttempt(providerName, attemptState);
+    if (!attempt) throw new Error("ChatGPT sign-in attempt is missing, expired or already used");
+    if (typeof redirectUri === "string" && redirectUri && redirectUri !== attempt.redirectUri) {
+      throw new Error("ChatGPT redirect URI does not match the authorization attempt");
+    }
+    if (typeof codeVerifier === "string" && codeVerifier && codeVerifier !== attempt.codeVerifier) {
+      throw new Error("ChatGPT code verifier does not match the authorization attempt");
+    }
+    const requestedReconnect = effectiveMeta.reconnectConnectionId || effectiveMeta.reconnect_connection_id;
+    if (requestedReconnect && requestedReconnect !== attempt.reconnectConnectionId) {
+      throw new Error("ChatGPT reconnect target does not match the authorization attempt");
+    }
+    effectiveMeta = {
+      ...effectiveMeta,
+      chatgptAttempt: attempt,
+      reconnectConnectionId: attempt.reconnectConnectionId,
+    };
+    redirectUri = attempt.redirectUri;
+    codeVerifier = attempt.codeVerifier;
+  }
+
   if (providerName === "antigravity" && resolveAntigravityRedirectUri(redirectUri) !== redirectUri) {
     throw new Error("Antigravity callback URL changed; restart the login flow");
   }
   const config = provider.prepareConfig
-    ? await provider.prepareConfig(provider.config, meta || {})
+    ? await provider.prepareConfig(provider.config, effectiveMeta)
     : provider.config;
 
-  const tokens = await provider.exchangeToken(config, code, redirectUri, codeVerifier, state, meta || {});
+  const tokens = await provider.exchangeToken(config, code, redirectUri, codeVerifier, state, effectiveMeta);
 
   let extra = null;
   if (provider.postExchange) {

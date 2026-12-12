@@ -1332,5 +1332,12 @@
     "systemOneTransport": {
       "baseUrl": "https://api.subq.ai/v1/systemone"
     }
+  },
+  "chatgpt": {
+    "baseUrl": "https://api.openai.com/v1/responses",
+    "format": "openai-responses",
+    "forceStream": true,
+    "clientId": "dynamic_agent_client",
+    "tokenUrl": "https://auth.openai.com/api/accounts/oauth/token"
   }
 }

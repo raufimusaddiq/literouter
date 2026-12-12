@@ -4,10 +4,6 @@
       "token": "https://oauth2.googleapis.com/token",
       "auth": "https://accounts.google.com/o/oauth2/auth"
     },
-    "openai": {
-      "token": "https://auth.openai.com/oauth/token",
-      "auth": "https://auth.openai.com/oauth/authorize"
-    },
     "anthropic": {
       "token": "https://api.anthropic.com/v1/oauth/token",
       "auth": "https://api.anthropic.com/v1/oauth/authorize"

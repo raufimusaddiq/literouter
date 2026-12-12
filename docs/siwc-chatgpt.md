@@ -1,0 +1,120 @@
+# ChatGPT plan usage (Sign in with ChatGPT)
+
+LiteRouter can serve Responses API inference from a user's ChatGPT plan through
+OpenAI's official [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source)
+flow for open-source and locally hosted apps. This is a separate provider
+(`chatgpt`, alias `cg`) from the legacy `codex` provider.
+
+## What it uses
+
+- Authorization: `https://auth.openai.com/api/accounts/authorize`
+- Token: `https://auth.openai.com/api/accounts/oauth/token`
+- ID-token JWKS: `https://auth.openai.com/.well-known/jwks.json`
+- Inference: `POST https://api.openai.com/v1/responses`
+- Scopes: `openid profile email offline_access resource.invoke chatgpt.tokens.use.direct`
+- Resource: `https://api.openai.com/v1`
+
+LiteRouter registers as a **user-defined agent** with
+`client_id=dynamic_agent_client`, `agent_name_hint=LiteRouter` and a stable
+`ext_agent_host_id`. OpenAI returns an issued `client_id` on the first callback;
+that ID is stored on the connection (`providerSpecificData.chatgptClientId`) and
+reused for later sign-ins. No client secret is involved.
+
+The ChatGPT Plan provider uses its own registration and credentials.
+
+## Models
+
+| Model | Upstream | Tier |
+| --- | --- | --- |
+| `cg/gpt-6.3-astra` | `gpt-6.3-astra` | Standard |
+| `cg/gpt-6.3-astra-fast` | `gpt-6.3-astra` | `service_tier: "priority"` (Fast mode) |
+
+LiteRouter estimates Fast usage at twice the Standard rate. A request
+that sets `service_tier: "fast"` on the Standard model is also sent as
+`priority`.
+
+## Prerequisites
+
+1. The ChatGPT account must be eligible for plan usage; OpenAI may restrict
+   users, workspaces or regions (`subscription_sharing_user_not_eligible`).
+2. Sign in from a browser that can reach `127.0.0.1` on the gateway host, or use
+   the callback-URL paste field. The callback listener and the dashboard must
+   reach the same LiteRouter process. The redirect URI must be exactly
+   `http://127.0.0.1:<port>/auth/callback`; `localhost` and other paths are
+   rejected.
+3. The data directory must be writable. LiteRouter stores one stable host ID at
+   `$DATA_DIR/chatgpt-agent-host-id` (mode `0600`).
+4. A self-hosted VM that should look like its own host can set
+   `LITEROUTER_CHATGPT_AGENT_HOST_ID` instead. Accepted formats:
+   `urn:uuid:<v4>`, `urn:ietf:params:oauth:jwk-thumbprint:<alg>:<thumbprint>`,
+   `did:key:<key>`. Any other value fails closed.
+
+## Security boundaries
+
+- The first callback must include an issued `client_id`; `dynamic_agent_client` is
+  rejected at token exchange.
+- Every ChatGPT callback, including an `error` callback or a pasted URL, must
+  carry the nonempty `state` of a live server-side authorization attempt.
+- The attempt is single-use and expires after 10 minutes. It binds the provider,
+  state, exact redirect URI, PKCE verifier, independent nonce, reconnect target
+  and expected subject. A mismatch rejects the exchange before the token call.
+- The PKCE verifier stays server-side. It is never returned to the browser for
+  this provider and never appears in the authorization or proxy URL.
+- A reconnect reuses the selected connection's issued client ID and ID-token
+  hint; a callback client ID that differs is rejected. The verified `sub` must
+  match the connection's stored subject before tokens are written.
+- Connections are deduplicated by email plus issued client ID and verified
+  subject, so two ChatGPT registrations for the same email stay separate.
+- The ID token is verified with `jose` against OpenAI's JWKS, with issuer,
+  audience (issued client ID), expiry and nonce checks.
+- The exchange fails if the granted scopes do not include
+  `chatgpt.tokens.use.direct`; a connection that cannot use the plan is not
+  created.
+- Refresh uses the stored issued client ID. A connection without one returns an
+  unrecoverable refresh error instead of guessing. A token response without a
+  refresh token is rejected at sign-in.
+- Requests always set `store: false` and `stream: true`, and drop fields this
+  route rejects (`temperature`, `top_p`, `max_output_tokens`, `metadata`,
+  `previous_response_id`, `prompt_cache_retention`, and the rest of OpenAI's
+  documented unsupported list).
+
+## Limitations
+
+- Only `POST /v1/responses` is used. Chat Completions requests are translated.
+- Hosted tools such as image generation, file search, Code Interpreter and
+  hosted MCP are not available on this route. LiteRouter sends local function
+  and custom tools as `additional_tools` developer input.
+- Codes expire quickly. If the exchange returns `invalid_grant`, start a new
+  sign-in.
+- The authorization attempt lives for 10 minutes and is single-use; an expired
+  attempt requires a fresh sign-in. The attempt store is in process, so a
+  multi-replica deployment must route the callback to the replica that started
+  the sign-in.
+- The ChatGPT backend (`chatgpt.com/backend-api`) is never used by this provider.
+
+## Legacy Codex sign-in
+
+The `codex` provider is retained for connections created before this provider
+existed. It keeps its own client ID, Codex transport, refresh tokens, bulk
+import, quota panels and auto-ping; none of that is migrated or deleted.
+
+Differences that matter when choosing a flow:
+
+| | `codex` (legacy) | `chatgpt` (new) |
+| --- | --- | --- |
+| OAuth registration | Fixed public app client | Dynamic user-defined agent |
+| Inference endpoint | `chatgpt.com/backend-api/codex/responses` | `api.openai.com/v1/responses` |
+| Extra client ID | Not needed | Issued per account, stored on the connection |
+| Bare access-token import | Supported | Refused |
+| Fast mode | `service_tier` passthrough | `gpt-6.3-astra-fast` model |
+
+## Verifying a deployment
+
+1. Add a ChatGPT Plan connection and confirm the callback returns
+   `client_id=oaiapp_…`.
+2. `GET /v1/models` should list `cg/gpt-6.3-astra` and `cg/gpt-6.3-astra-fast`.
+3. Send a streamed Responses request and confirm it ends with
+   `response.completed`.
+4. Send the Fast model and confirm the upstream response reports
+   `service_tier: "priority"`.
+5. Reconnect the same account and check that the saved registration is reused.

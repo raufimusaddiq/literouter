@@ -27,6 +27,17 @@ Upstream quirks that look wrong but are required. Most were found from live fail
 
 ## OAuth
 
+- **ChatGPT plan usage is a separate provider from Codex**: it registers a user-defined agent with `client_id=dynamic_agent_client`, keeps the issued per-account `client_id` on the connection, and must never borrow another app's client or the Codex CLI identity. Where: `open-sse/providers/registry/chatgpt.js`
+- **Bare OpenAI access-token import is legacy-only**: the generic OAuth exchange keeps it for `codex`/`openai` connections that already rely on it, refuses it for `chatgpt`, and there is one helper instead of a second endpoint. Where: `src/lib/oauth/accessTokenConnection.js`
+- **The ChatGPT agent host ID is persisted once per host and validated on read**: an operator override that is not a `urn:uuid:` v4, JWK thumbprint URI or `did:key:` fails sign-in closed instead of minting a new identity. Where: `src/lib/oauth/utils/chatgptAgentHost.js`
+- **ChatGPT Fast mode is a LiteRouter model, not an upstream model**: `gpt-6.3-astra-fast` is stripped before the request and sent as `gpt-6.3-astra` with `service_tier:"priority"`, because the model resolver would otherwise collapse the suffix. Where: `open-sse/executors/chatgpt.js`
+- **The ChatGPT plan route only accepts an issued client ID at exchange and requires the `chatgpt.tokens.use.direct` scope**: a connection that cannot use the plan is never created. Where: `src/lib/oauth/providers/chatgpt.js`
+- **Legacy Codex refresh still uses its fixed client ID; ChatGPT plan refresh reads the issued client ID from the connection**: the two never share credentials, so one flow's client ID cannot revive the other. Where: `open-sse/services/tokenRefresh/providers.js`
+- **ChatGPT plan sign-in keeps the PKCE verifier and a fresh nonce in a server-side single-use attempt**: the attempt expires in 10 minutes and binds provider, state, exact redirect URI, verifier, reconnect target and expected subject; the verifier is never returned to the browser or placed in a URL. Where: `src/lib/oauth/authorizationAttempts.js`
+- **A ChatGPT reconnect reuses the selected connection's issued client ID and refuses a conflicting callback or a different verified subject**: tokens are written only after the `sub` matches the stored connection. Where: `src/lib/oauth/providers/chatgpt.js`
+- **ChatGPT connections are identified by email plus issued client ID and verified subject**: two registrations for the same email are separate rows, including connections created by the loopback proxy. Where: `src/lib/db/repos/connectionsRepo.js`
+- **Publish the ChatGPT host ID with a hard link after writing it** so concurrent sign-ins only read complete IDs and never overwrite an existing registration. Malformed IDs fail closed. Where: `src/lib/oauth/utils/chatgptAgentHost.js`
+
 - **Trae and Windsurf were removed, not ported**: both lacked tool calling, so their executors, OAuth providers and reverse-engineered protocols were deleted rather than hidden. Where: `src/web/pages/dashboard/providers/[id]/page.js`
 - **Zed login is RSA-OAEP SHA-256 only and fails closed**, because PKCS#1 v1.5 has no integrity check. Where: `open-sse/shared/zedAuth.js`
 - **Grok CLI's device flow has no PKCE and its token lasts ~40-45 minutes**, so the absolute expiry is surfaced for proactive refresh; Kimi answers 200 with an `error` field while pending; CodeBuddy polls with GET and code 11217 means pending. Where: `src/lib/oauth/providers/grok-cli.js`
