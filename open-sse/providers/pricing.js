@@ -844,6 +844,8 @@ export function getRuntimePricingForModel(provider, model) {
 
 const FAST_SUFFIX = "-fast";
 const FAST_MULTIPLIER = 2;
+const FREE_SUFFIX = ":free";
+const FREE_PRICING = { input: 0, output: 0, cached: 0, reasoning: 0 };
 
 function scaleRates(rates, factor) {
   const scaled = {};
@@ -873,6 +875,8 @@ function lookupPricing(provider, model) {
     const providerTable = PROVIDER_PRICING[provider];
     if (providerTable && Object.hasOwn(providerTable, model)) return providerTable[model];
   }
+
+  if (typeof model === "string" && model.toLowerCase().endsWith(FREE_SUFFIX)) return FREE_PRICING;
 
   const baseModel = model.includes("/") ? model.split("/").pop() : model;
   if (Object.hasOwn(MODEL_PRICING, baseModel)) return MODEL_PRICING[baseModel];
