@@ -8,7 +8,6 @@ const FORMAT_TO_NATIVE = {
   openai: "openai",
   "openai-responses": "openai",
   "openai-response": "openai",
-  codex: "openai",
   claude: "claude-budget",
   gemini: "gemini-budget",
   "gemini-cli": "gemini-budget",
@@ -124,7 +123,6 @@ const ANTIGRAVITY_GEMINI_LEVEL_CLAUDE = /claude-(?:sonnet|opus)-5[-.]5/i;
 function resolveFormat(targetFormat, model, provider) {
   if (targetFormat === "commandcode") return "commandcode";
   if (kenariReasoning(provider, model) && KENARI_FORMAT_BY_WIRE[targetFormat]) return KENARI_FORMAT_BY_WIRE[targetFormat];
-  if (provider === "codex" && /gpt-5\.6-(sol|terra|luna)/.test(model)) return "openai";
   const providerFmt = provider ? PROVIDERS[provider]?.thinkingFormat : null;
   if (providerFmt) return providerFmt;
   const caps = getCapabilitiesForModel(provider, model);

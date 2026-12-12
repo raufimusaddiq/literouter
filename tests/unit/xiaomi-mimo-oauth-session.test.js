@@ -34,8 +34,6 @@ vi.mock("@/lib/oauth/utils/server", () => {
   const notUsed = () => { throw new Error("unexpected helper"); };
   const noop = () => {};
   return {
-    startCodexProxy: notUsed, stopCodexProxy: noop, registerCodexSession: noop,
-    getCodexSessionStatus: () => null, clearCodexSession: noop,
     startChatgptProxy: notUsed, stopChatgptProxy: noop, registerChatgptSession: noop,
     getChatgptSessionStatus: () => null, clearChatgptSession: noop,
     startXaiProxy: notUsed, stopXaiProxy: noop, registerXaiSession: noop,

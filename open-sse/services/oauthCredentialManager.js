@@ -5,8 +5,6 @@ import {
 } from "./tokenRefresh.js";
 import { PROVIDER_OAUTH } from "../providers/index.js";
 
-export const CODEX_MAX_REFRESH_AGE_MS = PROVIDER_OAUTH["codex"]?.maxRefreshAgeMs;
-
 const refreshLocks = (globalThis.__9rRefreshLocks ??= new Map());
 
 function parseTimeMs(value) {
@@ -36,7 +34,7 @@ export function getCredentialLastRefreshMs(credentials) {
   );
 }
 
-export function isCodexRefreshStale(credentials, nowMs = Date.now(), maxAgeMs = CODEX_MAX_REFRESH_AGE_MS) {
+function isRefreshStale(credentials, nowMs = Date.now(), maxAgeMs = 0) {
   const lastRefreshMs = getCredentialLastRefreshMs(credentials);
   return !lastRefreshMs || nowMs - lastRefreshMs >= maxAgeMs;
 }
@@ -50,7 +48,7 @@ export function shouldRefreshCredentials(provider, credentials, nowMs = Date.now
   }
 
   const maxAgeMs = PROVIDER_OAUTH[provider]?.maxRefreshAgeMs;
-  if (maxAgeMs && credentials.refreshToken && isCodexRefreshStale(credentials, nowMs, maxAgeMs)) {
+  if (maxAgeMs && credentials.refreshToken && isRefreshStale(credentials, nowMs, maxAgeMs)) {
     return true;
   }
 

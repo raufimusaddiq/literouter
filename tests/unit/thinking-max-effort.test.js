@@ -20,11 +20,6 @@ describe("budgetToLevel", () => {
 });
 
 describe("applyThinking max effort", () => {
-  it("maps a 98304 budget to max for gpt-5.6-sol on the codex responses wire", () => {
-    const body = { thinking: { type: "enabled", budget_tokens: 98304 } };
-    expect(applyThinking(FORMATS.OPENAI_RESPONSES, "gpt-5.6-sol", body, "codex")?.reasoning_effort).toBe("max");
-  });
-
   it.each([
     ["client output_config.effort max", { output_config: { effort: "max" } }, "xhigh"],
     ["direct reasoning_effort max", { reasoning_effort: "max" }, "xhigh"],

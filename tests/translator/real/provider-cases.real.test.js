@@ -114,28 +114,6 @@ describe.skipIf(!RUN_REAL)("REAL provider behavior cases", () => {
     expect(/"finish_reason"\s*:\s*"length"/.test(out.raw)).toBe(true);
   }, TIMEOUT_MS);
 
-  it("codex: session stickiness (cached_tokens on 2nd turn)", async () => {
-    const prep = await prepare("codex");
-    if (!prep) return expect(true).toBe(true);
-    const longContext = "The capital of France is Paris. ".repeat(40);
-    const messages = [
-      { role: "user", content: longContext },
-      { role: "assistant", content: "Understood. I have noted that context." },
-      { role: "user", content: "Reply with the single word: ok" },
-    ];
-    const body = { stream: true, max_tokens: 32, messages };
-    const first = await runChat("codex", prep, body);
-    if (!first) return expect(true).toBe(true);
-    const second = await runChat("codex", prep, body);
-    if (!second) return expect(true).toBe(true);
-    const m = second.raw.match(/"cached_tokens"\s*:\s*(\d+)/);
-    if (!m) {
-      console.warn("[skip] codex: no cached_tokens in usage (provider may not report)");
-      return expect(true).toBe(true);
-    }
-    expect(Number(m[1]), "cached_tokens not > 0 on 2nd turn").toBeGreaterThan(0);
-  }, TIMEOUT_MS);
-
   it("antigravity: responds OK", async () => {
     const prep = await prepare("antigravity");
     if (!prep) return expect(true).toBe(true);

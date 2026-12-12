@@ -1,5 +1,3 @@
-export const CODEX_REVIEW_SUFFIX = "-review";
-
 export function isMuseSparkModel(modelId) {
   if (!modelId || typeof modelId !== "string") return false;
   const clean = modelId.replace(/\([^()]+\)\s*$/, "").trim();

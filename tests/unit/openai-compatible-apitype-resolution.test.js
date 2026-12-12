@@ -52,15 +52,15 @@ describe("executor buildUrl endpoint path", () => {
       const ex = new Ex(CHAT_ID);
 
       it("routes to /responses when stored apiType is responses, despite the -chat- ID", () => {
-        expect(ex.buildUrl("cx/gpt-5.6-sol", true, 0, creds("responses"))).toBe(`${BASE}/responses`);
+        expect(ex.buildUrl("cg/gpt-5.6-sol", true, 0, creds("responses"))).toBe(`${BASE}/responses`);
       });
 
       it("routes to /chat/completions when apiType is chat", () => {
-        expect(ex.buildUrl("cx/gpt-5.6-sol", true, 0, creds("chat"))).toBe(`${BASE}/chat/completions`);
+        expect(ex.buildUrl("cg/gpt-5.6-sol", true, 0, creds("chat"))).toBe(`${BASE}/chat/completions`);
       });
 
       it("falls back to the ID substring (legacy) when apiType is absent", () => {
-        expect(ex.buildUrl("cx/gpt-5.6-sol", true, 0, creds(undefined))).toBe(`${BASE}/chat/completions`);
+        expect(ex.buildUrl("cg/gpt-5.6-sol", true, 0, creds(undefined))).toBe(`${BASE}/chat/completions`);
         const exResp = new Ex(RESPONSES_ID);
         expect(exResp.buildUrl("m", true, 0, creds(undefined))).toBe(`${BASE}/responses`);
       });

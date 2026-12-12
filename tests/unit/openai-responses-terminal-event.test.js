@@ -16,7 +16,7 @@ async function runTransform(input) {
     createSSETransformStreamWithLogger(
       FORMATS.OPENAI_RESPONSES,
       FORMATS.OPENAI_RESPONSES,
-      "codex",
+      "chatgpt",
       null,
       null,
       "gpt-5.5",

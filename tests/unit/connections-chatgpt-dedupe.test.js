@@ -28,16 +28,4 @@ describe("ChatGPT registration identity", () => {
     expect(findExistingOAuth([existing], chatgpt({}))).toBeUndefined();
     expect(findExistingOAuth([chatgpt({})], chatgpt({}))).toBeUndefined();
   });
-
-  it("leaves the legacy Codex workspace matching unchanged", () => {
-    const codex = (accountId) => ({
-      provider: "codex",
-      authType: "oauth",
-      email: "same@example.com",
-      providerSpecificData: { chatgptAccountId: accountId },
-    });
-    const existing = codex("ws-one");
-    expect(findExistingOAuth([existing], codex("ws-one"))).toBe(existing);
-    expect(findExistingOAuth([existing], codex("ws-two"))).toBeUndefined();
-  });
 });

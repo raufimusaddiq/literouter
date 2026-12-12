@@ -19,7 +19,6 @@ import {
   kiroMethodLabel,
   getConnectionSecondaryLabel,
   kiroRegion,
-  getCodexResetCreditCount,
   providerLabel,
 } from "./helpers";
 
@@ -28,16 +27,12 @@ export default function ConnectionQuotaCard({
   quota,
   isLoading,
   error,
-  resettingLimitId,
   deletingId,
   togglingId,
   quotaVisibility,
-  quotaSortMode,
   autoPingMaps,
   copied,
   copy,
-  onResetConfirm,
-  onViewCodexResetCredits,
   onToggleAutoPing,
   onRefreshProvider,
   onEditConnection,
@@ -47,10 +42,7 @@ export default function ConnectionQuotaCard({
   onShowQuota,
 }) {
   const isInactive = conn.isActive === false;
-  const isCodex = conn.provider === "codex";
-  const resetCreditCount = getCodexResetCreditCount(quota);
-  const isResettingLimit = resettingLimitId === conn.id;
-  const rowBusy = deletingId === conn.id || togglingId === conn.id || isResettingLimit;
+  const rowBusy = deletingId === conn.id || togglingId === conn.id;
   const rawQuotas = quota?.quotas || [];
   const visibleQuotas = filterQuotasByVisibility(conn.provider, rawQuotas, quotaVisibility);
   const hiddenQuotaRows = getHiddenQuotaRows(conn.provider, rawQuotas, quotaVisibility);
@@ -131,49 +123,6 @@ export default function ConnectionQuotaCard({
           </div>
 
           <div className="flex items-center gap-1 max-sm:gap-2 shrink-0">
-            {isCodex && (
-              <>
-                <Tooltip
-                  text={
-                    resetCreditCount > 0
-                      ? `Use one Codex reset credit. Available: ${resetCreditCount}`
-                      : "No Codex reset credits available"
-                  }
-                >
-                  <button
-                    type="button"
-                    onClick={() => onResetConfirm({ connection: conn, resetCreditCount })}
-                    disabled={resetCreditCount <= 0 || isLoading || rowBusy}
-                    aria-label={
-                      resetCreditCount > 0
-                        ? `Use one Codex reset credit. ${resetCreditCount} available.`
-                        : "No Codex reset credits available"
-                    }
-                    className={`flex h-8 min-w-10 items-center justify-center gap-1 rounded-md border px-2 font-mono text-[11px] font-medium tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mark-line disabled:cursor-not-allowed disabled:opacity-60 ${
-                      resetCreditCount > 0
-                        ? "border-line-strong text-ink hover:bg-bg"
-                        : "border-line text-faint"
-                    }`}
-                  >
-                    <span aria-hidden="true" className={`material-symbols-outlined text-[15px] ${isResettingLimit ? "animate-spin" : ""}`}>
-                      {isResettingLimit ? "progress_activity" : "restart_alt"}
-                    </span>
-                    <span>{resetCreditCount}</span>
-                  </button>
-                </Tooltip>
-                <Tooltip text="View Codex reset credit expiry">
-                  <button
-                    type="button"
-                    onClick={() => onViewCodexResetCredits(conn)}
-                    disabled={isLoading || rowBusy}
-                    aria-label="View Codex reset credit expiry"
-                    className={ICON_BUTTON}
-                  >
-                    <span aria-hidden="true" className="material-symbols-outlined text-[17px]">schedule</span>
-                  </button>
-                </Tooltip>
-              </>
-            )}
             {AUTO_PING_SETTINGS_KEYS[conn.provider] && conn.authType === "oauth" && (
               <Tooltip text={AUTO_PING_TOOLTIPS[conn.provider]}>
                 <button
@@ -280,9 +229,6 @@ export default function ConnectionQuotaCard({
             quotas={visibleQuotas}
             compact
             sortMode="default"
-            showSortLabel={
-              conn.provider === "codex" && quotaSortMode !== "default"
-            }
             onHideQuota={(quotaRow) => onHideQuota(conn.provider, quotaRow)}
           />
         ) : null}

@@ -55,7 +55,7 @@ describe("Usage batch persistence", () => {
     const base = Date.now();
     await Promise.all(Array.from({ length: 20 }, (_, index) => saveRequestUsage({
       timestamp: new Date(base + index).toISOString(),
-      provider: "codex",
+      provider: "claude",
       model: "gpt-test",
       connectionId: "account-a",
       endpoint: "/v1/responses",
@@ -86,7 +86,7 @@ describe("Usage batch persistence", () => {
 
   it("flushes the in-memory daily aggregate on shutdown drain", async () => {
     await saveRequestUsage({
-      timestamp: new Date().toISOString(), provider: "codex", model: "m", connectionId: "c",
+      timestamp: new Date().toISOString(), provider: "claude", model: "m", connectionId: "c",
       tokens: { prompt_tokens: 5, completion_tokens: 1 },
     });
     await flushUsageQueue();
@@ -102,7 +102,7 @@ describe("Usage batch persistence", () => {
   it("does not fold a rolled-back batch into the daily aggregate", async () => {
     mocks.db.transaction.mockImplementationOnce(() => { throw new Error("boom"); });
     const p = saveRequestUsage({
-      timestamp: new Date().toISOString(), provider: "codex", model: "m", connectionId: "c",
+      timestamp: new Date().toISOString(), provider: "claude", model: "m", connectionId: "c",
       tokens: { prompt_tokens: 5, completion_tokens: 1 },
     });
     await flushUsageQueue().catch(() => {});

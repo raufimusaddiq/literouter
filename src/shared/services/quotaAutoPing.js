@@ -2,7 +2,6 @@ import "open-sse/index.js";
 
 import { getSettings, getProviderConnections, updateProviderConnection } from "@/lib/localDb";
 import { getClaudeUsage } from "open-sse/services/usage/claude.js";
-import { getCodexUsage } from "open-sse/services/usage/codex.js";
 import { getExecutor } from "open-sse/executors/index.js";
 import { resolveConnectionProxyConfig } from "@/lib/network/connectionProxy";
 import { refreshAndUpdateCredentials } from "@/app/api/usage/[connectionId]/route.js";
@@ -15,10 +14,6 @@ const providerHandlers = {
   claude: {
     getUsage: (connection, proxyOptions) => getClaudeUsage(connection.accessToken, proxyOptions, { connectionId: connection.id }),
     sendPing: sendClaudePing,
-  },
-  codex: {
-    getUsage: (connection, proxyOptions) => getCodexUsage(connection.accessToken, proxyOptions),
-    sendPing: sendCodexPing,
   },
 };
 
@@ -123,14 +118,6 @@ async function sendClaudePing(connection, providerConfig, proxyOptions, deps) {
   return true;
 }
 
-function buildCodexPingInput(text) {
-  return [{
-    type: "message",
-    role: "user",
-    content: [{ type: "input_text", text }],
-  }];
-}
-
 async function drainResponseBody(response) {
   if (typeof response?.text === "function") {
     await response.text();
@@ -148,38 +135,6 @@ async function drainResponseBody(response) {
   } finally {
     reader.releaseLock?.();
   }
-}
-
-async function sendCodexPing(connection, providerConfig, proxyOptions, deps) {
-  const executor = deps.getExecutor("codex");
-  const { response } = await executor.execute({
-    model: providerConfig.pingModel,
-    stream: true,
-    credentials: {
-      accessToken: connection.accessToken,
-      connectionId: connection.id,
-      providerSpecificData: connection.providerSpecificData,
-    },
-    proxyOptions,
-    log: console,
-    body: {
-      model: providerConfig.pingModel,
-      input: buildCodexPingInput(providerConfig.pingText),
-      instructions: providerConfig.pingInstructions,
-      reasoning: providerConfig.pingReasoningEffort
-        ? { effort: providerConfig.pingReasoningEffort, summary: "auto" }
-        : undefined,
-      store: false,
-      stream: true,
-    },
-  });
-  if (!response.ok) {
-    try { await response.body?.cancel?.(); } catch {}
-    return false;
-  }
-
-  await drainResponseBody(response);
-  return true;
 }
 
 function shouldSkipAfterFailure(state, key, nowMs = Date.now()) {

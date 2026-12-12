@@ -37,7 +37,7 @@ describe("literouter setup pi", () => {
     expect(await ctx.run("--all")).toBe(0);
     expect(ctx.requests).toEqual([{ url: "https://ai.example.com/v1/models", auth: `Bearer ${KEY}` }]);
     expect(ctx.read().providers.literouter).toMatchObject({ baseUrl: "https://ai.example.com/v1", apiKey: KEY, api: "openai-completions" });
-    expect(ctx.read().providers.literouter.models.map((m) => m.id)).toEqual(["cx/gpt-5.5", "glm/glm-5"]);
+    expect(ctx.read().providers.literouter.models.map((m) => m.id)).toEqual(["cg/gpt-5.5", "glm/glm-5"]);
   });
 
   it("keeps other providers, unknown keys and a hand-set model name", async () => {

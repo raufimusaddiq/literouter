@@ -53,9 +53,9 @@ describe("apiKeys access columns: upgrade from the previous schema", () => {
   it("persists access through update, new keys default to unrestricted", async () => {
     writeLegacyDb(temp.dir);
     const { db } = await boot();
-    const updated = await db.updateApiKey("k1", { access: { restricted: true, allow: ["Main", "cx/gpt-5"] } });
-    expect(updated.access).toEqual({ restricted: true, allow: ["Main", "cx/gpt-5"] });
-    expect((await db.getApiKeyById("k1")).access).toEqual({ restricted: true, allow: ["Main", "cx/gpt-5"] });
+    const updated = await db.updateApiKey("k1", { access: { restricted: true, allow: ["Main", "cg/gpt-5"] } });
+    expect(updated.access).toEqual({ restricted: true, allow: ["Main", "cg/gpt-5"] });
+    expect((await db.getApiKeyById("k1")).access).toEqual({ restricted: true, allow: ["Main", "cg/gpt-5"] });
     await db.updateApiKey("k1", { isActive: false });
     expect((await db.getApiKeyById("k1")).access.restricted).toBe(true);
 

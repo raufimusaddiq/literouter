@@ -316,7 +316,7 @@ describe("claude agent install", () => {
     const is = install.isClaudeOAuthConnection;
     expect(is({ provider: "claude", authType: "oauth", accessToken: "sk-ant-oat01-x" })).toBe(true);
     expect(is({ provider: "claude", authType: "oauth", accessToken: "sk-ant-api01-x" })).toBe(false);
-    expect(is({ provider: "codex", authType: "oauth", accessToken: "sk-ant-oat01-x" })).toBe(false);
+    expect(is({ provider: "xai", authType: "oauth", accessToken: "sk-ant-oat01-x" })).toBe(false);
     expect(is({ provider: "claude", authType: "apikey", accessToken: "sk-ant-oat01-x" })).toBe(false);
   });
 

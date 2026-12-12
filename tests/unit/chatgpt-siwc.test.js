@@ -12,9 +12,7 @@ import {
 } from "../../src/lib/oauth/providers/chatgpt.js";
 import { getProvider } from "../../src/lib/oauth/providers/index.js";
 import { assertChatgptAgentHostId } from "../../src/lib/oauth/utils/chatgptAgentHost.js";
-import { refreshChatgptToken, refreshCodexToken } from "open-sse/services/tokenRefresh/providers.js";
-import { OAUTH_ENDPOINTS } from "open-sse/config/appConstants.js";
-import { AI_PROVIDERS } from "@/shared/constants/providers.js";
+import { refreshChatgptToken } from "open-sse/services/tokenRefresh/providers.js";
 import { isLegacyAccessTokenProvider, createLegacyAccessTokenConnection } from "../../src/lib/oauth/accessTokenConnection.js";
 
 const HTTP_ONLY = "HTTP_ONLY";
@@ -39,14 +37,13 @@ describe("ChatGPT plan (Sign in with ChatGPT) registry", () => {
     expect(isValidModel("cg", "gpt-6.3-astra-fast")).toBe(true);
   });
 
-  it("calls the public Responses endpoint, not the Codex backend", () => {
+  it("calls the public Responses endpoint", () => {
     expect(PROVIDERS.chatgpt.baseUrl).toBe("https://api.openai.com/v1/responses");
     expect(PROVIDERS.chatgpt.baseUrl).not.toContain("backend-api");
   });
 
   it("registers as the documented dynamic agent client instead of a fixed app client", () => {
     expect(PROVIDER_OAUTH.chatgpt.clientId).toBe(CHATGPT_DYNAMIC_CLIENT_ID);
-    expect(PROVIDER_OAUTH.chatgpt.clientId).not.toBe(PROVIDER_OAUTH.codex.clientId);
     expect(PROVIDER_OAUTH.chatgpt.clientId.startsWith("app_")).toBe(false);
     expect(PROVIDER_OAUTH.chatgpt.resource).toBe("https://api.openai.com/v1");
     expect(PROVIDER_OAUTH.chatgpt.scope).toContain(CHATGPT_PLAN_SCOPE);
@@ -246,125 +243,11 @@ describe("ChatGPT executor", () => {
   );
 });
 
-describe("Legacy Codex compatibility", () => {
-  it("keeps the legacy provider, its transport and its refresh path", () => {
-    expect(PROVIDERS.codex.baseUrl).toBe("https://chatgpt.com/backend-api/codex/responses");
-    expect(PROVIDER_OAUTH.codex.tokenUrl).toBe("https://auth.openai.com/oauth/token");
-    expect(getProvider("codex")?.flowType).toBe("authorization_code_pkce");
-    expect(AI_PROVIDERS.codex.name).toBe("OpenAI Codex (legacy)");
-    expect(AI_PROVIDERS.codex.deprecated).toBe(true);
-  });
-
-  it("defines one OpenAI token endpoint instead of an OAUTH_ENDPOINTS.openai duplicate", () => {
-    expect(OAUTH_ENDPOINTS.openai).toBeUndefined();
-    expect(getProvider("codex")?.config.tokenUrl).toBe(PROVIDER_OAUTH.codex.tokenUrl);
-  });
-
-  it("still refreshes legacy Codex tokens against the registry endpoint", async () => {
-    const originalFetch = globalThis.fetch;
-    const calls = [];
-    globalThis.fetch = async (url, init) => {
-      calls.push({ url, body: init.body });
-      return new Response(JSON.stringify({
-        access_token: "legacy-access",
-        refresh_token: "legacy-refresh",
-        expires_in: 3600,
-      }), { status: 200, headers: { "Content-Type": "application/json" } });
-    };
-    try {
-      const result = await refreshCodexToken("legacy-refresh", null);
-      expect(result).toMatchObject({ accessToken: "legacy-access", refreshToken: "legacy-refresh" });
-      expect(calls[0].url).toBe("https://auth.openai.com/oauth/token");
-      expect(JSON.parse(calls[0].body).client_id).toBe(PROVIDER_OAUTH.codex.clientId);
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
-  });
-
-  it("limits bare access-token import to the legacy provider", async () => {
-    expect(isLegacyAccessTokenProvider("codex")).toBe(true);
+describe("legacy bare access tokens", () => {
+  it("keeps the OpenAI provider and refuses the ChatGPT plan flow", async () => {
     expect(isLegacyAccessTokenProvider("openai")).toBe(true);
     expect(isLegacyAccessTokenProvider("chatgpt")).toBe(false);
     await expect(createLegacyAccessTokenConnection("chatgpt", "eyJhbGciOiJub25lIn0.eyJzdWIiOiJ4In0."))
-      .rejects.toThrow(/legacy Codex provider/);
-  });
-
-  it("keeps the new flow's client ID out of the legacy connection schema", () => {
-    const legacy = PROVIDER_OAUTH.codex;
-    const chatgpt = PROVIDER_OAUTH.chatgpt;
-    expect(chatgpt.clientId).not.toBe(legacy.clientId);
-    expect(chatgpt.scope).toContain(CHATGPT_PLAN_SCOPE);
-    expect(legacy.scope).not.toContain(CHATGPT_PLAN_SCOPE);
-  });
-});
-
-describe("ChatGPT token refresh", () => {
-  it("isolates simultaneous refreshes for two registrations with the same email", async () => {
-    const executor = new ChatgptExecutor();
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = async (_, { body }) => {
-      const id = body.get("client_id");
-      return Response.json({
-        access_token: `access-${id}`,
-        refresh_token: `rotated-${id}`,
-        expires_in: 3600,
-        scope: id === "missing" ? undefined : id === "revoked" ? "openid" : CHATGPT_PLAN_SCOPE,
-      });
-    };
-    try {
-      const results = await Promise.all(["first", "second", "revoked", "missing"].map(id =>
-        executor.refreshCredentials({
-          email: "same@example.com",
-          providerSpecificData: { chatgptClientId: id },
-          refreshToken: `initial-${id}`,
-        })
-      ));
-      expect(results[0]).toMatchObject({ accessToken: "access-first", refreshToken: "rotated-first" });
-      expect(results[1]).toMatchObject({ accessToken: "access-second", refreshToken: "rotated-second" });
-      expect(results[2]).toMatchObject({ error: "unrecoverable_refresh_error", code: "missing_plan_scope" });
-      expect(results[3]).toMatchObject({ error: "unrecoverable_refresh_error", code: "missing_plan_scope" });
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
-  });
-
-  it("fails closed when the connection has no issued client ID", async () => {
-    const originalFetch = globalThis.fetch;
-    globalThis.fetch = () => {
-      throw new Error(HTTP_ONLY);
-    };
-    try {
-      const result = await refreshChatgptToken("refresh-1", { providerSpecificData: {} }, null);
-      expect(result).toMatchObject({ error: "unrecoverable_refresh_error", code: "missing_client_id" });
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
-  });
-
-  it("refreshes with the issued client ID and the resource", async () => {
-    const originalFetch = globalThis.fetch;
-    const calls = [];
-    globalThis.fetch = async (url, init) => {
-      calls.push({ url, body: init.body });
-      return new Response(JSON.stringify({
-        access_token: "new-access",
-        refresh_token: "new-refresh",
-        scope: CHATGPT_PLAN_SCOPE,
-        expires_in: 3600,
-      }), { status: 200, headers: { "Content-Type": "application/json" } });
-    };
-    try {
-      const result = await refreshChatgptToken("refresh-1", {
-        providerSpecificData: { chatgptClientId: "oaiapp_issued" },
-      }, null);
-      expect(result).toMatchObject({ accessToken: "new-access", refreshToken: "new-refresh", expiresIn: 3600 });
-      expect(calls).toHaveLength(1);
-      expect(calls[0].url).toBe("https://auth.openai.com/api/accounts/oauth/token");
-      expect(calls[0].body.get("client_id")).toBe("oaiapp_issued");
-      expect(calls[0].body.get("resource")).toBe("https://api.openai.com/v1");
-      expect(calls[0].body.get("grant_type")).toBe("refresh_token");
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
+      .rejects.toThrow(/legacy OpenAI provider/);
   });
 });

@@ -8,7 +8,6 @@ import { isClaudeOAuthConnection } from "@/lib/claudeAgent/install.js";
 import { catalogListsModel, readClaudeCatalog } from "open-sse/services/claudeCatalog.js";
 import { getAntigravityQuotaCache } from "./antigravityQuota.js";
 import { extractClientApiKey } from "./keyAccess.js";
-import { recoverCodexRateLimitLocks } from "./codexQuotaRecovery.js";
 import * as log from "../utils/logger.js";
 
 const selectionState = globalThis.__liteRouterSelectionState ??= new Map();
@@ -64,11 +63,6 @@ function githubMonthlyResetMs(status, errorText, provider) {
 }
 
 export async function getProviderCredentials(provider, excludeConnectionIds = null, model = null, options = {}) {
-  const credentials = await selectProviderCredentials(provider, excludeConnectionIds, model, options);
-  const providerId = resolveProviderId(provider);
-  if (!credentials?.allRateLimited || providerId !== "codex") return credentials;
-
-  if (!await recoverCodexRateLimitLocks(providerId, model)) return credentials;
   return selectProviderCredentials(provider, excludeConnectionIds, model, options);
 }
 

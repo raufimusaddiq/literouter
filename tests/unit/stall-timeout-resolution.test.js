@@ -9,7 +9,7 @@ describe("resolveStallTimeoutMs", () => {
   });
   it("keeps the long budget for other models", () => {
     expect(resolveStallTimeoutMs("kenari", "deepseek-v4-pro")).toBe(STREAM_STALL_TIMEOUT_MS);
-    expect(resolveStallTimeoutMs("codex", "gpt-6.1-sol")).toBe(STREAM_STALL_TIMEOUT_MS);
+    expect(resolveStallTimeoutMs("kiro", "gpt-6.1-sol")).toBe(STREAM_STALL_TIMEOUT_MS);
     expect(resolveStallTimeoutMs("claude", undefined)).toBe(STREAM_STALL_TIMEOUT_MS);
   });
   it("short budget is shorter than the default", () => {

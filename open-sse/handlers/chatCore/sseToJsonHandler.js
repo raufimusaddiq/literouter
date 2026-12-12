@@ -105,9 +105,9 @@ export function parseSSEToOpenAIResponse(rawSSE, fallbackModel) {
 
 export async function handleForcedSSEToJson({ providerResponse, sourceFormat, targetFormat, provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, customToolNames, toolNameMap, trackDone, reqTag, log, signal }) {
   const contentType = providerResponse.headers.get("content-type") || "";
-  const isCodexResponsesApi = isResponsesProvider(provider) || targetFormat === FORMATS.OPENAI_RESPONSES;
+  const isResponsesApi = isResponsesProvider(provider) || targetFormat === FORMATS.OPENAI_RESPONSES;
   const isSSE = contentType.includes("text/event-stream") || (contentType === "" && isResponsesProvider(provider));
-  const isResponsesJson = isCodexResponsesApi && contentType.includes("application/json");
+  const isResponsesJson = isResponsesApi && contentType.includes("application/json");
   if (!isSSE && !isResponsesJson) return null;
 
   trackDone();
@@ -118,18 +118,11 @@ export async function handleForcedSSEToJson({ providerResponse, sourceFormat, ta
     providerRequest: finalBody || translatedBody || null
   };
 
-  if (isCodexResponsesApi) {
+  if (isResponsesApi) {
     try {
       const jsonResponse = isResponsesJson
         ? JSON.parse((await readBodyBounded(providerResponse, { signal })).replace(/\s*data:\s*\[DONE\]\s*$/, "").trim())
         : await convertResponsesStreamToJson(providerResponse.body, { signal });
-      if (body._compact === true && (
-        jsonResponse?.object !== "response.compaction"
-        || !Array.isArray(jsonResponse.output)
-        || !jsonResponse.output.some((item) => item?.type === "compaction" && typeof item.encrypted_content === "string" && item.encrypted_content.length > 0)
-      )) {
-        return createErrorResult(HTTP_STATUS.BAD_GATEWAY, "Invalid Codex compact response");
-      }
       const noOutput = !Array.isArray(jsonResponse?.output) || jsonResponse.output.length === 0;
       if (jsonResponse?.status === "failed" || (jsonResponse?.status === "in_progress" && noOutput)) {
         const upstreamError = jsonResponse.error;

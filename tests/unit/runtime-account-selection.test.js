@@ -82,11 +82,11 @@ describe("runtime account selection", () => {
     mocks.getProviderConnections.mockImplementation(({ provider }) => Promise.resolve(accounts(provider)));
 
     const selected = await Promise.all(
-      Array.from({ length: 20 }, () => getProviderCredentials("codex"))
+      Array.from({ length: 20 }, () => getProviderCredentials("openai"))
     );
 
     expect(selected.map((item) => item.connectionId)).toEqual(
-      Array.from({ length: 20 }, (_, index) => index % 2 === 0 ? "codex-1" : "codex-2")
+      Array.from({ length: 20 }, (_, index) => index % 2 === 0 ? "openai-1" : "openai-2")
     );
     expect(mocks.updateProviderConnection).not.toHaveBeenCalled();
   });

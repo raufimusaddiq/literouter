@@ -8,7 +8,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const snapPath = join(here, "alias-baseline.json");
 
 const ALIAS_TOKENS = [
-  "cc","cx","gc","qw","if","ag","gh","kr","cu","kc","kmc","cl","oc","ocg","qd","qoder",
+  "cc","gc","qw","if","ag","gh","kr","cu","kc","kmc","cl","oc","ocg","qd","qoder",
   "el","openai","vercel","vercel-ai-gateway","anthropic","gemini","openrouter","glm","kimi",
   "minimax","minimax-cn","hf","huggingface","ds","deepseek","cmc","commandcode","groq","xai",
   "mistral","pplx","perplexity","together","fireworks","cerebras","cohere","nvidia","nebius",

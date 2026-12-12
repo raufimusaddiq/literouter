@@ -46,7 +46,7 @@ beforeEach(() => {
   key("combo", { restricted: true, allow: ["main"] });
   key("b", { restricted: true, allow: ["openai/MODEL-B"] });
   key("empty", { restricted: true, allow: [] });
-  key("cx", { restricted: true, allow: ["cx/gpt-5"] });
+  key("cc", { restricted: true, allow: ["cc/claude-sonnet-4"] });
   key("node", { restricted: true, allow: ["mock/glm-4"] });
   key("tavily", { restricted: true, allow: ["tavily", "Main"] });
 });
@@ -101,10 +101,10 @@ describe("resolution cannot be used to bypass", () => {
     expect(await status("sk-b", "bee")).toBe(200);
   });
   it("provider alias and full provider id are one target", async () => {
-    expect(await status("sk-cx", "cx/gpt-5")).toBe(200);
-    expect(await status("sk-cx", "codex/gpt-5")).toBe(200);
-    expect(await status("sk-cx", "cx/gpt-5-mini")).toBe(403);
-    expect(await status("sk-cx", "openai/gpt-5")).toBe(403);
+    expect(await status("sk-cc", "cc/claude-sonnet-4")).toBe(200);
+    expect(await status("sk-cc", "claude/claude-sonnet-4")).toBe(200);
+    expect(await status("sk-cc", "cc/claude-sonnet-5")).toBe(403);
+    expect(await status("sk-cc", "openai/claude-sonnet-4")).toBe(403);
   });
   it("custom-node prefix and node id are one target", async () => {
     expect(await status("sk-node", "mock/glm-4")).toBe(200);
@@ -134,7 +134,7 @@ describe("case-insensitivity", () => {
 
 describe("empty list blocks everything", () => {
   it("denies combos, models, aliases, search providers and filters /v1/models to nothing", async () => {
-    for (const m of ["Main", "other", "openai/model-a", "fast", "cx/gpt-5"]) expect(await status("sk-empty", m)).toBe(403);
+    for (const m of ["Main", "other", "openai/model-a", "fast", "cg/gpt-5"]) expect(await status("sk-empty", m)).toBe(403);
     const ctx = await ctxFor("sk-empty");
     expect((await engine.enforceKeyAccessProvider(ctx, "tavily", null)).status).toBe(403);
     expect((await engine.enforceKeyAccessResolved(ctx, "openai/model-a", "openai", "model-a")).status).toBe(403);
@@ -176,7 +176,7 @@ describe("/v1/models filtering", () => {
     { id: "other", object: "model", owned_by: "combo" },
     { id: "openai/model-a", object: "model", owned_by: "openai" },
     { id: "openai/model-b", object: "model", owned_by: "openai" },
-    { id: "cx/gpt-5", object: "model", owned_by: "cx" },
+    { id: "cc/claude-sonnet-4", object: "model", owned_by: "cc" },
     { id: "mock/glm-4", object: "model", owned_by: "mock" },
     { id: "tavily/search", object: "model", kind: "webSearch", owned_by: "tavily" },
     { id: "exa/search", object: "model", kind: "webSearch", owned_by: "exa" },
@@ -185,7 +185,7 @@ describe("/v1/models filtering", () => {
   it("lists only the allowed combos and models for each key", async () => {
     expect(await ids("sk-combo")).toEqual(["Main"]);
     expect(await ids("sk-b")).toEqual(["openai/model-b"]);
-    expect(await ids("sk-cx")).toEqual(["cx/gpt-5"]);
+    expect(await ids("sk-cc")).toEqual(["cc/claude-sonnet-4"]);
     expect(await ids("sk-node")).toEqual(["mock/glm-4"]);
     expect(await ids("sk-tavily")).toEqual(["Main", "tavily/search"]);
     expect(await ids("sk-empty")).toEqual([]);
@@ -220,7 +220,7 @@ describe("helpers: storage + validation", () => {
   });
   it("input validation rejects rather than repairs", () => {
     const v = helpers.validateKeyAccessInput;
-    expect(v({ restricted: true, allow: [" Main ", "main", "cx/gpt-5"] })).toEqual({ ok: true, value: { restricted: true, allow: ["Main", "cx/gpt-5"] } });
+    expect(v({ restricted: true, allow: [" Main ", "main", "cg/gpt-5"] })).toEqual({ ok: true, value: { restricted: true, allow: ["Main", "cg/gpt-5"] } });
     expect(v({ restricted: false })).toEqual({ ok: true, value: { restricted: false, allow: [] } });
     expect(v(null).ok).toBe(false);
     expect(v([]).ok).toBe(false);

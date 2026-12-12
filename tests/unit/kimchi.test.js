@@ -111,16 +111,5 @@ describe("kimchi OAuth dedup", () => {
     assert.equal(findExistingOAuth([ws1], ws2), undefined);
   });
 
-  it("codex dedupes on workspace ID only", () => {
-    const ws1 = { authType: "oauth", provider: "codex", email: "a@b.com", providerSpecificData: { chatgptAccountId: "ws1" } };
-    const ws1dup = { ...ws1, providerSpecificData: { chatgptAccountId: "ws1" } };
-    const ws2 = { ...ws1, providerSpecificData: { chatgptAccountId: "ws2" } };
-    assert.equal(findExistingOAuth([ws1], ws1dup), ws1);
-    assert.equal(findExistingOAuth([ws1], ws2), undefined);
-  });
 
-  it("codex without a workspace ID never matches, even on the same email", () => {
-    const noWs = { authType: "oauth", provider: "codex", email: "a@b.com", providerSpecificData: {} };
-    assert.equal(findExistingOAuth([noWs], { ...noWs }), undefined);
-  });
 });

@@ -7,7 +7,6 @@ import {
 import {
   TOKEN_EXPIRY_BUFFER_MS as BUFFER_MS,
   refreshGoogleToken as _refreshGoogleToken,
-  refreshCodexToken as _refreshCodexToken,
   refreshCopilotToken as _refreshCopilotToken,
   getRefreshLeadMs as _getRefreshLeadMs
 } from "open-sse/services/tokenRefresh.js";
@@ -21,9 +20,6 @@ export const TOKEN_EXPIRY_BUFFER_MS = BUFFER_MS;
 
 export const refreshGoogleToken = (refreshToken, clientId, clientSecret) =>
   _refreshGoogleToken(refreshToken, clientId, clientSecret, log);
-
-export const refreshCodexToken = (refreshToken) =>
-  _refreshCodexToken(refreshToken, log);
 
 export const refreshCopilotToken = (githubAccessToken) =>
   _refreshCopilotToken(githubAccessToken, log);

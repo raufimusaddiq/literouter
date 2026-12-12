@@ -20,19 +20,19 @@ describe("capacity adapter empty pools", () => {
   });
 
   it("a disabled pool contributes nothing even with models set", () => {
-    const settings = settingsWith({ enabled: false, models: ["cx/gpt-6-sol"] });
+    const settings = settingsWith({ enabled: false, models: ["cg/gpt-6-sol"] });
     expect(getCapacityAdapterModels(settings)).toEqual([]);
     expect(getCapacityAdapterStrategy("vision", settings)).toBe("fallback");
   });
 
   it("keeps a populated enabled pool intact", () => {
-    const settings = settingsWith({ enabled: true, models: ["cx/gpt-6-luna"] });
-    expect(getCapacityAdapterModels(settings)).toEqual(["cx/gpt-6-luna"]);
+    const settings = settingsWith({ enabled: true, models: ["cg/gpt-6-luna"] });
+    expect(getCapacityAdapterModels(settings)).toEqual(["cg/gpt-6-luna"]);
     expect(getCapacityAdapterStrategy("vision", settings)).toBe("fallback");
   });
 
   it("uses round-robin only when enabled and requested", () => {
-    const rr = settingsWith({ enabled: true, roundRobin: true, models: ["cx/gpt-6-luna"] });
+    const rr = settingsWith({ enabled: true, roundRobin: true, models: ["cg/gpt-6-luna"] });
     expect(getCapacityAdapterStrategy("vision", rr)).toBe("round-robin");
   });
 
@@ -44,6 +44,6 @@ describe("capacity adapter empty pools", () => {
 
   it("removing by value drops the model from the pool", () => {
     const remove = (models, value) => models.filter((m) => m !== value);
-    expect(remove(["cx/gpt-6-luna", "cx/gpt-6-sol"], "cx/gpt-6-luna")).toEqual(["cx/gpt-6-sol"]);
+    expect(remove(["cg/gpt-6-luna", "cg/gpt-6-sol"], "cg/gpt-6-luna")).toEqual(["cg/gpt-6-sol"]);
   });
 });

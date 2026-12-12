@@ -13,11 +13,6 @@ import { getAuthorizationAttempt } from "@/lib/oauth/authorizationAttempts";
 import { parseGitLabBaseUrl } from "@/shared/utils/gitlabBaseUrl";
 import { readDesktopPassToken } from "open-sse/shared/mimoAccount.js";
 import {
-  startCodexProxy,
-  stopCodexProxy,
-  registerCodexSession,
-  getCodexSessionStatus,
-  clearCodexSession,
   startChatgptProxy,
   stopChatgptProxy,
   registerChatgptSession,
@@ -151,8 +146,8 @@ export async function GET(request, { params }) {
         const result = await startXiaomiMimoProxy();
         return json(result);
       }
-      if (!["codex", "chatgpt", "xai"].includes(provider)) {
-        return json({ error: "Proxy only supported for codex/chatgpt/xai/zed" }, { status: 400 });
+      if (!["chatgpt", "xai"].includes(provider)) {
+        return json({ error: "Proxy only supported for chatgpt/xai/zed/xiaomi-mimo" }, { status: 400 });
       }
       const state = searchParams.get("state");
       const appPort = searchParams.get("app_port");
@@ -177,14 +172,10 @@ export async function GET(request, { params }) {
       }
       const codeVerifier = searchParams.get("code_verifier");
       const redirectUri = searchParams.get("redirect_uri");
-      const result = provider === "xai"
-        ? await startXaiProxy(Number(appPort))
-        : await startCodexProxy(Number(appPort));
+      const result = await startXaiProxy(Number(appPort));
       let serverSide = false;
       if (result.success && state && codeVerifier && redirectUri) {
-        serverSide = provider === "xai"
-          ? registerXaiSession({ state, codeVerifier, redirectUri })
-          : registerCodexSession({ state, codeVerifier, redirectUri });
+        serverSide = registerXaiSession({ state, codeVerifier, redirectUri });
       }
       return json({ ...result, serverSide });
     }
@@ -197,10 +188,9 @@ export async function GET(request, { params }) {
       let session;
       if (provider === "zed") session = getZedSessionStatus(state);
       else if (provider === "xai") session = getXaiSessionStatus(state);
-      else if (provider === "codex") session = getCodexSessionStatus(state);
       else if (provider === "chatgpt") session = getChatgptSessionStatus(state);
       else if (provider === "xiaomi-mimo") session = getXiaomiMimoSessionStatus(state);
-      else return json({ error: "Poll only supported for codex/chatgpt/xai/zed/xiaomi-mimo" }, { status: 400 });
+      else return json({ error: "Poll only supported for chatgpt/xai/zed/xiaomi-mimo" }, { status: 400 });
       if (!session) return json({ status: "unknown" });
       if (session.status === "done" || session.status === "error") {
         const payload = { ...session };
@@ -213,8 +203,7 @@ export async function GET(request, { params }) {
         }
         if (provider === "zed") clearZedSession(state);
         else if (provider === "xai") clearXaiSession(state);
-        else if (provider === "chatgpt") clearChatgptSession(state);
-        else clearCodexSession(state);
+        else clearChatgptSession(state);
         return json(payload);
       }
       return json({ status: session.status });
@@ -223,10 +212,9 @@ export async function GET(request, { params }) {
     if (action === "stop-proxy") {
       if (provider === "zed") stopZedProxy();
       else if (provider === "xai") stopXaiProxy();
-      else if (provider === "codex") stopCodexProxy();
       else if (provider === "chatgpt") stopChatgptProxy();
       else if (provider === "xiaomi-mimo") stopXiaomiMimoProxy();
-      else return json({ error: "Proxy only supported for codex/chatgpt/xai/zed/xiaomi-mimo" }, { status: 400 });
+      else return json({ error: "Proxy only supported for chatgpt/xai/zed/xiaomi-mimo" }, { status: 400 });
       return json({ success: true });
     }
 
@@ -360,7 +348,7 @@ export async function POST(request, { params }) {
 
       if (code && code.startsWith("eyJ") && code.includes(".")) {
         if (!isLegacyAccessTokenProvider(provider)) {
-          return json({ error: "Bare access tokens are only supported for the legacy Codex provider" }, { status: 400 });
+          return json({ error: "Bare access tokens are only supported for the legacy OpenAI provider" }, { status: 400 });
         }
         const connection = await createLegacyAccessTokenConnection(provider, code);
         return json({

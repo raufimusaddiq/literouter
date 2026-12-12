@@ -22,13 +22,13 @@ describe("OpenCode model entries from /v1/models caps", () => {
 describe("literouter setup opencode", () => {
   it("adds an openai-compatible provider on <server>/v1 and defaults to the first model", async () => {
     const ctx = makeSetup("opencode", OPENCODE_FILE);
-    expect(await ctx.run("--models", "glm/glm-5,cx/gpt-5.5")).toBe(0);
+    expect(await ctx.run("--models", "glm/glm-5,cg/gpt-5.5")).toBe(0);
     const config = ctx.read();
     expect(config.provider.literouter).toMatchObject({
       npm: "@ai-sdk/openai-compatible",
       options: { baseURL: "https://ai.example.com/v1", apiKey: KEY },
     });
-    expect(Object.keys(config.provider.literouter.models)).toEqual(["glm/glm-5", "cx/gpt-5.5"]);
+    expect(Object.keys(config.provider.literouter.models)).toEqual(["glm/glm-5", "cg/gpt-5.5"]);
     expect(config.model).toBe("literouter/glm/glm-5");
   });
 
@@ -39,16 +39,16 @@ describe("literouter setup opencode", () => {
         theme: "tokyonight",
         provider: {
           anthropic: { options: { apiKey: "{env:ANTHROPIC_API_KEY}" } },
-          literouter: { models: { "cx/gpt-5.5": { variants: { fast: { reasoningEffort: "low" } }, modalities: { input: ["text"], output: ["text"] } } } },
+          literouter: { models: { "cg/gpt-5.5": { variants: { fast: { reasoningEffort: "low" } }, modalities: { input: ["text"], output: ["text"] } } } },
         },
       },
     });
-    expect(await ctx.run("--models", "cx/gpt-5.5")).toBe(0);
+    expect(await ctx.run("--models", "cg/gpt-5.5")).toBe(0);
     const config = ctx.read();
     expect(config.model).toBe("anthropic/claude-sonnet");
     expect(config.theme).toBe("tokyonight");
     expect(config.provider.anthropic).toEqual({ options: { apiKey: "{env:ANTHROPIC_API_KEY}" } });
-    expect(config.provider.literouter.models["cx/gpt-5.5"]).toMatchObject({
+    expect(config.provider.literouter.models["cg/gpt-5.5"]).toMatchObject({
       variants: { fast: { reasoningEffort: "low" } },
       modalities: { input: ["text"], output: ["text"] },
     });
@@ -56,8 +56,8 @@ describe("literouter setup opencode", () => {
 
   it("treats a non-string root model as unset", async () => {
     const ctx = makeSetup("opencode", OPENCODE_FILE, { existing: { model: 42 } });
-    expect(await ctx.run("--models", "cx/gpt-5.5")).toBe(0);
-    expect(ctx.read().model).toBe("literouter/cx/gpt-5.5");
+    expect(await ctx.run("--models", "cg/gpt-5.5")).toBe(0);
+    expect(ctx.read().model).toBe("literouter/cg/gpt-5.5");
   });
 
   it("honours XDG_CONFIG_HOME", async () => {

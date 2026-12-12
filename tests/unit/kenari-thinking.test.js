@@ -98,10 +98,10 @@ describe("getThinkingLevels for kenari", () => {
   });
 
   it("leaves other providers untouched", () => {
-    const codex = getThinkingLevels("codex", "gpt-5.6-sol");
+    const openai = getThinkingLevels("openai", "gpt-5.6-sol");
     const opencode = getThinkingLevels("opencode", "muse-spark-1.3-contributor-free");
     install({ "muse-ember-1-0": MUSE, "gpt-5.6-sol": MUSE });
-    expect(getThinkingLevels("codex", "gpt-5.6-sol")).toEqual(codex);
+    expect(getThinkingLevels("openai", "gpt-5.6-sol")).toEqual(openai);
     expect(getThinkingLevels("opencode", "muse-spark-1.3-contributor-free")).toEqual(opencode);
     expect(getThinkingLevels("opencode", "muse-ember-1-0")).toBeNull();
   });

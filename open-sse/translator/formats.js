@@ -6,7 +6,6 @@ export const FORMATS = {
   GEMINI: "gemini",
   GEMINI_CLI: "gemini-cli",
   VERTEX: "vertex",
-  CODEX: "codex",
   ANTIGRAVITY: "antigravity",
   KIRO: "kiro",
   CURSOR: "cursor",

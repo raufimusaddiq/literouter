@@ -1,6 +1,6 @@
 import http from "http";
 import { URL } from "url";
-import { CODEX_CONFIG, CHATGPT_CONFIG, ZED_HOSTED_CONFIG } from "../constants/oauth.js";
+import { CHATGPT_CONFIG, ZED_HOSTED_CONFIG } from "../constants/oauth.js";
 import { decryptCallback } from "../providers/xiaomi-mimo.js";
 import { createProviderConnection } from "@/models";
 
@@ -117,7 +117,7 @@ function escapeHtml(str) {
     .replace(/'/g, "&#39;");
 }
 
-function renderCodexResultPage(success, message) {
+function renderOAuthResultPage(success, message) {
   const color = success ? "#22c55e" : "#ef4444";
   const icon = success ? "&#10003;" : "&#10007;";
   const title = success ? "Authentication Successful" : "Authentication Failed";
@@ -230,12 +230,12 @@ export function createFixedPortProxy({ provider, port, timeoutMs, exchange }) {
             session.email = connection.email;
 
             res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-            res.end(renderCodexResultPage(true, "You can close this window."));
+            res.end(renderOAuthResultPage(true, "You can close this window."));
           } catch (err) {
             session.status = "error";
             session.error = err.message;
             res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-            res.end(renderCodexResultPage(false, err.message));
+            res.end(renderOAuthResultPage(false, err.message));
           } finally {
             stop();
           }
@@ -295,13 +295,6 @@ async function exchangeProviderCode(provider, { code, state, session, clientId }
   return exchangeTokens(provider, code, session.redirectUri, session.codeVerifier, state, meta);
 }
 
-const codexProxy = createFixedPortProxy({
-  provider: "codex",
-  port: CODEX_CONFIG.fixedPort,
-  timeoutMs: 300000,
-  exchange: (ctx) => exchangeProviderCode("codex", ctx),
-});
-
 const chatgptProxy = createFixedPortProxy({
   provider: "chatgpt",
   port: CHATGPT_CONFIG.fixedPort,
@@ -315,26 +308,6 @@ const xaiProxy = createFixedPortProxy({
   timeoutMs: 300000,
   exchange: (ctx) => exchangeProviderCode("xai", ctx),
 });
-
-export function registerCodexSession(session) {
-  return codexProxy.registerSession(session);
-}
-
-export function getCodexSessionStatus(state) {
-  return codexProxy.getSession(state);
-}
-
-export function clearCodexSession(state) {
-  codexProxy.clearSession(state);
-}
-
-export function startCodexProxy(appPort) {
-  return codexProxy.start(appPort);
-}
-
-export function stopCodexProxy() {
-  codexProxy.stop();
-}
 
 export function registerChatgptSession(session) {
   return chatgptProxy.registerSession(session);
@@ -425,12 +398,12 @@ export function startZedProxy(preferredPort = 0) {
       const session = zedSession;
       if (!session) {
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-        res.end(renderCodexResultPage(false, "No active Zed login session"));
+        res.end(renderOAuthResultPage(false, "No active Zed login session"));
         return;
       }
       if (!isLoopbackOrigin(req.headers.origin)) {
         res.writeHead(403, { "Content-Type": "text/html; charset=utf-8" });
-        res.end(renderCodexResultPage(false, "Cross-origin callback rejected"));
+        res.end(renderOAuthResultPage(false, "Cross-origin callback rejected"));
         return;
       }
       const qp = url.searchParams;
@@ -440,7 +413,7 @@ export function startZedProxy(preferredPort = 0) {
       if (!hasZedParams) {
         console.log(`[Zed proxy] ignoring non-callback ${req.method} ${url.pathname} (session kept, server kept)`);
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-        res.end(renderCodexResultPage(false, "Waiting for Zed sign-in — this request carried no login data."));
+        res.end(renderOAuthResultPage(false, "Waiting for Zed sign-in — this request carried no login data."));
         return;
       }
       const rawCallback = url.search ? `${url.pathname}?${url.searchParams.toString()}` : url.pathname;
@@ -464,13 +437,13 @@ export function startZedProxy(preferredPort = 0) {
         session.connectionId = connection.id;
         session.email = connection.email;
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-        res.end(renderCodexResultPage(true, "You can close this window."));
+        res.end(renderOAuthResultPage(true, "You can close this window."));
         stopZedProxy();
       } catch (err) {
         session.status = "error";
         session.error = err.message;
         res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-        res.end(renderCodexResultPage(false, err.message));
+        res.end(renderOAuthResultPage(false, err.message));
       }
     });
     const tryPort = Number(preferredPort) || 0;

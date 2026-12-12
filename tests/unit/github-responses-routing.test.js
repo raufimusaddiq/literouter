@@ -31,7 +31,7 @@ describe("GithubExecutor.supportsResponsesEndpoint", () => {
 describe("GithubExecutor.execute cached-route guard (#1062)", () => {
   it("does NOT use /responses for a Gemini model even if it was wrongly cached as codex", async () => {
     const exec = new GithubExecutor();
-    exec.knownCodexModels.add("gemini-3.1-pro-preview");
+    exec.knownResponsesModels.add("gemini-3.1-pro-preview");
 
     const respSpy = vi
       .spyOn(exec, "executeWithResponsesEndpoint")

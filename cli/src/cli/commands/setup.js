@@ -15,7 +15,6 @@ const {
 const TOOLS = {
   pi: () => require("../setup/pi"),
   "claude-code": () => require("../setup/claudeCode"),
-  codex: () => require("../setup/codex"),
   opencode: () => require("../setup/opencode"),
 };
 

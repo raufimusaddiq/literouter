@@ -15,7 +15,7 @@ const { translateNonStreamingResponse } = await import("../../open-sse/handlers/
 function context(raw, sourceFormat, targetFormat) {
   return {
     providerResponse: new Response(raw, { headers: { "content-type": "text/event-stream" } }),
-    provider: targetFormat === FORMATS.OPENAI_RESPONSES ? "codex" : "op-test-chat",
+    provider: targetFormat === FORMATS.OPENAI_RESPONSES ? "chatgpt" : "op-test-chat",
     model: "test-model",
     sourceFormat,
     targetFormat,

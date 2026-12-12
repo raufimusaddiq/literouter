@@ -19,7 +19,7 @@ const EXEC_TOOL = {
 
 describe("Codex Responses Lite custom tools → OpenAI Chat", () => {
   it("promotes additional_tools custom declarations into Chat tools", () => {
-    const out = openaiResponsesToOpenAIRequest("cx/gpt-5.6-sol", {
+    const out = openaiResponsesToOpenAIRequest("cg/gpt-5.6-sol", {
       input: [
         { type: "additional_tools", role: "developer", tools: [EXEC_TOOL] },
         { type: "message", role: "user", content: [{ type: "input_text", text: "Run pwd" }] },
@@ -45,7 +45,7 @@ describe("Codex Responses Lite custom tools → OpenAI Chat", () => {
 
   it("translates custom tool call/output history into Chat assistant/tool messages", () => {
     const program = "const result = await tools.shell({command: 'pwd'});\nreturn result;";
-    const out = openaiResponsesToOpenAIRequest("cx/gpt-5.6-sol", {
+    const out = openaiResponsesToOpenAIRequest("cg/gpt-5.6-sol", {
       input: [
         { type: "additional_tools", role: "developer", tools: [EXEC_TOOL] },
         { type: "custom_tool_call", call_id: "call_exec_1", name: "exec", input: program },
@@ -69,7 +69,7 @@ describe("Codex Responses Lite custom tools → OpenAI Chat", () => {
   });
 
   it("merges additional_tools with normal top-level function tools", () => {
-    const out = openaiResponsesToOpenAIRequest("cx/gpt-5.6-sol", {
+    const out = openaiResponsesToOpenAIRequest("cg/gpt-5.6-sol", {
       input: [{ type: "additional_tools", role: "developer", tools: [EXEC_TOOL] }],
       tools: [{ type: "function", name: "search", parameters: { type: "object", properties: {} } }],
     }, true, null);

@@ -59,7 +59,7 @@ describe("ChatGPT authorization attempts", () => {
   it("keeps an attempt server-side and consumes it once for the same provider", () => {
     const created = createAuthorizationAttempt(attemptInput());
     expect(created).toMatchObject({ provider: "chatgpt", state: "state-1", redirectUri: REDIRECT });
-    expect(getAuthorizationAttempt("codex", "state-1")).toBeNull();
+    expect(getAuthorizationAttempt("xai", "state-1")).toBeNull();
     expect(getAuthorizationAttempt("chatgpt", "state-1")?.codeVerifier).toBe("verifier-1");
     expect(consumeAuthorizationAttempt("chatgpt", "state-1")?.nonce).toBe("nonce-1");
     expect(consumeAuthorizationAttempt("chatgpt", "state-1")).toBeNull();

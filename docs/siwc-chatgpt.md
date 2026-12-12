@@ -2,8 +2,8 @@
 
 LiteRouter can serve Responses API inference from a user's ChatGPT plan through
 OpenAI's official [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source)
-flow for open-source and locally hosted apps. This is a separate provider
-(`chatgpt`, alias `cg`) from the legacy `codex` provider.
+flow for open-source and locally hosted apps. This is the only
+OpenAI plan provider (`chatgpt`, alias `cg`).
 
 ## What it uses
 
@@ -91,22 +91,6 @@ that sets `service_tier: "fast"` on the Standard model is also sent as
   multi-replica deployment must route the callback to the replica that started
   the sign-in.
 - The ChatGPT backend (`chatgpt.com/backend-api`) is never used by this provider.
-
-## Legacy Codex sign-in
-
-The `codex` provider is retained for connections created before this provider
-existed. It keeps its own client ID, Codex transport, refresh tokens, bulk
-import, quota panels and auto-ping; none of that is migrated or deleted.
-
-Differences that matter when choosing a flow:
-
-| | `codex` (legacy) | `chatgpt` (new) |
-| --- | --- | --- |
-| OAuth registration | Fixed public app client | Dynamic user-defined agent |
-| Inference endpoint | `chatgpt.com/backend-api/codex/responses` | `api.openai.com/v1/responses` |
-| Extra client ID | Not needed | Issued per account, stored on the connection |
-| Bare access-token import | Supported | Refused |
-| Fast mode | `service_tier` passthrough | `gpt-6.3-astra-fast` model |
 
 ## Verifying a deployment
 

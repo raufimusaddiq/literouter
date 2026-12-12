@@ -52,7 +52,7 @@ describe("proxy connection persistence", () => {
   });
 
   it("refuses to write into a connection for another provider", async () => {
-    models.getProviderConnectionById.mockResolvedValue({ id: "conn-1", provider: "codex" });
+    models.getProviderConnectionById.mockResolvedValue({ id: "conn-1", provider: "xai" });
     await expect(persistProxyConnection({
       provider: "chatgpt",
       reconnectConnectionId: "conn-1",

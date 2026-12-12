@@ -11,31 +11,31 @@ beforeEach(() => {
 
 describe("resolveSessionId", () => {
   it("stickiness: same body+connectionId+scope -> same id", () => {
-    const opts = { body: bodyWithAssistant, connectionId: "conn1", scope: "codex" };
+    const opts = { body: bodyWithAssistant, connectionId: "conn1", scope: "chatgpt" };
     expect(resolveSessionId(opts)).toBe(resolveSessionId(opts));
   });
 
   it("different connectionId -> different id", () => {
-    const a = resolveSessionId({ body: bodyWithAssistant, connectionId: "connA", scope: "codex" });
-    const b = resolveSessionId({ body: bodyWithAssistant, connectionId: "connB", scope: "codex" });
+    const a = resolveSessionId({ body: bodyWithAssistant, connectionId: "connA", scope: "chatgpt" });
+    const b = resolveSessionId({ body: bodyWithAssistant, connectionId: "connB", scope: "chatgpt" });
     expect(a).not.toBe(b);
   });
 
   it("different scope -> different id", () => {
-    const a = resolveSessionId({ body: bodyWithAssistant, connectionId: "conn1", scope: "codex" });
+    const a = resolveSessionId({ body: bodyWithAssistant, connectionId: "conn1", scope: "chatgpt" });
     const b = resolveSessionId({ body: bodyWithAssistant, connectionId: "conn1", scope: "kiro" });
     expect(a).not.toBe(b);
   });
 
   it("first user message anchor when assistant text below cap", () => {
-    const opts = { body: bodyWithUserOnly, connectionId: "conn1", scope: "codex" };
+    const opts = { body: bodyWithUserOnly, connectionId: "conn1", scope: "chatgpt" };
     expect(resolveSessionId(opts)).toBe(resolveSessionId(opts));
   });
 
   it("assistant anchor wins once assistant text reaches cap", () => {
     const shortAssistant = { messages: [{ role: "user", content: "same user" }, { role: "assistant", content: "y".repeat(80) }] };
-    const a = resolveSessionId({ body: shortAssistant, connectionId: "conn1", scope: "codex" });
-    const b = resolveSessionId({ body: shortAssistant, connectionId: "conn1", scope: "codex" });
+    const a = resolveSessionId({ body: shortAssistant, connectionId: "conn1", scope: "chatgpt" });
+    const b = resolveSessionId({ body: shortAssistant, connectionId: "conn1", scope: "chatgpt" });
     expect(a).toBe(b);
   });
 
@@ -63,7 +63,7 @@ describe("resolveSessionId", () => {
       body: bodyWithAssistant,
       connectionId: "conn1",
       workspaceId: "ws1",
-      scope: "codex",
+      scope: "chatgpt",
     });
     expect(got).toBe("client-sess-123");
   });
@@ -143,7 +143,7 @@ describe("resolveSessionId", () => {
         messages: [{ role: "user", content: "non-Kiro provider" }],
       },
       connectionId: "conn1",
-      scope: "codex",
+      scope: "chatgpt",
     });
 
     expect(got).toBe("user-123");
@@ -154,7 +154,7 @@ describe("resolveSessionId", () => {
       headers: { "x-client-request-id": "req-1" },
       body: bodyWithAssistant,
       connectionId: "conn1",
-      scope: "codex",
+      scope: "chatgpt",
     });
 
     expect(got).toBe("req-1");

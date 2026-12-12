@@ -184,7 +184,7 @@ describe("applyThinking per provider format", () => {
     { reasoning_effort: "auto" },
     { thinking: { type: "adaptive" } },
   ])("openai-format lane never ships the literal auto (%p)", (body) => {
-    expect(apply("openai", "gpt-5.3-codex", body, "codex").reasoning_effort).toBe("high");
+    expect(apply("openai", "gpt-5.3-codex", body, "openai").reasoning_effort).toBe("high");
   });
   it.each([
     ["low", "low"],
@@ -226,7 +226,7 @@ describe("applyThinking per provider format", () => {
     expect(out.reasoning_effort).toBe("low");
   });
   it("openai keeps xhigh for reasoning models", () => {
-    const out = apply("openai", "gpt-5.3-codex", { reasoning_effort: "xhigh" }, "codex");
+    const out = apply("openai", "gpt-5.3-codex", { reasoning_effort: "xhigh" }, "openai");
     expect(out.reasoning_effort).toBe("xhigh");
   });
   it("OpenCode Go Luna uses Responses reasoning.effort, not Chat reasoning_effort", () => {
@@ -234,22 +234,7 @@ describe("applyThinking per provider format", () => {
     expect(out.reasoning).toEqual({ effort: "low", summary: "auto" });
     expect(out.reasoning_effort).toBeUndefined();
   });
-  it.each([
-    ["gpt-5.6-sol", "max", "max"],
-    ["gpt-5.6-sol", "ultra", "ultra"],
-    ["gpt-5.6-terra", "max", "max"],
-    ["gpt-5.6-terra", "ultra", "ultra"],
-    ["gpt-5.6-luna", "max", "max"],
-    ["gpt-5.6-luna", "ultra", "max"],
-  ])("normalizes Codex %p effort %p to %p", (model, effort, expected) => {
-    const out = apply("openai-responses", model, { reasoning: { effort } }, "codex");
-    expect(out.reasoning_effort).toBe(expected);
-  });
-  it("applies a supported Codex Ultra suffix", () => {
-    const out = apply("openai-responses", "gpt-5.6-sol(ultra)", {}, "codex");
-    expect(out.reasoning_effort).toBe("ultra");
-  });
-  it("keeps Codex-only GPT-5.6 levels out of Kiro translation", () => {
+  it("clamps GPT-5.6 max to xhigh on Kiro", () => {
     const out = apply("openai", "gpt-5.6-sol", { reasoning_effort: "max" }, "kiro");
     expect(out.reasoning_effort).toBe("xhigh");
   });

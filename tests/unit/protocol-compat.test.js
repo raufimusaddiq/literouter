@@ -322,14 +322,3 @@ describe("Anthropic model list", () => {
     expect(toAnthropicModelList(models, { afterId: "m3" }).has_more).toBe(false);
   });
 });
-
-describe("/v1/responses/compact", () => {
-  beforeEach(() => { vi.clearAllMocks(); });
-  it("returns 400 (not 500) for an unparseable body", async () => {
-    const { POST: compact } = await import("../../src/app/api/v1/responses/compact/route.js");
-    const res = await compact(new Request("https://router.test/v1/responses/compact", { method: "POST", body: "{nope" }));
-    expect(res.status).toBe(400);
-    expect((await res.json()).error.type).toBe("invalid_request_error");
-    expect(mocks.handleChat).not.toHaveBeenCalled();
-  });
-});
