@@ -3,9 +3,9 @@ import { PROVIDERS } from "../config/providers.js";
 import { refreshProviderCredentials } from "../services/oauthCredentialManager.js";
 
 const CHATGPT_UNSUPPORTED_FIELDS = [
-  "background", "conversation", "max_output_tokens", "max_tool_calls", "metadata",
+  "background", "max_output_tokens", "max_tool_calls", "metadata",
   "moderation", "multi_agent", "prompt", "prompt_cache_retention", "safety_identifier",
-  "temperature", "top_logprobs", "top_p", "truncation", "user", "previous_response_id",
+  "temperature", "top_logprobs", "top_p", "truncation", "user",
   "stream_options",
 ];
 
@@ -41,6 +41,8 @@ export class ChatgptExecutor extends BaseExecutor {
     const fast = requested === "gpt-6.3-astra-fast";
     next.model = fast ? "gpt-6.3-astra" : requested;
     next.store = false;
+    delete next.conversation;
+    delete next.previous_response_id;
     next.stream = true;
     if (fast || next.service_tier === "fast") next.service_tier = "priority";
 

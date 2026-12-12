@@ -337,7 +337,8 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
         throw new Error("No authorization URL returned from OAuth provider");
       }
 
-      if (proxyActive || (PROXY_PROVIDERS.has(provider) === false && new URL(redirectUri).origin === window.location.origin)) {
+      const crossOrigin = new URL(redirectUri).origin !== window.location.origin;
+      if (proxyActive || (!PROXY_PROVIDERS.has(provider) && !crossOrigin)) {
         setStep("waiting");
         popupRef.current = window.open(data.authUrl, "oauth_popup", "width=600,height=700");
         if (!popupRef.current) {

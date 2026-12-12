@@ -165,6 +165,18 @@ export const cases = [
     expectText: "codex-ok",
   },
   {
+    provider: "chatgpt",
+    wire: "responses-sse",
+    model: "gpt-6.3-astra",
+    credentials: { accessToken: "chatgpt-token" },
+    body: { model: "gpt-6.3-astra", input: "ping", stream: true },
+    path: "/chatgpt/responses",
+    auth: bearer("chatgpt-token"),
+    prepare: pointAt("/chatgpt/responses"),
+    mock: (m) => m.on("POST", "/chatgpt/responses", () => responsesSse("chatgpt-ok")),
+    expectText: "chatgpt-ok",
+  },
+  {
     provider: "cursor",
     wire: "h2-proto",
     model: "composer-1",
