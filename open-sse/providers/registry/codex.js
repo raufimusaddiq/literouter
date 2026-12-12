@@ -20,6 +20,7 @@ export default {
     },
   },
   category: "oauth",
+  hidden: true,
   thinkingConfig: {
     options: [
       "auto",
