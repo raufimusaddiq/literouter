@@ -22,6 +22,7 @@ export const PROVIDER_ICON_IDS = new Set([
   "byteplus",
   "cartesia",
   "cerebras",
+  "chatgpt",
   "chutes",
   "claude",
   "cline",

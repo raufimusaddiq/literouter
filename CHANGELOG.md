@@ -1,4 +1,5 @@
 # Unreleased
+- **ChatGPT Plan**: the provider card shows the OpenAI logo again; it was lost with the Codex provider's icon.
 - **ChatGPT Plan**: the model picker lists the account's own catalog from `GET /v1/models` (documented for this flow), with the static Astra entries as fallback. The dashboard quota card names the plan, links to ChatGPT's usage settings and adds LiteRouter's own request and token totals, because OpenAI publishes no plan-quota endpoint. A `subscription_sharing_usage_limit_exceeded` error marks the card "Plan limit reached" with the time, cleared by the next successful request.
 - **RTK**: a pretty-printed JSON tool result is compacted before it is sent upstream, losslessly for everything except integers above 2^53, non-finite numbers and duplicate keys, which keep the original text. Ported from `rtk-ai/rtk`'s `minify-json`; its `web-md`, `cap`, `shape`, `toon` and `lockfile` methods stay out because they drop content or need a converter this repo does not ship.
 - **ChatGPT Plan**: Sign in with ChatGPT to use `cg/gpt-6.3-astra` or `cg/gpt-6.3-astra-fast` (priority tier) through the Responses API. See [setup and limits](docs/siwc-chatgpt.md).
