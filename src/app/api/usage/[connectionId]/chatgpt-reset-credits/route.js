@@ -76,14 +76,20 @@ export async function GET(_request, { params }) {
   }
 }
 
-export async function POST(_request, { params }) {
+const REDEEM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export async function POST(request, { params }) {
   try {
     const { connectionId } = await params;
     const resolved = await getResetConnection(connectionId);
     if (resolved.response) return resolved.response;
 
     const connection = resolved.connection;
-    const redeemRequestId = crypto.randomUUID();
+    const body = await request.json().catch(() => null);
+    const redeemRequestId = typeof body?.redeemRequestId === "string" ? body.redeemRequestId.trim() : "";
+    if (!REDEEM_ID.test(redeemRequestId)) {
+      return Response.json({ error: "A redeemRequestId UUID is required so retries cannot spend a second credit." }, { status: 400 });
+    }
     const result = await consumeChatgptResetCredit(connection, redeemRequestId);
     if (result.error) {
       if (result.error !== "upstream") return linkError(result);

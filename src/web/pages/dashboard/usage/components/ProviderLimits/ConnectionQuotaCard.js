@@ -140,22 +140,26 @@ export default function ConnectionQuotaCard({
               <>
                 <Tooltip
                   text={
-                    resetCreditCount > 0
-                      ? `Use one reset credit. Available: ${resetCreditCount}`
-                      : "No reset credits available"
+                    resetCreditCount === null
+                      ? "Use one reset credit"
+                      : resetCreditCount > 0
+                        ? `Use one reset credit. Available: ${resetCreditCount}`
+                        : "No reset credits available"
                   }
                 >
                   <button
                     type="button"
                     onClick={() => onResetConfirm({ connection: conn, resetCreditCount })}
-                    disabled={resetCreditCount <= 0 || isLoading || rowBusy}
+                    disabled={resetCreditCount === 0 || isLoading || rowBusy}
                     aria-label={
-                      resetCreditCount > 0
-                        ? `Use one reset credit. ${resetCreditCount} available.`
-                        : "No reset credits available"
+                      resetCreditCount === null
+                        ? "Use one reset credit"
+                        : resetCreditCount > 0
+                          ? `Use one reset credit. ${resetCreditCount} available.`
+                          : "No reset credits available"
                     }
                     className={`flex h-8 min-w-10 items-center justify-center gap-1 rounded-md border px-2 font-mono text-[11px] font-medium tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mark-line disabled:cursor-not-allowed disabled:opacity-60 ${
-                      resetCreditCount > 0
+                      resetCreditCount !== 0
                         ? "border-line-strong text-ink hover:bg-bg"
                         : "border-line text-faint"
                     }`}
@@ -163,7 +167,7 @@ export default function ConnectionQuotaCard({
                     <span aria-hidden="true" className={`material-symbols-outlined text-[15px] ${isResettingLimit ? "animate-spin" : ""}`}>
                       {isResettingLimit ? "progress_activity" : "restart_alt"}
                     </span>
-                    <span>{resetCreditCount}</span>
+                    {resetCreditCount !== null && <span>{resetCreditCount}</span>}
                   </button>
                 </Tooltip>
                 <Tooltip text="View reset credit expiry">

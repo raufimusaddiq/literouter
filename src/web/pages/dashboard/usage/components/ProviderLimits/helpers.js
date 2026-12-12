@@ -56,7 +56,8 @@ export function providerLabel(providerId) {
 export function getChatgptResetCreditCount(quota) {
   const value = quota?.raw?.resetCredits?.availableCount;
   const count = typeof value === "number" ? value : Number(value);
-  return Number.isFinite(count) ? Math.max(0, count) : 0;
+  if (value === null || value === undefined || value === "" || !Number.isFinite(count)) return null;
+  return Math.max(0, count);
 }
 
 export function formatCreditDate(value) {

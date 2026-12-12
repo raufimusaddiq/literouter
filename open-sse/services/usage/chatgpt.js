@@ -269,10 +269,10 @@ export async function withUsageLink(connection = {}, overrides = {}, run) {
   if (usageLink.status === "expired" || !usageLink.accessToken) return { error: "expired" };
 
   const deps = usageLinkDeps(overrides);
-  const prepared = await prepareUsageLink(connection, usageLink, deps);
-  if (prepared.error) return prepared;
 
   try {
+    const prepared = await prepareUsageLink(connection, usageLink, deps);
+    if (prepared.error) return prepared;
     let active = prepared.usageLink;
     let response = await run(active, deps);
     if ((response.status === 401 || response.status === 403) && active.refreshToken) {

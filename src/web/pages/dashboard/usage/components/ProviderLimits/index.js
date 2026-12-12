@@ -64,6 +64,7 @@ export default function ProviderLimits() {
   const [togglingId, setTogglingId] = useState(null);
   const [resettingLimitId, setResettingLimitId] = useState(null);
   const [resetConfirmState, setResetConfirmState] = useState(null);
+  const pendingRedeemIdsRef = useRef(new Map());
   const [resetCreditsState, setResetCreditsState] = useState(null);
   const [showEditModal, setShowEditModal] = useState(false);
   const [usageLinkConnection, setUsageLinkConnection] = useState(null);
@@ -235,9 +236,17 @@ export default function ProviderLimits() {
       setErrors((prev) => ({ ...prev, [connectionId]: null }));
 
       try {
-        const response = await fetch(`/api/usage/${connectionId}/chatgpt-reset-credits`, { method: "POST" });
+        const pending = pendingRedeemIdsRef.current;
+        const redeemRequestId = pending.get(connectionId) || crypto.randomUUID();
+        pending.set(connectionId, redeemRequestId);
+        const response = await fetch(`/api/usage/${connectionId}/chatgpt-reset-credits`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ redeemRequestId }),
+        });
         const result = await response.json().catch(() => ({}));
 
+        if (response.ok || (response.status >= 400 && response.status < 500)) pending.delete(connectionId);
         if (!response.ok) {
           throw new Error(result.message || result.error || result.code || "Failed to reset limit");
         }
@@ -1030,7 +1039,7 @@ export default function ProviderLimits() {
           setResetConfirmState(null);
         }}
         title="Reset limit?"
-        message={`Use 1 reset credit for ${getConnectionLabel(resetConfirmState?.connection || {}) || "this account"}. This cannot be undone. Remaining credits: ${resetConfirmState?.resetCreditCount ?? 0}.`}
+        message={`Use 1 reset credit for ${getConnectionLabel(resetConfirmState?.connection || {}) || "this account"}. This cannot be undone. Remaining credits: ${resetConfirmState?.resetCreditCount ?? "unknown"}.`}
         confirmText="Reset limit"
         cancelText="Cancel"
         variant="danger"
