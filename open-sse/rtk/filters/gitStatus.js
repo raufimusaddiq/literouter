@@ -1,3 +1,5 @@
+const UNMERGED_STATUSES = new Set(["DD", "AU", "UD", "UA", "DU", "AA", "UU"]);
+
 export function gitStatus(input) {
   const lines = input.split("\n");
   if (lines.length === 0 || (lines.length === 1 && !lines[0].trim())) {
@@ -36,20 +38,24 @@ export function gitStatus(input) {
     if (raw.length >= 3 && /^[ MADRCU?!][ MADRCU?!] /.test(raw)) {
       const x = raw[0];
       const y = raw[1];
+      const code = raw.slice(0, 2);
       const file = raw.slice(3);
 
-      if (raw.slice(0, 2) === "??") {
+      if (code === "??") {
         untracked++;
         untrackedFiles.push(file);
+        continue;
+      }
+
+      if (UNMERGED_STATUSES.has(code)) {
+        conflicts++;
+        conflictFiles.push(file);
         continue;
       }
 
       if ("MADRC".includes(x)) {
         staged++;
         stagedFiles.push(file);
-      } else if (x === "U") {
-        conflicts++;
-        conflictFiles.push(file);
       }
 
       if (y === "M" || y === "D") {

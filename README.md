@@ -73,9 +73,9 @@ LiteRouter is a rewrite of upstream 9Router (Next.js on Node) onto Bun. What tha
 - **One process, one port.** A single `Bun.serve` (`src/server/index.js`) serves the gateway at `/v1`, the dashboard and the compat APIs.
 - **No Node, no npm, no Next.js.** The code is plain JavaScript ESM on Bun, and CI fails if a `node`, `npm` or `npx` call comes back.
 - **SQLite without a native module.** Storage uses Bun's built-in `bun:sqlite`: settings, connections, combos, usage and request details live in one `db/data.sqlite`, with no `better-sqlite3` to compile.
-- **The dashboard is built by `Bun.build`.** The React SPA has its own small router and lazy-loads charts and modals to stay inside the initial-JS budget in `tests/web/build.test.js`.
+- **The dashboard is built by `Bun.build`.** The React SPA has its own small router and lazy-loads charts and modals.
 - **A single executable.** `bun run compile` builds one musl binary containing the server and dashboard, and the Docker image ships exactly that binary on Alpine. CI caps the bundled app at 30 MB (`dist/app`) and the image at 150 MB.
-- **Tests on the same runtime.** CI runs the suite with `bun test --parallel`, which isolates each file instead of sharing one module registry.
+- **Tests find bugs, not examples.** Properties check a rule for generated inputs (`bun run test`) and model tests drive real state through seeded sequences (`bun run test:model`); failures shrink to a minimal case and replay from a token.
 
 ## 📄 License
 

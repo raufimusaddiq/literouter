@@ -59,7 +59,7 @@ export function normalizeCodeBuddyStream(body) {
           if (changed) line = `data: ${JSON.stringify(chunk)}`;
         }
       } catch {}
-      controller.enqueue(encoder.encode(line + "\n"));
+      controller.enqueue(encoder.encode(line + "\n\n"));
     }
   }
 
