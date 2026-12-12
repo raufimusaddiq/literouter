@@ -1,7 +1,7 @@
 import { describe, expect } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
-import { parseWhamUsage, getChatgptUsage, parseResetCredits, parseResetCreditConsume, listChatgptResetCredits, consumeChatgptResetCredit, withUsageLink } from "../../open-sse/services/usage/chatgpt.js";
+import { parseWhamUsage, windowLabel, getChatgptUsage, parseResetCredits, parseResetCreditConsume, listChatgptResetCredits, consumeChatgptResetCredit, withUsageLink } from "../../open-sse/services/usage/chatgpt.js";
 import { sanitizeProviderConnection } from "../../src/app/api/providers/client/route.js";
 import { toProviderConnectionResponse } from "../../src/lib/providerConnectionResponse.js";
 
@@ -84,6 +84,40 @@ describe("ChatGPT usage link windows", () => {
       expect(Object.keys(usage.quotas)).toEqual([]);
       expect(usage.usageLinkStatus).toBeUndefined();
       expect(usage.message.includes("chatgpt.com/settings/usage")).toBe(true);
+    }),
+  );
+});
+
+describe("ChatGPT usage window labels", () => {
+  const SECONDS = gen.constantFrom(18000, 604800, 86400, 7200, 2700, 0, null);
+
+  propTest(
+    "a window is named by its length, falling back to its position only when the length is missing",
+    property(SECONDS, gen.constantFrom("5h limit", "Weekly limit"), (seconds, fallback) => {
+      const label = windowLabel({ limit_window_seconds: seconds }, fallback);
+      const expected = !seconds ? fallback
+        : seconds === 604800 ? "Weekly limit"
+        : seconds % 86400 === 0 ? `${seconds / 86400}d limit`
+        : seconds % 3600 === 0 ? `${seconds / 3600}h limit`
+        : `${Math.round(seconds / 60)}m limit`;
+      expect(label).toBe(expected);
+    }),
+  );
+
+  propTest(
+    "a weekly-only plan shows one Weekly row and no 5h row",
+    property(gen.int({ min: 0, max: 100 }), (used) => {
+      const { quotas } = parseWhamUsage({ plan_type: "prolite", rate_limit: { primary_window: { used_percent: used, limit_window_seconds: 604800 } } });
+      expect(Object.keys(quotas)).toEqual(["Weekly limit"]);
+      expect(quotas["Weekly limit"].used).toBe(used);
+    }),
+  );
+
+  propTest(
+    "two windows of the same length never overwrite each other",
+    property(gen.constantFrom(18000, 604800), (seconds) => {
+      const w = { used_percent: 5, limit_window_seconds: seconds };
+      expect(Object.keys(parseWhamUsage({ rate_limit: { primary_window: w, secondary_window: w } }).quotas)).toHaveLength(2);
     }),
   );
 });

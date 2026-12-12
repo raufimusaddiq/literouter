@@ -31,7 +31,7 @@ export function isPlanLimitError(providerId, errorText) {
 export function formatChatgptPlan(planType) {
   const raw = String(planType || "").trim();
   if (!raw) return "ChatGPT";
-  const known = { plus: "ChatGPT Plus", pro: "ChatGPT Pro", team: "ChatGPT Team", business: "ChatGPT Business", enterprise: "ChatGPT Enterprise" };
+  const known = { plus: "ChatGPT Plus", pro: "ChatGPT Pro", prolite: "ChatGPT Pro Lite", team: "ChatGPT Team", business: "ChatGPT Business", enterprise: "ChatGPT Enterprise" };
   return known[raw.toLowerCase()] || `ChatGPT ${raw.charAt(0).toUpperCase()}${raw.slice(1)}`;
 }
 
@@ -52,6 +52,15 @@ export function formatWhamWindow(window) {
   };
 }
 
+export function windowLabel(window, fallback) {
+  const seconds = toFiniteNumber(window?.limit_window_seconds, 0);
+  if (seconds <= 0) return fallback;
+  if (seconds === 604800) return "Weekly limit";
+  if (seconds % 86400 === 0) return `${seconds / 86400}d limit`;
+  if (seconds % 3600 === 0) return `${seconds / 3600}h limit`;
+  return `${Math.round(seconds / 60)}m limit`;
+}
+
 export function parseWhamUsage(data) {
   const root = data && typeof data === "object" && !Array.isArray(data) ? data : {};
   const rateLimits = root.rate_limits && typeof root.rate_limits === "object" && !Array.isArray(root.rate_limits)
@@ -65,8 +74,12 @@ export function parseWhamUsage(data) {
   const primary = body.primary_window || body.primary;
   const secondary = body.secondary_window || body.secondary;
   const quotas = {};
-  if (primary) quotas["5h limit"] = formatWhamWindow(primary);
-  if (secondary) quotas["Weekly limit"] = formatWhamWindow(secondary);
+  for (const [window, fallback] of [[primary, "5h limit"], [secondary, "Weekly limit"]]) {
+    if (!window) continue;
+    let label = windowLabel(window, fallback);
+    if (Object.hasOwn(quotas, label)) label = `${label} (2)`;
+    quotas[label] = formatWhamWindow(window);
+  }
   const credits = root.rate_limit_reset_credits;
   return {
     plan: root.plan_type || root.summary?.plan || null,
