@@ -1,7 +1,7 @@
 import { describe, expect } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
-import { ChatgptExecutor, parseChatgptCatalog, splitFastModel } from "../../open-sse/executors/chatgpt.js";
+import { ChatgptExecutor, parseChatgptCatalog, sessionAffinityValue, splitFastModel } from "../../open-sse/executors/chatgpt.js";
 import { MODEL_PRICING, getPricingForModel } from "../../open-sse/providers/pricing.js";
 
 const SLUG = gen.constantFrom("gpt-6.3-astra", "gpt-6.2-sol", "gpt-6-luna", "gpt-5.6-luna", "o-mini");
@@ -93,6 +93,28 @@ describe("ChatGPT Fast models", () => {
     "an unknown model has no Fast price invented for it",
     property(gen.constantFrom("not-a-model", "zz-unknown"), (id) => {
       expect(getPricingForModel("chatgpt", `${id}-fast`)).toBeNull();
+    }),
+  );
+
+  propTest(
+    "every request carries the session headers, matching its prompt_cache_key",
+    property(gen.constantFrom("sess-a", "ses_d9561552effe", "c3d5-uuid"), gen.constantFrom(null, "client-key"), (session, clientKey) => {
+      const executor = new ChatgptExecutor();
+      const credentials = { connectionId: "conn-1", rawHeaders: { "x-session-id": session }, accessToken: "t" };
+      const body = executor.transformRequest("gpt-6.3-astra", { input: "hi", ...(clientKey ? { prompt_cache_key: clientKey } : {}) }, true, credentials);
+      const headers = executor.buildHeaders(credentials, true, null, "gpt-6.3-astra", body);
+      for (const name of ["session-id", "thread-id", "x-client-request-id"]) expect(headers[name]).toBe(body.prompt_cache_key);
+      expect(headers.Authorization).toBe("Bearer t");
+    }),
+  );
+
+  propTest(
+    "an affinity value is printable ASCII without whitespace, bounded, or absent",
+    property(gen.string({ maxLength: 260 }), (raw) => {
+      const value = sessionAffinityValue(raw);
+      if (value === null) return;
+      expect(/^[\x21-\x7e]+$/.test(value)).toBe(true);
+      expect(value.length).toBeLessThanOrEqual(200);
     }),
   );
 });

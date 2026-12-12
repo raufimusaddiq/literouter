@@ -50,6 +50,14 @@ export function parseChatgptCatalog(data) {
     });
 }
 
+const SESSION_HEADERS = ["session-id", "thread-id", "x-client-request-id"];
+
+export function sessionAffinityValue(value) {
+  if (typeof value !== "string") return null;
+  const clean = value.replace(/[^\x21-\x7e]/g, "").slice(0, 200);
+  return clean || null;
+}
+
 export class ChatgptExecutor extends BaseExecutor {
   constructor() {
     super("chatgpt", PROVIDERS.chatgpt);
@@ -58,6 +66,13 @@ export class ChatgptExecutor extends BaseExecutor {
   async refreshCredentials(credentials, log) {
     if (!credentials?.refreshToken) return null;
     return refreshProviderCredentials("chatgpt", credentials, log);
+  }
+
+  buildHeaders(credentials, stream = true, url = null, model = null, transformedBody = null) {
+    const headers = super.buildHeaders(credentials, stream);
+    const affinity = sessionAffinityValue(transformedBody?.prompt_cache_key);
+    if (affinity) for (const name of SESSION_HEADERS) headers[name] = affinity;
+    return headers;
   }
 
   transformRequest(model, body, stream, credentials) {
