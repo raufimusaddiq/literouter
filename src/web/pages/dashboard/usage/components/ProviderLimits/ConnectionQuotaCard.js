@@ -47,11 +47,13 @@ export default function ConnectionQuotaCard({
   usageLink,
   onLinkUsage,
   onUnlinkUsage,
+  knownResetCreditCount = null,
 }) {
   const isInactive = conn.isActive === false;
   const isResettingLimit = resettingLimitId === conn.id;
   const rowBusy = deletingId === conn.id || togglingId === conn.id || isResettingLimit;
-  const resetCreditCount = getChatgptResetCreditCount(quota);
+  const resetCreditCount = getChatgptResetCreditCount(quota) ?? knownResetCreditCount;
+  const canSpendCredit = typeof resetCreditCount === "number" && resetCreditCount > 0;
   const rawQuotas = quota?.quotas || [];
   const visibleQuotas = filterQuotasByVisibility(conn.provider, rawQuotas, quotaVisibility);
   const hiddenQuotaRows = getHiddenQuotaRows(conn.provider, rawQuotas, quotaVisibility);
@@ -141,7 +143,7 @@ export default function ConnectionQuotaCard({
                 <Tooltip
                   text={
                     resetCreditCount === null
-                      ? "Use one reset credit"
+                      ? "Checking reset credits"
                       : resetCreditCount > 0
                         ? `Use one reset credit. Available: ${resetCreditCount}`
                         : "No reset credits available"
@@ -150,16 +152,16 @@ export default function ConnectionQuotaCard({
                   <button
                     type="button"
                     onClick={() => onResetConfirm({ connection: conn, resetCreditCount })}
-                    disabled={resetCreditCount === 0 || isLoading || rowBusy}
+                    disabled={!canSpendCredit || isLoading || rowBusy}
                     aria-label={
                       resetCreditCount === null
-                        ? "Use one reset credit"
+                        ? "Checking reset credits"
                         : resetCreditCount > 0
                           ? `Use one reset credit. ${resetCreditCount} available.`
                           : "No reset credits available"
                     }
                     className={`flex h-8 min-w-10 items-center justify-center gap-1 rounded-md border px-2 font-mono text-[11px] font-medium tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-mark-line disabled:cursor-not-allowed disabled:opacity-60 ${
-                      resetCreditCount !== 0
+                      canSpendCredit
                         ? "border-line-strong text-ink hover:bg-bg"
                         : "border-line text-faint"
                     }`}

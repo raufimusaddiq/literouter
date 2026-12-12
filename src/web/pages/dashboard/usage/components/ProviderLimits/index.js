@@ -8,6 +8,7 @@ import PaginationBar from "./PaginationBar";
 import ResetCreditsModal from "./ResetCreditsModal";
 import {
   AUTO_PING_SETTINGS_KEYS,
+  getChatgptResetCreditCount,
   providerLabel,
 } from "./helpers";
 import {
@@ -65,6 +66,8 @@ export default function ProviderLimits() {
   const [resettingLimitId, setResettingLimitId] = useState(null);
   const [resetConfirmState, setResetConfirmState] = useState(null);
   const pendingRedeemIdsRef = useRef(new Map());
+  const [fetchedCreditCounts, setFetchedCreditCounts] = useState({});
+  const creditCountRequestedRef = useRef(new Set());
   const [resetCreditsState, setResetCreditsState] = useState(null);
   const [showEditModal, setShowEditModal] = useState(false);
   const [usageLinkConnection, setUsageLinkConnection] = useState(null);
@@ -247,6 +250,12 @@ export default function ProviderLimits() {
         const result = await response.json().catch(() => ({}));
 
         if (response.ok || (response.status >= 400 && response.status < 500)) pending.delete(connectionId);
+        creditCountRequestedRef.current.delete(connectionId);
+        setFetchedCreditCounts((prev) => {
+          const next = { ...prev };
+          delete next[connectionId];
+          return next;
+        });
         if (!response.ok) {
           throw new Error(result.message || result.error || result.code || "Failed to reset limit");
         }
@@ -276,10 +285,29 @@ export default function ProviderLimits() {
         return aTime - bTime;
       });
       setResetCreditsState({ connection, loading: false, error: null, data: { ...result, credits } });
+      const count = Number(result.availableCount);
+      if (Number.isFinite(count)) setFetchedCreditCounts((prev) => ({ ...prev, [connection.id]: Math.max(0, count) }));
     } catch (error) {
       setResetCreditsState({ connection, loading: false, error: error.message || "Failed to load reset credits", data: null });
     }
   }, []);
+
+  useEffect(() => {
+    for (const conn of connections) {
+      const quota = quotaData[conn.id];
+      if (conn.provider !== "chatgpt" || quota?.raw?.usageLinkStatus !== "active") continue;
+      if (getChatgptResetCreditCount(quota) !== null) continue;
+      if (creditCountRequestedRef.current.has(conn.id)) continue;
+      creditCountRequestedRef.current.add(conn.id);
+      fetch(`/api/usage/${conn.id}/chatgpt-reset-credits`, { cache: "no-store" })
+        .then((response) => (response.ok ? response.json() : null))
+        .then((result) => {
+          const count = Number(result?.availableCount);
+          if (Number.isFinite(count)) setFetchedCreditCounts((prev) => ({ ...prev, [conn.id]: Math.max(0, count) }));
+        })
+        .catch(() => {});
+    }
+  }, [connections, quotaData]);
 
   const handleDeleteConnection = useCallback(
     async (id) => {
@@ -980,6 +1008,7 @@ export default function ProviderLimits() {
             copied={copied}
             copy={copy}
             onResetConfirm={setResetConfirmState}
+            knownResetCreditCount={fetchedCreditCounts[conn.id] ?? null}
             onViewResetCredits={handleViewResetCredits}
             onToggleAutoPing={toggleAutoPing}
             onRefreshProvider={refreshProvider}
@@ -1039,7 +1068,7 @@ export default function ProviderLimits() {
           setResetConfirmState(null);
         }}
         title="Reset limit?"
-        message={`Use 1 reset credit for ${getConnectionLabel(resetConfirmState?.connection || {}) || "this account"}. This cannot be undone. Remaining credits: ${resetConfirmState?.resetCreditCount ?? "unknown"}.`}
+        message={`Use 1 reset credit for ${getConnectionLabel(resetConfirmState?.connection || {}) || "this account"}. This cannot be undone. Remaining credits: ${resetConfirmState?.resetCreditCount ?? 0}.`}
         confirmText="Reset limit"
         cancelText="Cancel"
         variant="danger"
