@@ -58,7 +58,7 @@ export default function ConnectionQuotaCard({
   const usageLinkStatus = quota?.raw?.usageLinkStatus || usageLink?.status || "active";
   const canResetUsageLimit = conn.provider === "chatgpt"
     && usageLink?.linked
-    && usageLinkStatus !== "expired";
+    && usageLinkStatus === "active";
   const kiroStatusDot = isInactive
     ? "bg-faint"
     : conn.testStatus === "active" || conn.testStatus === "success"

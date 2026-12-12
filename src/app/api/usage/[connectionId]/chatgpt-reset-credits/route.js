@@ -88,7 +88,7 @@ export async function POST(request, { params }) {
     const body = await request.json().catch(() => null);
     const redeemRequestId = typeof body?.redeemRequestId === "string" ? body.redeemRequestId.trim() : "";
     if (!REDEEM_ID.test(redeemRequestId)) {
-      return Response.json({ error: "A redeemRequestId UUID is required so retries cannot spend a second credit." }, { status: 400 });
+      return Response.json({ error: "A redeemRequestId UUID is required; the dashboard reuses it when retrying an unconfirmed reset." }, { status: 400 });
     }
     const result = await consumeChatgptResetCredit(connection, redeemRequestId);
     if (result.error) {

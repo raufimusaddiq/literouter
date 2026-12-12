@@ -1,7 +1,7 @@
 import { describe, expect } from "bun:test";
 import { gen, property } from "@anomaly/tear/pbt";
 import { propTest } from "@anomaly/tear/pbt/bun";
-import { parseWhamUsage, getChatgptUsage, parseResetCredits, parseResetCreditConsume, listChatgptResetCredits, withUsageLink } from "../../open-sse/services/usage/chatgpt.js";
+import { parseWhamUsage, getChatgptUsage, parseResetCredits, parseResetCreditConsume, listChatgptResetCredits, consumeChatgptResetCredit, withUsageLink } from "../../open-sse/services/usage/chatgpt.js";
 import { sanitizeProviderConnection } from "../../src/app/api/providers/client/route.js";
 import { toProviderConnectionResponse } from "../../src/lib/providerConnectionResponse.js";
 
@@ -346,6 +346,42 @@ describe("ChatGPT reset credits", () => {
       if (planLimitHitAt) expect(usage.message).toContain("Plan limit reached");
       expect(Object.hasOwn(usage, "resetCredits")).toBe(withCredits);
       if (withCredits) expect(usage.resetCredits.availableCount).toBeGreaterThanOrEqual(0);
+    }),
+  );
+});
+
+describe("ChatGPT reset credit safety", () => {
+  let seq = 0;
+  const staleRow = (token) => ({ id: "row-1", provider: "chatgpt", usageLink: { accessToken: "a", refreshToken: token, expiresAt: "2000-01-01T00:00:00.000Z", accountId: "acct", status: "active" } });
+
+  propTest(
+    "a database row (id, no connectionId) still persists the rotated token to that row",
+    property(gen.int({ min: 0, max: 1_000 }), async (tag) => {
+      const writes = [];
+      const token = `r-row-${++seq}-${tag}`;
+      const fetchImpl = async (url) => String(url).includes("/oauth/token")
+        ? Response.json({ access_token: "a-new", refresh_token: `r-new-${seq}`, expires_in: 3600 })
+        : Response.json({ available_count: 1, credits: [] });
+      await listChatgptResetCredits(staleRow(token), { fetch: fetchImpl, persist: async (id, link, expected) => { writes.push({ id, expected }); return true; } });
+      expect(writes).toEqual([{ id: "row-1", expected: token }]);
+    }),
+  );
+
+  propTest(
+    "an auth failure on the spend refreshes the token but never re-sends the spend",
+    property(gen.constantFrom(401, 403), async (status) => {
+      let spends = 0;
+      const token = `r-spend-${++seq}`;
+      const fetchImpl = async (url) => {
+        if (String(url).includes("/oauth/token")) return Response.json({ access_token: "a-new", refresh_token: `r-next-${seq}`, expires_in: 3600 });
+        spends += 1;
+        return Response.json({ detail: "unauthorized" }, { status });
+      };
+      const fresh = { ...staleRow(token), usageLink: { ...staleRow(token).usageLink, expiresAt: "2099-01-01T00:00:00.000Z" } };
+      const result = await consumeChatgptResetCredit(fresh, "123e4567-e89b-42d3-a456-426614174000", { fetch: fetchImpl, persist: async () => true });
+      expect(spends).toBe(1);
+      expect(result.error).toBe("upstream");
+      expect(result.status).toBe(503);
     }),
   );
 });

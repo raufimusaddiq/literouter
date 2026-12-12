@@ -156,6 +156,10 @@ export async function persistUsageLink(connectionId, usageLink, expectedRefreshT
   }
 }
 
+export function linkOwnerId(connection) {
+  return connection?.connectionId || connection?.id || null;
+}
+
 function linkIsFresh(usageLink) {
   if (!usageLink?.accessToken) return false;
   const expiresMs = Date.parse(usageLink.expiresAt || "");
@@ -221,7 +225,7 @@ async function refreshUsageLink(connection, usageLink, deps) {
         : usageLink.expiresAt || null,
       status: "active",
     };
-    await deps.persist(connection.connectionId, next, usageLink.refreshToken);
+    await deps.persist(linkOwnerId(connection), next, usageLink.refreshToken);
     return next;
   });
 }
@@ -237,7 +241,7 @@ function fetchWhamUsage(usageLink, proxyOptions, deps) {
 }
 
 async function markExpired(connection, usageLink, deps) {
-  await deps.persist(connection.connectionId, expiredLink(usageLink), usageLink.refreshToken);
+  await deps.persist(linkOwnerId(connection), expiredLink(usageLink), usageLink.refreshToken);
 }
 
 function usageLinkDeps(overrides = {}) {
@@ -263,7 +267,7 @@ async function prepareUsageLink(connection, usageLink, deps) {
   return { usageLink: refreshed };
 }
 
-export async function withUsageLink(connection = {}, overrides = {}, run) {
+export async function withUsageLink(connection = {}, overrides = {}, run, { replayAfterRefresh = true } = {}) {
   const usageLink = connection.usageLink;
   if (!usageLink) return { error: "missing" };
   if (usageLink.status === "expired" || !usageLink.accessToken) return { error: "expired" };
@@ -283,6 +287,7 @@ export async function withUsageLink(connection = {}, overrides = {}, run) {
       }
       if (!retried) return { error: "unavailable", status: 503 };
       active = retried;
+      if (!replayAfterRefresh) return { usageLink: active, response };
       response = await run(active, deps);
     }
     return { usageLink: active, response };
@@ -355,8 +360,11 @@ export async function consumeChatgptResetCredit(connection = {}, redeemRequestId
         body: JSON.stringify({ redeem_request_id: redeemRequestId }),
       },
       connection.proxyOptions,
-    ));
+    ), { replayAfterRefresh: false });
   if (result.error) return result;
+  if (result.response.status === 401 || result.response.status === 403) {
+    return { error: "upstream", status: 503, message: "The usage link sign-in was refreshed before the reset went through. Press Reset again; the same request is reused." };
+  }
 
   const data = await result.response.json().catch(() => null);
   return parseResetCreditConsume(data, result.response.status);
