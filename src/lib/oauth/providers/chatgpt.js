@@ -1,4 +1,5 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
+import { refreshSignal } from "open-sse/utils/requestTimeouts.js";
 import { CHATGPT_CONFIG } from "../constants/oauth.js";
 import { decodeJwtPayload, extractCodexAccountInfo, extractEmailFromAccessToken } from "../providerHelpers.js";
 import { resolveChatgptAgentHostId } from "../utils/chatgptAgentHost.js";
@@ -133,7 +134,7 @@ export function chatgptTokenRequestBody({ clientId, code, redirectUri, codeVerif
 }
 
 export function chatgptGrantedScopes(scope) {
-  return String(scope || "").split(/\s+/).filter(Boolean);
+  return typeof scope === "string" ? scope.split(/\s+/).filter(Boolean) : [];
 }
 
 export function assertChatgptRedirectUri(redirectUri) {
@@ -228,6 +229,7 @@ const chatgpt = {
       resource: config.resource,
     });
     const response = await fetch(config.tokenUrl, {
+      signal: refreshSignal(),
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",

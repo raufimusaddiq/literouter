@@ -365,7 +365,7 @@ export async function refreshChatgptToken(refreshToken, credentials, log) {
 
       const tokens = await response.json();
       if (!tokens.access_token || !tokens.refresh_token || !(tokens.expires_in > 0)) return null;
-      if (tokens.scope !== undefined && !String(tokens.scope).split(/\s+/).includes("chatgpt.tokens.use.direct")) {
+      if (typeof tokens.scope !== "string" || !tokens.scope.split(/\s+/).includes("chatgpt.tokens.use.direct")) {
         return { error: "unrecoverable_refresh_error", code: "missing_plan_scope" };
       }
       log?.info?.("TOKEN_REFRESH", "Successfully refreshed ChatGPT token", {

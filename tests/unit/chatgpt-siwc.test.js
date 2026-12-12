@@ -152,6 +152,8 @@ describe("ChatGPT token exchange", () => {
       "openid", "email", "chatgpt.tokens.use.direct",
     ]);
     expect(chatgptGrantedScopes("openid email")).not.toContain(CHATGPT_PLAN_SCOPE);
+    expect(chatgptGrantedScopes(undefined)).toEqual([]);
+    expect(chatgptGrantedScopes([CHATGPT_PLAN_SCOPE])).toEqual([]);
   });
 });
 
@@ -231,6 +233,17 @@ describe("ChatGPT executor", () => {
     expect(result.tools).toEqual([web]);
     expect(request.tools).toEqual([fn, web]);
   });
+
+  it.each(["required", { type: "function", name: "weather" }, { type: "custom", name: "format" }])(
+    "removes a forced choice when moving local tools: %p", (choice) => {
+      const body = executor.transformRequest("gpt-6.3-astra", {
+        input: "forecast",
+        tools: [{ type: "function", name: "weather" }, { type: "custom", name: "format" }],
+        tool_choice: choice,
+      });
+      expect(body.tool_choice).toBeUndefined();
+    }
+  );
 });
 
 describe("Legacy Codex compatibility", () => {
@@ -295,11 +308,11 @@ describe("ChatGPT token refresh", () => {
         access_token: `access-${id}`,
         refresh_token: `rotated-${id}`,
         expires_in: 3600,
-        scope: id === "revoked" ? "openid" : CHATGPT_PLAN_SCOPE,
+        scope: id === "missing" ? undefined : id === "revoked" ? "openid" : CHATGPT_PLAN_SCOPE,
       });
     };
     try {
-      const results = await Promise.all(["first", "second", "revoked"].map(id =>
+      const results = await Promise.all(["first", "second", "revoked", "missing"].map(id =>
         executor.refreshCredentials({
           email: "same@example.com",
           providerSpecificData: { chatgptClientId: id },
@@ -309,6 +322,7 @@ describe("ChatGPT token refresh", () => {
       expect(results[0]).toMatchObject({ accessToken: "access-first", refreshToken: "rotated-first" });
       expect(results[1]).toMatchObject({ accessToken: "access-second", refreshToken: "rotated-second" });
       expect(results[2]).toMatchObject({ error: "unrecoverable_refresh_error", code: "missing_plan_scope" });
+      expect(results[3]).toMatchObject({ error: "unrecoverable_refresh_error", code: "missing_plan_scope" });
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -335,6 +349,7 @@ describe("ChatGPT token refresh", () => {
       return new Response(JSON.stringify({
         access_token: "new-access",
         refresh_token: "new-refresh",
+        scope: CHATGPT_PLAN_SCOPE,
         expires_in: 3600,
       }), { status: 200, headers: { "Content-Type": "application/json" } });
     };

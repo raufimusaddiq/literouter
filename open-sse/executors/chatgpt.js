@@ -53,6 +53,9 @@ export class ChatgptExecutor extends BaseExecutor {
       if (local.length) {
         next.tools = next.tools.filter(tool => tool.type !== "function" && tool.type !== "custom");
         if (!next.tools.length) delete next.tools;
+        if (next.tool_choice === "required" || ["function", "custom", "allowed_tools"].includes(next.tool_choice?.type)) {
+          delete next.tool_choice;
+        }
         next.input = [{ type: "additional_tools", role: "developer", tools: local }, ...next.input];
       }
     }
