@@ -1,4 +1,5 @@
 # Unreleased
+- **Usage**: non-streaming requests to Responses-format providers (ChatGPT Plan) now record and return cached tokens. The forced-stream-to-JSON path read only Anthropic-style cache fields, so a cache hit from OpenAI showed as 0 on the dashboard and in the response's `prompt_tokens_details`.
 - **ChatGPT Plan**: requests send the Codex session headers (`session-id`, `thread-id`, `x-client-request-id`) that this route uses for prompt-cache affinity, as OpenCode does. Without them OpenAI cached nothing on this route; with them a repeated prompt was served 98.6% from cache.
 - **ChatGPT Plan**: requests without a `prompt_cache_key` get one from the client session (as the removed Codex provider did), so Claude Code and other clients that send no key keep hitting OpenAI's prompt cache across turns.
 - **ChatGPT Plan**: every catalog model that offers OpenAI's Fast (`priority`) tier gets a `cg/<model>-fast` entry in the model picker, sent as the base model with `service_tier: "priority"`. Before, Fast existed only for `gpt-6.3-astra` and disappeared once the live catalog replaced the static list.
