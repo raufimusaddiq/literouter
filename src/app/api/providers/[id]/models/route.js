@@ -136,15 +136,22 @@ const buildOAuthResolver = ({ refreshFn, fetchFn, parseFn, errorLabel }) => asyn
 
 const PROVIDER_MODELS_CONFIG = {
   chatgpt: {
-    customResolver: buildOAuthResolver({
-      refreshFn: (conn) => refreshChatgptToken(conn.refreshToken, conn),
-      fetchFn: (token) => fetch("https://api.openai.com/v1/models", {
-        method: "GET",
-        headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
-      }),
-      parseFn: parseChatgptModels,
-      errorLabel: "Failed to fetch ChatGPT models",
-    }),
+    customResolver: async (connection) => {
+      const result = await buildOAuthResolver({
+        refreshFn: (conn) => refreshChatgptToken(conn.refreshToken, conn),
+        fetchFn: (token) => fetch("https://api.openai.com/v1/models", {
+          method: "GET",
+          headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+        }),
+        parseFn: parseChatgptModels,
+        errorLabel: "Failed to fetch ChatGPT models",
+      })(connection);
+      if (result.models?.length) return result;
+      return {
+        models: getStaticProviderModels("chatgpt"),
+        warning: result.warning || "OpenAI returned no ChatGPT Plan models; falling back to static catalog.",
+      };
+    },
   },
   claude: {
     customResolver: async (connection, { refresh } = {}) => {

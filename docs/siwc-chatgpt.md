@@ -85,8 +85,10 @@ with the same access token, keeps entries whose `visibility` is `list`, and show
 `display_name` while sending `slug` upstream. The picker falls back to the two
 registry models when OpenAI answers empty or fails.
 
-Plan limits are not exposed by this flow: OpenAI publishes no quota endpoint for
-it, so the connection shows recorded token usage only, not remaining plan quota.
+Plan limits are not exposed by this flow: OpenAI publishes no quota endpoint and
+says not to infer a reset time from the limit error. The dashboard quota card for
+this connection therefore names the plan, links to `https://chatgpt.com/settings/usage`,
+and adds LiteRouter's own request and token totals for the last 24 hours.
 
 ## Limitations
 

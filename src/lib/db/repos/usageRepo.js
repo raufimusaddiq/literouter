@@ -990,3 +990,28 @@ export async function getApiKeyUsageRows(now = Date.now()) {
   const counts = new Map(countRows.map((r) => [r.apiKey, r.requests24h]));
   return lastUsedRows.map((r) => ({ apiKey: r.apiKey, requests24h: counts.get(r.apiKey) || 0, lastUsed: r.lastUsed }));
 }
+
+export async function getConnectionUsageTotals(connectionId, sinceIso) {
+  if (!connectionId || !sinceIso) return null;
+  try {
+    const db = await getAdapter();
+    const row = db.get(
+      `SELECT COUNT(*) AS requests,
+              COALESCE(SUM(promptTokens), 0) AS promptTokens,
+              COALESCE(SUM(completionTokens), 0) AS completionTokens,
+              COALESCE(SUM(cost), 0) AS cost
+         FROM usageHistory
+        WHERE connectionId = ? AND timestamp >= ?`,
+      [connectionId, sinceIso],
+    );
+    if (!row) return null;
+    return {
+      requests: Number(row.requests) || 0,
+      promptTokens: Number(row.promptTokens) || 0,
+      completionTokens: Number(row.completionTokens) || 0,
+      cost: Number(row.cost) || 0,
+    };
+  } catch {
+    return null;
+  }
+}

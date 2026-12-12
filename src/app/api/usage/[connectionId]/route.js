@@ -1,6 +1,7 @@
 import "open-sse/index.js";
 
 import { getProviderConnectionById, updateProviderConnection } from "@/lib/localDb";
+import { getConnectionUsageTotals } from "@/lib/db/index.js";
 import { getUsageForProvider } from "open-sse/services/usage.js";
 import { isUnrecoverableRefreshError } from "open-sse/services/tokenRefresh.js";
 import { getExecutor } from "open-sse/executors/index.js";
@@ -153,6 +154,17 @@ export async function GET(request, { params }) {
       }
 
       let usage = await getUsageForProvider(connection, proxyOptions, { force });
+
+      if (connection.provider === "chatgpt" && !usage?.error) {
+        const since = new Date(Date.now() - 86400000).toISOString();
+        const tracked = await getConnectionUsageTotals(connection.id, since);
+        if (tracked?.requests) {
+          usage = {
+            ...usage,
+            message: `${usage.message} LiteRouter recorded ${tracked.requests} request${tracked.requests === 1 ? "" : "s"} and ${(tracked.promptTokens + tracked.completionTokens).toLocaleString()} tokens in the last 24 hours.`,
+          };
+        }
+      }
 
       if (isOAuth && isAuthExpiredMessage(usage) && connection.refreshToken) {
         try {

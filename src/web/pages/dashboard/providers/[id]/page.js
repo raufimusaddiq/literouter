@@ -27,7 +27,7 @@ const ClaudeCodeLoginModal = lazy(() => import("./ClaudeCodeLoginModal"));
 
 const ONE_BY_ONE_DELAY_MS = 1000;
 
-const LIVE_MODEL_CATALOG_PROVIDERS = new Set(["cursor", "zed", "claude", "commandcode", "kenari", "antigravity"]);
+const LIVE_MODEL_CATALOG_PROVIDERS = new Set(["cursor", "zed", "claude", "commandcode", "kenari", "antigravity", "chatgpt"]);
 
 const AUTO_PING_SETTINGS_KEYS = {
   claude: "claudeAutoPing",

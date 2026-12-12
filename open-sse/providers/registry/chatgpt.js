@@ -55,6 +55,6 @@ export default {
     trackRefreshAt: true,
   },
   features: {
-    usage: false,
+    usage: true,
   },
 };

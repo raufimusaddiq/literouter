@@ -10,6 +10,7 @@ import { getDeepseekUsage } from "./usage/deepseek.js";
 import { getOpenCodeGoUsage } from "./usage/opencode-go.js";
 import { getGroqUsage } from "./usage/groq.js";
 import { getZedUsage } from "./usage/zed.js";
+import { getChatgptUsage } from "./usage/chatgpt.js";
 import { getXiaomiMimoUsage } from "./usage/xiaomi-mimo.js";
 import { getKenariUsage } from "./usage/kenari.js";
 import { resolveQoderCredentials } from "./qoderModels.js";
@@ -52,6 +53,7 @@ const USAGE_HANDLERS = {
   deepseek: (c) => getDeepseekUsage(c.apiKey, c.proxyOptions),
   groq: (c) => getGroqUsage(c.apiKey, c.proxyOptions),
   zed: (c) => getZedUsage(c.accessToken, c.providerSpecificData, c.proxyOptions),
+  chatgpt: (c) => getChatgptUsage(c),
   "xiaomi-mimo": (c) => getXiaomiMimoUsage(c.accessToken, c.providerSpecificData, c.proxyOptions),
   commandcode: (c) => getCommandCodeUsage(c.apiKey, c.proxyOptions),
   kenari: (c) => getKenariUsage(c.apiKey, c.proxyOptions),
