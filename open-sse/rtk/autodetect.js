@@ -13,6 +13,7 @@ import { readNumbered, READ_NUMBERED_LINE_RE } from "./filters/readNumbered.js";
 import { searchList, SEARCH_LIST_HEADER_RE } from "./filters/searchList.js";
 import { pytest } from "./filters/pytest.js";
 import { goTest, isGoTestJson } from "./filters/goTest.js";
+import { minifyJson, looksLikeJson } from "./filters/minifyJson.js";
 
 const RE_GIT_DIFF = /^diff --git /m;
 const RE_GIT_DIFF_HUNK = /^@@ /m;
@@ -42,6 +43,7 @@ export function detectFilter(text) {
 
   if (RE_BUILD_OUTPUT.test(head)) return buildOutput;
 
+  if (looksLikeJson(text)) return minifyJson;
   if (isMostlyPorcelain(head)) return gitStatus;
 
   const lines = head.split("\n");
