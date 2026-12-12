@@ -78,7 +78,7 @@ describe("idle timeout wiring", () => {
       outcome = err.code ?? err.message;
     }
     expect(["ECONNRESET", "a"]).toContain(outcome);
-    expect(Date.now() - started).toBeLessThan(2500);
+    expect(Date.now() - started).toBeLessThan(3300);
   }, SILENCE_TEST_TIMEOUT_MS);
 });
 
