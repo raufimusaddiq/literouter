@@ -1,6 +1,7 @@
 import { BaseExecutor } from "./base.js";
 import { PROVIDERS } from "../config/providers.js";
 import { refreshProviderCredentials } from "../services/oauthCredentialManager.js";
+import { resolveSessionId } from "../utils/sessionManager.js";
 
 const CHATGPT_UNSUPPORTED_FIELDS = [
   "background", "max_output_tokens", "max_tool_calls", "metadata",
@@ -25,6 +26,30 @@ function foldSystemRole(input) {
   });
 }
 
+const FAST_SUFFIX = "-fast";
+
+export function splitFastModel(model) {
+  if (typeof model !== "string" || !model.endsWith(FAST_SUFFIX) || model.length === FAST_SUFFIX.length) {
+    return { model, fast: false };
+  }
+  return { model: model.slice(0, -FAST_SUFFIX.length), fast: true };
+}
+
+export function parseChatgptCatalog(data) {
+  const entries = Array.isArray(data?.models) ? data.models : [];
+  return entries
+    .filter((entry) => entry?.visibility === "list" && typeof entry.slug === "string" && entry.slug)
+    .flatMap((entry) => {
+      const name = entry.display_name || entry.slug;
+      const fastTier = Array.isArray(entry.service_tiers)
+        ? entry.service_tiers.find((tier) => tier?.id === "priority")
+        : null;
+      const base = { id: entry.slug, name };
+      if (!fastTier || entry.slug.endsWith(FAST_SUFFIX)) return [base];
+      return [base, { id: `${entry.slug}${FAST_SUFFIX}`, name: `${name} ${fastTier.name || "Fast"}` }];
+    });
+}
+
 export class ChatgptExecutor extends BaseExecutor {
   constructor() {
     super("chatgpt", PROVIDERS.chatgpt);
@@ -35,11 +60,20 @@ export class ChatgptExecutor extends BaseExecutor {
     return refreshProviderCredentials("chatgpt", credentials, log);
   }
 
-  transformRequest(model, body) {
+  transformRequest(model, body, stream, credentials) {
     const next = { ...(body || {}) };
+    if (typeof next.prompt_cache_key !== "string" || !next.prompt_cache_key.trim()) {
+      const sessionId = resolveSessionId({
+        headers: credentials?.rawHeaders,
+        body: next,
+        connectionId: credentials?.connectionId,
+        scope: "chatgpt",
+      });
+      if (sessionId) next.prompt_cache_key = sessionId;
+    }
     const requested = typeof next.model === "string" ? next.model : model;
-    const fast = requested === "gpt-6.3-astra-fast";
-    next.model = fast ? "gpt-6.3-astra" : requested;
+    const { model: upstreamModel, fast } = splitFastModel(requested);
+    next.model = upstreamModel;
     next.store = false;
     delete next.conversation;
     delete next.previous_response_id;

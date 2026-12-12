@@ -65,7 +65,6 @@ export const MODEL_PRICING = {
   "gpt-5.6-terra":                { input: 2.00,  output: 12.00, cached: 0.20,  reasoning: 12.00,  cache_creation: 2.50  },
   "gpt-5.6-sol":                  { input: 4.00,  output: 20.00, cached: 0.40,  reasoning: 20.00,  cache_creation: 5.00  },
   "gpt-6.3-astra":                { input: 8.00,  output: 40.00, cached: 0.40,  reasoning: 40.00,  cache_creation: 10.00, long_context: { threshold: 272000, input: 16.00, output: 60.00, cached: 0.80, reasoning: 60.00, cache_creation: 20.00 } },
-  "gpt-6.3-astra-fast":           { input: 16.00, output: 80.00, cached: 0.80,  reasoning: 80.00,  cache_creation: 20.00, long_context: { threshold: 272000, input: 32.00, output: 120.00, cached: 1.60, reasoning: 120.00, cache_creation: 40.00 } },
   "gpt-6.2-astra":                { input: 8.00,  output: 40.00, cached: 0.40,  reasoning: 40.00,  cache_creation: 10.00 },
   "gpt-6.2-sol":                  { input: 2.00,  output: 10.00, cached: 0.10,  reasoning: 10.00,  cache_creation: 2.50  },
   "gpt-6.1-sol":                  { input: 2.00,  output: 10.00, cached: 0.10,  reasoning: 10.00,  cache_creation: 2.50  },
@@ -843,7 +842,28 @@ export function getRuntimePricingForModel(provider, model) {
   return overlay && Object.hasOwn(overlay, model) ? overlay[model] : null;
 }
 
+const FAST_SUFFIX = "-fast";
+const FAST_MULTIPLIER = 2;
+
+function scaleRates(rates, factor) {
+  const scaled = {};
+  for (const [key, value] of Object.entries(rates)) {
+    if (key === "threshold") scaled[key] = value;
+    else if (typeof value === "number") scaled[key] = value * factor;
+    else if (value && typeof value === "object") scaled[key] = scaleRates(value, factor);
+    else scaled[key] = value;
+  }
+  return scaled;
+}
+
 export function getPricingForModel(provider, model) {
+  const direct = lookupPricing(provider, model);
+  if (direct || typeof model !== "string" || !model.endsWith(FAST_SUFFIX)) return direct;
+  const base = lookupPricing(provider, model.slice(0, -FAST_SUFFIX.length));
+  return base ? scaleRates(base, FAST_MULTIPLIER) : null;
+}
+
+function lookupPricing(provider, model) {
   if (!model) return null;
 
   const overlay = getRuntimePricingForModel(provider, model);
