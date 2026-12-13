@@ -124,24 +124,39 @@ const TEXT = gen.constantFrom("You are Korpo.", "# Worker\nBe terse.", "", "   "
 describe("ChatGPT Plan instructions", () => {
   propTest(
     "instructions go out as the leading developer message so a growing conversation keeps its cached prefix",
-    property(TEXT, gen.constantFrom(true, false), (instructions, withTools) => {
+    property(TEXT, gen.constantFrom(true, false), gen.constantFrom(true, false), (instructions, withTools, withInput) => {
+      const input = [{ role: "user", content: [{ type: "input_text", text: "hi" }] }];
       const body = {
         model: "gpt-6.3-astra",
         instructions,
-        input: [{ role: "user", content: [{ type: "input_text", text: "hi" }] }],
+        ...(withInput ? { input } : {}),
         ...(withTools ? { tools: [{ type: "function", name: "terminal", parameters: { type: "object" } }] } : {}),
       };
       const out = new ChatgptExecutor().transformRequest("gpt-6.3-astra", body, true, { connectionId: "c", rawHeaders: {} });
-      expect("instructions" in out).toBe(false);
-      const rest = withTools ? out.input.slice(1) : out.input;
-      if (withTools) expect(out.input[0].type).toBe("additional_tools");
+      const sent = withInput ? input : [];
+      expect("instructions" in out, "instructions field dropped").toBe(false);
+      if (!instructions.trim() && !withInput) {
+        expect(out.input, "nothing invented without input or instructions").toBeUndefined();
+        return;
+      }
+      const toolsLead = withTools && Array.isArray(out.input) && out.input[0]?.type === "additional_tools";
+      if (withTools) expect(toolsLead, "tools fold into the leading additional_tools item").toBe(true);
+      const rest = toolsLead ? out.input.slice(1) : out.input;
       if (instructions.trim()) {
-        expect(rest[0]).toEqual({ role: "developer", content: [{ type: "input_text", text: instructions }] });
-        expect(rest.slice(1)).toEqual(body.input);
+        expect(rest[0], "instructions lead as a developer message").toEqual({ role: "developer", content: [{ type: "input_text", text: instructions }] });
+        expect(rest.slice(1), "client input follows unchanged").toEqual(sent);
       } else {
-        expect(rest).toEqual(body.input);
+        expect(rest, "blank instructions add nothing").toEqual(sent);
       }
     }),
   );
-});
 
+  propTest(
+    "non-string instructions are forwarded untouched",
+    property(gen.constantFrom(null, 42, ["x"]), (instructions) => {
+      const out = new ChatgptExecutor().transformRequest("gpt-6.3-astra", { instructions, input: "hi" }, true, { connectionId: "c", rawHeaders: {} });
+      expect(out.instructions, "non-string instructions kept").toEqual(instructions);
+      expect(out.input.length, "no developer message added").toBe(1);
+    }),
+  );
+});
