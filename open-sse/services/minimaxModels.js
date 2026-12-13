@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import minimaxProvider from "../providers/registry/minimax.js";
 import minimaxCnProvider from "../providers/registry/minimax-cn.js";
@@ -22,6 +22,7 @@ const REGIONS = {
 };
 
 const cache = new Map();
+const cacheSecret = randomBytes(32);
 
 async function fetchModels(url, headers, options) {
   try {
@@ -53,10 +54,10 @@ async function fetchModels(url, headers, options) {
 export async function resolveMiniMaxModels(connection, options = {}) {
   const key = connection?.apiKey;
   const region = REGIONS[connection?.provider];
-  if (!key || !region) return null;
+  if (!key || !Object.hasOwn(REGIONS, connection.provider)) return null;
 
   const settings = typeof options === "function" ? { fetchImpl: options } : options;
-  const fingerprint = createHash("sha256").update(`${connection.provider}:${key}`).digest("hex");
+  const fingerprint = createHmac("sha256", cacheSecret).update(`${connection.provider}:${key}`).digest("hex");
   const previous = cache.get(fingerprint);
   if (previous?.pending) return previous.pending;
   if (previous?.expiresAt > Date.now()) return previous.result;
