@@ -1,4 +1,3 @@
-import { createHmac, randomBytes } from "node:crypto";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import minimaxProvider from "../providers/registry/minimax.js";
 import minimaxCnProvider from "../providers/registry/minimax-cn.js";
@@ -22,7 +21,14 @@ const REGIONS = {
 };
 
 const cache = new Map();
-const cacheSecret = randomBytes(32);
+const transientConnections = new WeakMap();
+
+function catalogCacheKey(connection) {
+  const { provider, id, updatedAt } = connection;
+  if (id && updatedAt) return JSON.stringify([provider, id, updatedAt]);
+  if (!transientConnections.has(connection)) transientConnections.set(connection, crypto.randomUUID());
+  return JSON.stringify([provider, transientConnections.get(connection)]);
+}
 
 async function fetchModels(url, headers, options) {
   try {
@@ -57,8 +63,8 @@ export async function resolveMiniMaxModels(connection, options = {}) {
   if (!key || !Object.hasOwn(REGIONS, connection.provider)) return null;
 
   const settings = typeof options === "function" ? { fetchImpl: options } : options;
-  const fingerprint = createHmac("sha256", cacheSecret).update(`${connection.provider}:${key}`).digest("hex");
-  const previous = cache.get(fingerprint);
+  const cacheKey = catalogCacheKey(connection);
+  const previous = cache.get(cacheKey);
   if (previous?.pending) return previous.pending;
   if (previous?.expiresAt > Date.now()) return previous.result;
 
@@ -89,7 +95,7 @@ export async function resolveMiniMaxModels(connection, options = {}) {
       byId.set(id, { ...existing, id, name: name === id ? existing?.name || id : name });
     }
     const result = names.size ? { models: [...byId.values()] } : null;
-    cache.set(fingerprint, {
+    cache.set(cacheKey, {
       result,
       lists,
       expiresAt: Date.now() + (openai && anthropic ? TTL_MS : RETRY_MS),
@@ -98,6 +104,6 @@ export async function resolveMiniMaxModels(connection, options = {}) {
   })();
 
   if (cache.size >= MAX_ACCOUNTS && !previous) cache.delete(cache.keys().next().value);
-  cache.set(fingerprint, { pending });
+  cache.set(cacheKey, { pending });
   return pending;
 }

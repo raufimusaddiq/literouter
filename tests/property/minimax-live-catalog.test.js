@@ -15,7 +15,7 @@ const CN = {
 };
 
 describe("MiniMax live catalog", () => {
-  it("merges both authenticated catalogs, keeps static models and isolates the cache by region and key", async () => {
+  it("merges both authenticated catalogs, keeps static models and isolates the cache by region and connection", async () => {
     const calls = [];
     const fetchImpl = async (url, init) => {
       calls.push({ url, init });
@@ -80,6 +80,20 @@ describe("MiniMax live catalog", () => {
     expect(cnCalls.map(({ url }) => url).sort()).toEqual([CN.openai, CN.anthropic].sort());
     expect(cn.models.map(({ id }) => id)).toContain("MiniMax-M4");
     expect(cn.models.map(({ id }) => id)).not.toContain("MiniMax-OpenAI-Only");
+  });
+
+  it("reuses a stored connection revision but refreshes after credentials change", async () => {
+    let calls = 0;
+    const fetchImpl = async () => {
+      calls++;
+      return Response.json({ data: [{ id: "MiniMax-M4" }] });
+    };
+    const connection = { provider: "minimax", id: "revision-test", updatedAt: "2026-12-01", apiKey: "first" };
+    await resolveMiniMaxModels(connection, { fetchImpl });
+    await resolveMiniMaxModels({ ...connection }, { fetchImpl });
+    expect(calls).toBe(2);
+    await resolveMiniMaxModels({ ...connection, updatedAt: "2026-12-02", apiKey: "second" }, { fetchImpl });
+    expect(calls).toBe(4);
   });
 
   it("only sends credentials to the fixed regional hosts", async () => {
