@@ -1,4 +1,4 @@
-# Unreleased
+# v1.0.4
 - **API keys**: edit names and notes, set expiry dates and cap usage by tokens or USD (daily, weekly, monthly or lifetime). Existing keys keep their access and budgets. Usage limits apply to subsequent requests; requests already in flight can finish. Unpriced targets are unavailable to cost-limited keys, and the unmetered native Gemini forwarding route rejects metered keys.
 - **Sign-in**: OpenCode Go supports Console sign-in alongside API keys. Google AI Ultra uses Gemini Interactions and requires server-side Google OAuth configuration.
 - **Routing**: MiniMax and MiniMax CN discover models live. Fresh Claude and linked ChatGPT usage can release matching 429 locks. Direct Claude API connections retain signed thinking across tool turns.
