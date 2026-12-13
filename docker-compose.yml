@@ -1,6 +1,6 @@
 services:
   literouter:
-    image: ghcr.io/raufimusaddiq/literouter:1.0.3
+    image: ghcr.io/raufimusaddiq/literouter:1.0.4
     container_name: literouter
     restart: always
     ports:
