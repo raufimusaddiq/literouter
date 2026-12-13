@@ -175,7 +175,13 @@ export const MODEL_PRICING = {
   "coder-model":                  { input: 1.50,  output: 6.00,  cached: 0.75,  reasoning: 9.00,   cache_creation: 1.50  },
 };
 
+const minimaxApiPricing = {
+  "MiniMax-M4": { input: 0.80, output: 3.10, cached: 0.05, reasoning: 3.10 },
+};
+
 export const PROVIDER_PRICING = {
+  minimax: minimaxApiPricing,
+  "minimax-cn": minimaxApiPricing,
   subq: {
     "subq-savant-1.4":    { input: 0, output: 0, cached: 0, reasoning: 0 },
     "subq-savant-latest": { input: 0, output: 0, cached: 0, reasoning: 0 },

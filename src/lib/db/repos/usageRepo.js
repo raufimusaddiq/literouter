@@ -2,7 +2,7 @@ import { getAdapter, getAdapterSync } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 import { fingerprintKey } from "open-sse/utils/keyFingerprint.js";
 import { bucketOf, clearRollupKeyCache, getRollupKeyId, ROLLUP_RETENTION_MS } from "../usageRollup.js";
-import { addBudgetSpend, noteBudgetSpend, pruneBudgetSpend, settleBudgetSpend } from "./keyBudgetRepo.js";
+import { addBudgetSpend, noteBudgetSpend, noteLimitSpend, pruneBudgetSpend, settleBudgetSpend } from "./keyBudgetRepo.js";
 import {
   pendingRequests,
   lastErrorProvider,
@@ -365,6 +365,13 @@ async function noteKeyBudgetSpend(prepared, rawApiKey) {
       cost: prepared.budgetCost,
       ts: Date.parse(prepared.timestamp),
     });
+    prepared.limitKeyId = record.id;
+    noteLimitSpend({
+      keyId: record.id,
+      tokens: prepared.budgetTokens,
+      cost: prepared.budgetCost,
+      ts: Date.parse(prepared.timestamp),
+    });
   } catch (e) {
     console.error("Failed to note key budget spend:", e);
   }
@@ -401,6 +408,7 @@ export async function saveRequestUsage(entry) {
           scheduleUsageFlush();
         }
       } catch (error) {
+        settleBudgetSpend([prepared]);
         reject(error);
       }
     };

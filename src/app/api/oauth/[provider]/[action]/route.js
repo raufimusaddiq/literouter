@@ -271,6 +271,7 @@ export async function GET(request, { params }) {
         "codebuddy-intl",
         "qoder",
         "grok-cli",
+        "opencode-go",
       ];
       let deviceData;
       if (noPkceDeviceProviders.includes(provider)) {
@@ -447,7 +448,7 @@ export async function POST(request, { params }) {
         return json({ error: "Missing device code" }, { status: 400 });
       }
 
-      const noPkceProviders = ["github", "kimi", "kimi-coding", "kilocode", "codebuddy-cn", "codebuddy-intl"];
+      const noPkceProviders = ["github", "kimi", "kimi-coding", "kilocode", "codebuddy-cn", "codebuddy-intl", "opencode-go"];
       let result;
       if (noPkceProviders.includes(provider)) {
         result = await pollForToken(provider, deviceCode, null, extraData);

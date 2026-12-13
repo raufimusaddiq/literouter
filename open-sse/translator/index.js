@@ -113,7 +113,7 @@ export function translateRequest(sourceFormat, targetFormat, model, body, stream
   }
 
   if (targetFormat === FORMATS.CLAUDE) {
-    result = prepareClaudeRequest(result, provider);
+    result = prepareClaudeRequest(result, provider, connectionId || credentials?.connectionId || credentials?.id || null);
     if (Array.isArray(result?.messages)) result.messages = ensureTrailingUserTurn(result.messages, clientLastRole);
   }
 

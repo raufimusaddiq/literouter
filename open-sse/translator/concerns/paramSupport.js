@@ -28,6 +28,7 @@ const STRIP_RULES = [
   },
   { provider: "nvidia", match: /minimax/i, drop: ["thinking"] },
   { provider: "opencode-go", match: /^deepseek/i, drop: ["response_format"] },
+  { provider: "opencode-go", match: /^muse-ember-1\.1-free(?:\([^()]+\))?$/i, drop: ["stop"] },
   { provider: "openai", renameParams: { max_tokens: "max_completion_tokens" } },
 ];
 

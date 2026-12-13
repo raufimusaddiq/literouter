@@ -2,6 +2,7 @@ const STEPS = [
   ["api key secret warning", async () => (await import("@/lib/auth/apiKeySecretWarning")).warnIfWeakApiKeySecret()],
   ["console log capture", async () => (await import("@/lib/consoleLogBuffer")).initConsoleLogCapture()],
   ["catalog source", async () => (await import("open-sse/providers/catalogOverride.js")).installCatalogSource()],
+  ["custom caps source", async () => (await import("./customCapsOverride.js")).installCustomCapsSource()],
   ["model catalog sync", async () => (await import("@/lib/modelCatalog/sync.js")).startModelCatalogSync()],
   ["kenari catalog sync", async () => (await import("@/lib/modelCatalog/kenariSync.js")).startKenariCatalogSync()],
   ["outbound proxy", async () => import("@/lib/network/initOutboundProxy")],

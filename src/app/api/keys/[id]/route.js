@@ -2,6 +2,7 @@ import { json } from "@/server/http.js";
 import { deleteApiKey, getApiKeyById, updateApiKey } from "@/lib/localDb";
 import { validateKeyAccessInput } from "@/shared/utils/keyAccess.js";
 import { validateKeyBudgetInput } from "@/shared/utils/keyBudget.js";
+import { validateKeyLimitInput, validateKeyProfileInput } from "@/shared/utils/keyLimits.js";
 import { getBudgetSpend } from "@/lib/db/repos/keyBudgetRepo.js";
 
 export async function GET(request, { params }) {
@@ -31,6 +32,9 @@ export async function PUT(request, { params }) {
 
     const updateData = {};
     if (isActive !== undefined) updateData.isActive = isActive;
+    const profile = validateKeyProfileInput(body);
+    if (!profile.ok) return json({ error: profile.error }, { status: 400 });
+    Object.assign(updateData, profile.value);
     if (access !== undefined) {
       const checked = validateKeyAccessInput(access);
       if (!checked.ok) return json({ error: checked.error }, { status: 400 });
@@ -41,6 +45,9 @@ export async function PUT(request, { params }) {
       if (!checked.ok) return json({ error: checked.error }, { status: 400 });
       updateData.budget = checked.value;
     }
+    const limits = validateKeyLimitInput(body);
+    if (!limits.ok) return json({ error: limits.error }, { status: 400 });
+    Object.assign(updateData, limits.value);
 
     const updated = await updateApiKey(id, updateData);
     const key = updated?.budget ? { ...updated, budgetUsage: await getBudgetSpend(updated.id, updated.budget.period) } : updated;

@@ -633,6 +633,54 @@ export async function refreshCodebuddyIntlToken(refreshToken, log) {
   }, log);
 }
 
+export async function refreshOpencodeToken(refreshToken, log) {
+  const config = PROVIDER_OAUTH["opencode-go"];
+  if (!config?.tokenUrl || !refreshToken) return null;
+  return dedupRefresh("opencode-console", refreshToken, async () => {
+    try {
+      const response = await fetch(config.tokenUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "User-Agent": config.userAgent || "opencode",
+        },
+        body: JSON.stringify({
+          grant_type: "refresh_token",
+          refresh_token: refreshToken,
+          client_id: config.clientId,
+        }),
+        signal: refreshSignal(),
+      });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || data?.error) {
+        if (response.status === 400 && data?.error === "invalid_grant") {
+          log?.warn?.("TOKEN_REFRESH", "OpenCode Console refresh token rejected — sign-in gone");
+          return { error: "invalid_grant" };
+        }
+        log?.error?.("TOKEN_REFRESH", "Failed to refresh OpenCode Console token", {
+          status: response.status,
+          error: data?.error || `HTTP ${response.status}`,
+        });
+        return null;
+      }
+      if (!data?.access_token) {
+        log?.error?.("TOKEN_REFRESH", "OpenCode Console refresh returned no access_token");
+        return null;
+      }
+      return {
+        accessToken: data.access_token,
+        refreshToken: data.refresh_token || refreshToken,
+        expiresIn: data.expires_in,
+        ...(data.org_id ? { providerSpecificData: { orgId: data.org_id } } : {}),
+      };
+    } catch (error) {
+      log?.error?.("TOKEN_REFRESH", `Error refreshing OpenCode Console token: ${error.message}`);
+      return null;
+    }
+  }, log);
+}
+
 export function refreshZedToken() {
   return null;
 }

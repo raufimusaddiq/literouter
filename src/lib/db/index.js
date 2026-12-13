@@ -4,6 +4,7 @@ import { stringifyJson, parseJson } from "./helpers/jsonCol.js";
 import { keyAccessFromColumns, keyAccessToColumns, validateKeyAccessInput } from "@/shared/utils/keyAccess.js";
 import { KEY_ACCESS_UNRESTRICTED } from "@/shared/constants/keyAccess.js";
 import { budgetToColumns, storedBudget, validateKeyBudgetInput } from "@/shared/utils/keyBudget.js";
+import { validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
 
 export {
   getSettings, updateSettings, isCloudEnabled, getCloudUrl, exportSettings,
@@ -27,7 +28,7 @@ export {
 } from "./repos/proxyPoolsRepo.js";
 
 export {
-  getApiKeys, getApiKeyById, getApiKeyByKey, createApiKey, updateApiKey, deleteApiKey, validateApiKey,
+  getApiKeys, getApiKeyById, getApiKeyByKey, createApiKey, updateApiKey, deleteApiKey, validateApiKey, getApiKeyPeriodUsage,
 } from "./repos/apiKeysRepo.js";
 
 export {
@@ -66,16 +67,30 @@ function exportedBudget(row) {
   return { budget: invalid ? { period: row.budgetPeriod, maxTokens: row.budgetMaxTokens, maxCost: row.budgetMaxCost } : budget };
 }
 
+function exportedLimit(row) {
+  const present = row.limitType != null || row.limitValue != null || row.limitReset != null || row.expiresAt != null;
+  if (!present) return { limit: null, expiresAt: null };
+  const checked = validateKeyLimitInput({
+    limit: row.limitType != null || row.limitValue != null || row.limitReset != null
+      ? { type: row.limitType, value: row.limitValue, reset: row.limitReset || "never" }
+      : null,
+    expiresAt: row.expiresAt,
+  });
+  if (!checked.ok) throw new Error(`apiKeys ${row.id}: ${checked.error}`);
+  return { limit: checked.value.limit ?? null, expiresAt: checked.value.expiresAt ?? null };
+}
+
 export async function exportDb() {
   const db = await getAdapter();
   const { exportSettings } = await import("./repos/settingsRepo.js");
 
   const out = {
     settings: await exportSettings(),
+    apiKeyBudgetSpend: db.all(`SELECT keyId, window, tokens, cost FROM apiKeyBudgetSpend`),
     providerConnections: db.all(`SELECT * FROM providerConnections`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, provider: r.provider, authType: r.authType, name: r.name, email: r.email, priority: r.priority, isActive: r.isActive === 1, createdAt: r.createdAt, updatedAt: r.updatedAt })),
     providerNodes: db.all(`SELECT * FROM providerNodes`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, type: r.type, name: r.name, createdAt: r.createdAt, updatedAt: r.updatedAt })),
     proxyPools: db.all(`SELECT * FROM proxyPools`).map((r) => ({ ...parseJson(r.data, {}), id: r.id, isActive: r.isActive === 1, testStatus: r.testStatus, createdAt: r.createdAt, updatedAt: r.updatedAt })),
-    apiKeys: db.all(`SELECT * FROM apiKeys`).map((r) => ({ id: r.id, key: r.key, name: r.name, machineId: r.machineId, isActive: r.isActive === 1, createdAt: r.createdAt, access: keyAccessFromColumns(r.accessRestricted, r.accessAllow), ...exportedBudget(r) })),
+    apiKeys: db.all(`SELECT * FROM apiKeys`).map((r) => ({ id: r.id, key: r.key, name: r.name, note: r.note || null, machineId: r.machineId, isActive: r.isActive === 1, createdAt: r.createdAt, access: keyAccessFromColumns(r.accessRestricted, r.accessAllow), ...exportedBudget(r), ...exportedLimit(r) })),
     combos: db.all(`SELECT * FROM combos`).map((r) => ({ id: r.id, name: r.name, kind: r.kind, models: parseJson(r.models, []), createdAt: r.createdAt, updatedAt: r.updatedAt })),
     modelAliases: {},
     customModels: [],
@@ -145,12 +160,26 @@ export async function importDb(payload) {
         if (!checkedBudget.ok) throw new Error(`apiKeys ${k.id}: ${checkedBudget.error}`);
         budget = checkedBudget.value;
       }
+      let limit = null;
+      let expiresAt = null;
+      if (k.limit !== undefined || k.expiresAt !== undefined) {
+        const checkedLimit = validateKeyLimitInput({ limit: k.limit, expiresAt: k.expiresAt });
+        if (!checkedLimit.ok) throw new Error(`apiKeys ${k.id}: ${checkedLimit.error}`);
+        limit = checkedLimit.value.limit ?? null;
+        expiresAt = checkedLimit.value.expiresAt ?? null;
+      }
       const cols = keyAccessToColumns(access);
       const budgetCols = budgetToColumns(budget);
       db.run(
-        `INSERT OR REPLACE INTO apiKeys(id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow, budgetPeriod, budgetMaxTokens, budgetMaxCost) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [k.id, k.key, k.name || null, k.machineId || null, k.isActive === false ? 0 : 1, k.createdAt || new Date().toISOString(), cols.accessRestricted, cols.accessAllow, budgetCols.budgetPeriod, budgetCols.budgetMaxTokens, budgetCols.budgetMaxCost]
+        `INSERT OR REPLACE INTO apiKeys(id, key, name, note, machineId, isActive, createdAt, accessRestricted, accessAllow, budgetPeriod, budgetMaxTokens, budgetMaxCost, limitType, limitValue, limitReset, expiresAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [k.id, k.key, k.name || null, k.note || null, k.machineId || null, k.isActive === false ? 0 : 1, k.createdAt || new Date().toISOString(), cols.accessRestricted, cols.accessAllow, budgetCols.budgetPeriod, budgetCols.budgetMaxTokens, budgetCols.budgetMaxCost, limit?.type || null, limit?.value || null, limit?.reset || null, expiresAt]
       );
+    }
+    for (const { keyId, window, tokens, cost } of payload.apiKeyBudgetSpend || []) {
+      if (typeof keyId !== "string" || typeof window !== "string" || !Number.isSafeInteger(tokens) || tokens < 0 || !Number.isFinite(cost) || cost < 0) {
+        throw new Error("Invalid API key usage counter");
+      }
+      db.run(`INSERT INTO apiKeyBudgetSpend(keyId, window, tokens, cost) VALUES(?, ?, ?, ?)`, [keyId, window, tokens, cost]);
     }
     for (const c of payload.combos || []) {
       db.run(

@@ -81,7 +81,7 @@ export const MODEL_CAPABILITIES = {
   "coder-model":       { reasoning: true, thinkingFormat: "qwen", contextWindow: 1000000 },
   "qwen4-35b-a3b-uncensored": { vision: true, videoInput: true, reasoning: true, thinkingFormat: "qwen", contextWindow: 1048576, maxOutput: 131072 },
 
-  "glm-5.4":           { reasoning: true, thinkingFormat: "zai", thinkingEffortSupported: true, thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 131072 },
+  "glm-5.4":           { vision: true, videoInput: true, pdf: true, reasoning: true, thinkingFormat: "zai", thinkingEffortSupported: true, thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 131072 },
   "kimi-k3":           { vision: true, videoInput: true, reasoning: true, thinkingFormat: "kimi", thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 131072 },
   "k3":                { vision: true, videoInput: true, reasoning: true, thinkingFormat: "kimi", thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 131072 },
   "kimi-k3.1-pro":     { vision: true, videoInput: true, reasoning: true, thinkingFormat: "kimi", thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 131072 },
@@ -122,6 +122,9 @@ const KIRO_GPT_5_6_CAPABILITIES = { vision: true, reasoning: true, search: true,
 const DEVIN_CLI_GPT_CAPS = { vision: true, reasoning: true, search: true, thinkingFormat: "openai", contextWindow: 200000, maxOutput: 128000 };
 
 export const PROVIDER_CAPABILITIES = {
+  minimax: {
+    "MiniMax-M4": { tools: true, vision: true, reasoning: true, thinkingFormat: "claude-adaptive", thinkingCanDisable: false, contextWindow: 1000000, maxOutput: 262144 },
+  },
   "mistral": {
     "mistral-large-latest": { vision: true, contextWindow: 1048576 },
     "mistral-large-4": { vision: true, contextWindow: 1048576 },
@@ -240,6 +243,7 @@ export const PROVIDER_CAPABILITIES = {
 PROVIDER_CAPABILITIES["qoder-cn"] = PROVIDER_CAPABILITIES["qoder"];
 PROVIDER_CAPABILITIES.dv = PROVIDER_CAPABILITIES["devin-cli"];
 PROVIDER_CAPABILITIES.devin = PROVIDER_CAPABILITIES["devin-cli"];
+PROVIDER_CAPABILITIES["minimax-cn"] = PROVIDER_CAPABILITIES.minimax;
 
 const SENSENOVA_INTL_CHAT = {
   vision: true,
@@ -330,6 +334,10 @@ PROVIDER_CAPABILITIES.deeprelay = {
   "muse-spark-open-816b-a42b":    { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 131072 },
   "muse-glimmer-30b":             { contextWindow: 131072, maxOutput: 16384 },
   "gpt-oss-120b":                 { reasoning: true, thinkingFormat: "openai", contextWindow: 131072, maxOutput: 8192 },
+};
+
+PROVIDER_CAPABILITIES["google-ai-plan"] = {
+  "gemini-flash-lite-latest": { vision: true, audioInput: true, videoInput: true, reasoning: true, search: true, thinkingFormat: "gemini-level", thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 65536 },
 };
 
 PROVIDER_CAPABILITIES["cloudflare-ai"] = {
@@ -446,6 +454,7 @@ export const PATTERN_CAPABILITIES = [
 
   { pattern: "*glm-5.3*",       caps: { reasoning: true, thinkingFormat: "zai", thinkingEffortSupported: true, thinkingCanDisable: false, contextWindow: 1000000, maxOutput: 131072 } },
   { pattern: "*glm-5.2*",       caps: { reasoning: true, thinkingFormat: "zai", thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 128000 } },
+  { pattern: "*glm-5.4*",       caps: MODEL_CAPABILITIES["glm-5.4"] },
   { pattern: "*glm-5*",         caps: { reasoning: true, thinkingFormat: "zai", contextWindow: 200000, maxOutput: 128000 } },
   { pattern: "*glm-4.7*",       caps: { reasoning: true, thinkingFormat: "zai", contextWindow: 200000, maxOutput: 128000 } },
   { pattern: "*glm-4*",         caps: { reasoning: true, thinkingFormat: "zai", contextWindow: 200000 } },
@@ -545,7 +554,7 @@ function getCatalogSource() {
 }
 
 export function getProviderLiveData(providerInput, model) {
-  const provider = ALIAS_TO_PROVIDER_ID[providerInput] || providerInput;
+  const provider = registeredProviderId(providerInput) || providerInput;
   if (provider !== "kenari" || !model) return null;
   const source = getCatalogSource();
   if (typeof source?.getProviderLive !== "function") return null;
@@ -566,6 +575,16 @@ function applyProviderLive(result, live) {
     if (live.reasoningToggle === false) out.thinkingCanDisable = false;
   }
   return out;
+}
+
+let customCapsSource = null;
+
+export function setCustomCapsSource(source) {
+  customCapsSource = source;
+}
+
+export function registeredProviderId(alias) {
+  return own(ALIAS_TO_PROVIDER_ID, alias) ? ALIAS_TO_PROVIDER_ID[alias] : null;
 }
 
 function refine(base, provider, model) {
@@ -637,11 +656,18 @@ function isCommandCodeTextOnly(model) {
 export function getCapabilitiesForModel(providerInput, model, catalogProvider) {
   if (!model) return { ...DEFAULT_CAPABILITIES };
 
-  const provider = ALIAS_TO_PROVIDER_ID[providerInput] || providerInput;
+  const provider = registeredProviderId(providerInput) || providerInput;
   catalogProvider = catalogProvider || provider;
   const resolved = resolveFromTables(provider, model, catalogProvider);
   const live = getProviderLiveData(provider, model);
-  return live ? applyProviderLive(resolved, live) : resolved;
+  const result = live ? applyProviderLive(resolved, live) : resolved;
+  const declared = customCapsSource?.getDeclaredCaps(provider, model);
+  if (declared) {
+    for (const key of Object.keys(declared)) {
+      if (declared[key] === true && typeof result[key] === "boolean") result[key] = true;
+    }
+  }
+  return result;
 }
 
 function resolveFromTables(provider, model, catalogProvider = provider) {
@@ -658,6 +684,7 @@ function resolveFromTables(provider, model, catalogProvider = provider) {
       thinkingFormat: "commandcode",
       thinkingEffortSupported: true,
       vision: !isCommandCodeTextOnly(model),
+      ...(/^glm-5[.-]4(?:-|$)/i.test(baseModel) && { videoInput: true, pdf: true }),
       contextWindow: 1000000,
       maxOutput: 200000,
     };

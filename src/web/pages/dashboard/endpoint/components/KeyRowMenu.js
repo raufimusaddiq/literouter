@@ -4,7 +4,7 @@ import { useState, useRef } from "react";
 import PropTypes from "prop-types";
 import { useMenuKeys } from "@/shared/hooks/useMenuKeys";
 
-export default function KeyRowMenu({ keyName, onCopy, onDelete }) {
+export default function KeyRowMenu({ keyName, onEdit, onCopy, onDelete }) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef(null);
   const menuRef = useRef(null);
@@ -30,6 +30,10 @@ export default function KeyRowMenu({ keyName, onCopy, onDelete }) {
       </button>
       {open && (
         <div ref={menuRef} role="menu" className="absolute right-0 top-full z-20 mt-1 w-40 overflow-hidden rounded-lg border border-line-strong bg-raise py-1 shadow-float">
+          <button type="button" role="menuitem" tabIndex={-1} className={`${item} text-ink`} onClick={() => { close(true); onEdit(); }}>
+            <span aria-hidden="true" className="material-symbols-outlined text-[16px]">edit</span>
+            Edit
+          </button>
           <button type="button" role="menuitem" tabIndex={-1} className={`${item} text-ink`} onClick={() => { close(true); onCopy(); }}>
             <span aria-hidden="true" className="material-symbols-outlined text-[16px]">content_copy</span>
             Copy key
@@ -46,6 +50,7 @@ export default function KeyRowMenu({ keyName, onCopy, onDelete }) {
 
 KeyRowMenu.propTypes = {
   keyName: PropTypes.string,
+  onEdit: PropTypes.func.isRequired,
   onCopy: PropTypes.func.isRequired,
   onDelete: PropTypes.func.isRequired,
 };

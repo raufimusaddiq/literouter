@@ -1,5 +1,5 @@
 import { GatewayTimeoutError, readWithIdleTimeout } from "../utils/requestTimeouts.js";
-import { NON_STREAM_TOTAL_TIMEOUT_MS, STREAM_STALL_TIMEOUT_MS } from "../config/runtimeConfig.js";
+import { NON_STREAM_TOTAL_TIMEOUT_MS, RESPONSES_JSON_IDLE_TIMEOUT_MS } from "../config/runtimeConfig.js";
 
 function processSSEMessage(msg, state) {
   if (!msg.trim()) return;
@@ -60,19 +60,16 @@ export async function convertResponsesStreamToJson(stream, { signal, idleMs, tot
     items: new Map()
   };
 
-  const bounded = signal !== undefined || idleMs !== undefined || totalMs !== undefined;
   const deadline = Date.now() + (totalMs ?? NON_STREAM_TOTAL_TIMEOUT_MS);
   try {
     while (true) {
-      let chunk;
-      if (bounded) {
-        const remaining = deadline - Date.now();
-        if (remaining <= 0) throw new GatewayTimeoutError("upstream body not finished in time", "total");
-        chunk = await readWithIdleTimeout(reader, { signal, timeoutMs: Math.min(idleMs ?? STREAM_STALL_TIMEOUT_MS, remaining) });
-      } else {
-        chunk = await reader.read();
-      }
-      const { done, value } = chunk;
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new GatewayTimeoutError("upstream body not finished in time", "total");
+      const { done, value } = await readWithIdleTimeout(reader, {
+        signal,
+        timeoutMs: Math.min(idleMs ?? RESPONSES_JSON_IDLE_TIMEOUT_MS, remaining),
+        message: "upstream Responses stream stalled while preparing JSON",
+      });
       if (done) break;
 
       const text = decoder.decode(value, { stream: true });
@@ -91,7 +88,7 @@ export async function convertResponsesStreamToJson(stream, { signal, idleMs, tot
       processSSEMessage(buffer, state);
     }
   } catch (error) {
-    if (bounded) { try { await reader.cancel(error); } catch {} }
+    reader.cancel(error).catch(() => {});
     throw error;
   } finally {
     try { reader.releaseLock(); } catch {}

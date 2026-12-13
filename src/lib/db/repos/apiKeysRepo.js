@@ -3,6 +3,9 @@ import { safeEqual } from "@/shared/utils/safeEqual.js";
 import { getAdapter } from "../driver.js";
 import { keyAccessFromColumns, keyAccessToColumns } from "@/shared/utils/keyAccess.js";
 import { budgetToColumns, storedBudget } from "@/shared/utils/keyBudget.js";
+import { isKeyExpired, limitPeriodBounds, validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
+import { clearBudgetSpend, getLimitSpend } from "./keyBudgetRepo.js";
+import { fingerprintKey } from "open-sse/utils/keyFingerprint.js";
 import { KEY_ACCESS_UNRESTRICTED } from "@/shared/constants/keyAccess.js";
 
 const keyCache = global.__liteRouterApiKeyCache ??= { rows: null, expiresAt: 0 };
@@ -20,24 +23,44 @@ function findRowByKey(rows, key) {
 async function allKeys() {
   if (keyCache.rows && keyCache.expiresAt > Date.now()) return keyCache.rows;
   const db = await getAdapter();
-  keyCache.rows = db.all(`SELECT id, key, name, isActive, accessRestricted, accessAllow, budgetPeriod, budgetMaxTokens, budgetMaxCost FROM apiKeys`);
+  keyCache.rows = db.all(`SELECT id, key, name, isActive, accessRestricted, accessAllow, budgetPeriod, budgetMaxTokens, budgetMaxCost, limitType, limitValue, limitReset, expiresAt FROM apiKeys`);
   keyCache.expiresAt = Date.now() + CACHE_TTL_MS;
   return keyCache.rows;
+}
+
+function storedLimit(row) {
+  const present = row.limitType != null || row.limitValue != null || row.limitReset != null;
+  if (!present) return { limit: null, invalid: false };
+  const checked = validateKeyLimitInput({
+    limit: { type: row.limitType, value: row.limitValue, reset: row.limitReset || "never" },
+  });
+  return checked.ok
+    ? { limit: checked.value.limit, invalid: false }
+    : { limit: null, invalid: true };
+}
+
+function limitToColumns(limit) {
+  return limit ? [limit.type, limit.value, limit.reset] : [null, null, null];
 }
 
 function rowToKey(row) {
   if (!row) return null;
   const stored = storedBudget(row.budgetPeriod, row.budgetMaxTokens, row.budgetMaxCost);
+  const storedLimits = storedLimit(row);
   return {
     id: row.id,
     key: row.key,
     name: row.name,
+    note: row.note || null,
     machineId: row.machineId,
     isActive: row.isActive === 1 || row.isActive === true,
     createdAt: row.createdAt,
     access: keyAccessFromColumns(row.accessRestricted, row.accessAllow),
     budget: stored.budget,
     budgetInvalid: stored.invalid,
+    limit: storedLimits.limit,
+    limitInvalid: storedLimits.invalid,
+    expiresAt: row.expiresAt || null,
   };
 }
 
@@ -58,7 +81,7 @@ export async function getApiKeyByKey(key) {
   return rowToKey(findRowByKey(await allKeys(), key));
 }
 
-export async function createApiKey(name, machineId) {
+export async function createApiKey(name, machineId, limits = {}) {
   if (!machineId) throw new Error("machineId is required");
   const db = await getAdapter();
   const { generateApiKeyWithMachine } = await import("@/shared/utils/apiKey");
@@ -66,17 +89,21 @@ export async function createApiKey(name, machineId) {
   const apiKey = {
     id: crypto.randomUUID(),
     name,
+    note: null,
     key: result.key,
     machineId,
     isActive: true,
     createdAt: new Date().toISOString(),
     access: { restricted: false, allow: [] },
     budget: null,
+    limit: limits.limit || null,
+    expiresAt: limits.expiresAt || null,
   };
   const cols = keyAccessToColumns(KEY_ACCESS_UNRESTRICTED);
   db.run(
-    `INSERT INTO apiKeys(id, key, name, machineId, isActive, createdAt, accessRestricted, accessAllow) VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
-    [apiKey.id, apiKey.key, apiKey.name, apiKey.machineId, 1, apiKey.createdAt, cols.accessRestricted, cols.accessAllow]
+    `INSERT INTO apiKeys(id, key, name, note, machineId, isActive, createdAt, accessRestricted, accessAllow, limitType, limitValue, limitReset, expiresAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [apiKey.id, apiKey.key, apiKey.name, apiKey.note, apiKey.machineId, 1, apiKey.createdAt, cols.accessRestricted, cols.accessAllow,
+      ...limitToColumns(apiKey.limit), apiKey.expiresAt]
   );
   invalidateApiKeyCache();
   return apiKey;
@@ -93,9 +120,14 @@ export async function updateApiKey(id, data) {
     const budget = Object.hasOwn(data, "budget")
       ? budgetToColumns(data.budget)
       : { budgetPeriod: row.budgetPeriod, budgetMaxTokens: row.budgetMaxTokens, budgetMaxCost: row.budgetMaxCost };
+    const limit = Object.hasOwn(data, "limit")
+      ? limitToColumns(data.limit)
+      : [row.limitType, row.limitValue, row.limitReset];
+    const expiresAt = Object.hasOwn(data, "expiresAt") ? data.expiresAt || null : row.expiresAt;
     db.run(
-      `UPDATE apiKeys SET key = ?, name = ?, machineId = ?, isActive = ?, accessRestricted = ?, accessAllow = ?, budgetPeriod = ?, budgetMaxTokens = ?, budgetMaxCost = ? WHERE id = ?`,
-      [merged.key, merged.name, merged.machineId, merged.isActive ? 1 : 0, cols.accessRestricted, cols.accessAllow, budget.budgetPeriod, budget.budgetMaxTokens, budget.budgetMaxCost, id]
+      `UPDATE apiKeys SET key = ?, name = ?, note = ?, machineId = ?, isActive = ?, accessRestricted = ?, accessAllow = ?, budgetPeriod = ?, budgetMaxTokens = ?, budgetMaxCost = ?, limitType = ?, limitValue = ?, limitReset = ?, expiresAt = ? WHERE id = ?`,
+      [merged.key, merged.name, merged.note || null, merged.machineId, merged.isActive ? 1 : 0, cols.accessRestricted, cols.accessAllow, budget.budgetPeriod, budget.budgetMaxTokens, budget.budgetMaxCost,
+        ...limit, expiresAt, id]
     );
     result = rowToKey(db.get(`SELECT * FROM apiKeys WHERE id = ?`, [id]));
   });
@@ -110,6 +142,7 @@ export async function deleteApiKey(id) {
     db.run(`DELETE FROM apiKeyBudgetSpend WHERE keyId = ?`, [id]);
     changes = db.run(`DELETE FROM apiKeys WHERE id = ?`, [id])?.changes ?? 0;
   });
+  clearBudgetSpend(id);
   invalidateApiKeyCache();
   return changes > 0;
 }
@@ -117,6 +150,22 @@ export async function deleteApiKey(id) {
 export async function validateApiKey(key) {
   if (!key) return false;
   const row = findRowByKey(await allKeys(), key);
-  if (!row) return false;
+  if (!row || isKeyExpired(row)) return false;
   return row.isActive === 1 || row.isActive === true;
+}
+
+export async function getApiKeyPeriodUsage(keyOrRecord, reset, now = new Date()) {
+  const record = typeof keyOrRecord === "string" ? await getApiKeyByKey(keyOrRecord) : keyOrRecord;
+  if (record?.id) return getLimitSpend(record.id, reset, now.getTime());
+  const key = typeof keyOrRecord === "string" ? keyOrRecord : keyOrRecord?.key;
+  const fingerprint = fingerprintKey(key);
+  if (!fingerprint) return { cost: 0, tokens: 0 };
+  const db = await getAdapter();
+  const { start } = limitPeriodBounds(reset, now);
+  const row = db.get(
+    `SELECT COALESCE(SUM(cost), 0) AS cost, COALESCE(SUM(promptTokens + completionTokens), 0) AS tokens
+     FROM usageHistory WHERE apiKey = ?${start ? " AND timestamp >= ?" : ""}`,
+    start ? [fingerprint, start.toISOString()] : [fingerprint]
+  );
+  return { cost: row?.cost || 0, tokens: row?.tokens || 0 };
 }

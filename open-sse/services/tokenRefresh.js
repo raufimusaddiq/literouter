@@ -16,8 +16,10 @@ import {
   refreshCodebuddyToken,
   refreshCodebuddyIntlToken,
   refreshZedToken,
+  refreshOpencodeToken,
   classifyOAuthRefreshError,
 } from "./tokenRefresh/providers.js";
+import { refreshGoogleAiPlanToken } from "./googleAiPlanAuth.js";
 
 export {
   refreshAccessToken,
@@ -33,6 +35,7 @@ export {
   refreshCodebuddyToken,
   refreshCodebuddyIntlToken,
   refreshZedToken,
+  refreshOpencodeToken,
   classifyOAuthRefreshError,
 };
 
@@ -130,6 +133,7 @@ function vertexRefreshHandler(c, log) {
 const REFRESH_HANDLERS = {
   "gemini-cli": (c, log) => refreshGoogleToken(c.refreshToken, PROVIDERS["gemini-cli"].clientId, PROVIDERS["gemini-cli"].clientSecret, log),
   antigravity: (c, log) => refreshGoogleToken(c.refreshToken, PROVIDERS.antigravity.clientId, PROVIDERS.antigravity.clientSecret, log),
+  "google-ai-plan": (c, log) => refreshGoogleAiPlanToken(c, log),
   claude: async (c, log) => {
     const { refreshClaudeToken } = await import("../../src/lib/claudeAgent/profile.js");
     return refreshClaudeToken(c, (creds) => refreshClaudeOAuthToken(creds?.refreshToken || c.refreshToken, log));
@@ -148,6 +152,7 @@ const REFRESH_HANDLERS = {
   zed: () => refreshZedToken(),
   kimi: (c, log) => refreshKimiToken(c.refreshToken, c, log),
   "kimi-coding": (c, log) => refreshKimiToken(c.refreshToken, c, log),
+  "opencode-go": (c, log) => refreshOpencodeToken(c.refreshToken, log),
   vertex: vertexRefreshHandler,
   "vertex-partner": vertexRefreshHandler
 };

@@ -1,4 +1,4 @@
-const PROVIDER_SPECIFIC_SECRETS = ["opendesignControlKey"];
+const PROVIDER_SPECIFIC_SECRETS = ["opendesignControlKey", "dpopJwk"];
 
 export function describeUsageLink(usageLink) {
   if (!usageLink || typeof usageLink !== "object") return {};

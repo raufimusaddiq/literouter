@@ -32,6 +32,9 @@ export default {
       header: "Authorization",
       scheme: "bearer",
     },
+    quirks: {
+      reasoningAliasFields: true,
+    },
     timeoutMs: 180000,
     retry: { 502: { attempts: 1, delayMs: 2000 } },
     usage: { url: "https://amr-api.open-design.ai/api/v1/workspaces" },

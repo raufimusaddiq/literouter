@@ -9,7 +9,19 @@ import { isClaudeOAuthConnection } from "@/lib/claudeAgent/install.js";
 import { catalogListsModel, readClaudeCatalog } from "open-sse/services/claudeCatalog.js";
 import { getAntigravityQuotaCache } from "./antigravityQuota.js";
 import { extractClientApiKey } from "./keyAccess.js";
+import { recoverClaudeRateLimitLocks } from "./claudeQuotaRecovery.js";
+import { recoverChatgptRateLimitLocks } from "./chatgptQuotaRecovery.js";
+import { withTimeout } from "@/lib/asyncLimits.js";
 import * as log from "../utils/logger.js";
+
+export { releaseRateLimitFromUsage } from "./quotaRecovery.js";
+
+const RATE_LIMIT_RECOVERY = {
+  claude: recoverClaudeRateLimitLocks,
+  chatgpt: recoverChatgptRateLimitLocks,
+};
+
+const RATE_LIMIT_RECOVERY_TIMEOUT_MS = 5_000;
 
 const selectionState = globalThis.__liteRouterSelectionState ??= new Map();
 
@@ -64,6 +76,22 @@ function githubMonthlyResetMs(status, errorText, provider) {
 }
 
 export async function getProviderCredentials(provider, excludeConnectionIds = null, model = null, options = {}) {
+  const credentials = await selectProviderCredentials(provider, excludeConnectionIds, model, options);
+  const providerId = resolveProviderId(provider);
+  const recoverRateLimitLocks = RATE_LIMIT_RECOVERY[providerId];
+  if (!recoverRateLimitLocks) return credentials;
+
+  if (!credentials?.allRateLimited) {
+    withTimeout(() => recoverRateLimitLocks(providerId, model), RATE_LIMIT_RECOVERY_TIMEOUT_MS, "Quota recovery").catch(() => {});
+    return credentials;
+  }
+
+  const recovered = await withTimeout(
+    () => recoverRateLimitLocks(providerId, model),
+    RATE_LIMIT_RECOVERY_TIMEOUT_MS,
+    "Quota recovery",
+  ).catch(() => false);
+  if (!recovered) return credentials;
   return selectProviderCredentials(provider, excludeConnectionIds, model, options);
 }
 
@@ -264,8 +292,13 @@ export async function markAccountUnavailable(connectionId, status, errorText, pr
     if (!shouldFallback) return null;
     decision = { shouldFallback: true, cooldownMs };
     lockUpdate = buildModelLockUpdate(githubResetAtMs ? null : model, cooldownMs);
+    const quotaLockExpiries = Object.fromEntries(Object.entries(existing.quotaLockExpiries || {}).filter(
+      ([key, expiry]) => existing[key] === expiry && Date.parse(expiry) > Date.now() && !Object.hasOwn(lockUpdate, key)
+    ));
+    if (Number(status) === 429) Object.assign(quotaLockExpiries, lockUpdate);
     return {
       ...lockUpdate,
+      quotaLockExpiries,
       testStatus: "unavailable",
       lastError: reason,
       errorCode: status,

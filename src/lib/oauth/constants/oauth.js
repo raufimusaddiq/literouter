@@ -34,6 +34,12 @@ export function getOAuthClientMetadata() {
   return { ideType: 9, platform: getOAuthPlatformEnum(), pluginType: 2 };
 }
 
+export const GOOGLE_AI_PLAN_CONFIG = {
+  ...PROVIDER_OAUTH["google-ai-plan"],
+  clientId: process.env.GOOGLE_AI_PLAN_CLIENT_ID || "",
+  clientSecret: process.env.GOOGLE_AI_PLAN_CLIENT_SECRET || "",
+};
+
 export const GITHUB_CONFIG = { ...PROVIDER_OAUTH["github"] };
 
 export const KIRO_CONFIG = { ...PROVIDER_OAUTH["kiro"] };

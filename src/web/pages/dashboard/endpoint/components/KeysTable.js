@@ -7,6 +7,7 @@ import { Card, Button, Toggle } from "@/shared/components";
 import KeyAccessControls from "./KeyAccessControls";
 import KeyBudgetControls from "./KeyBudgetControls";
 import KeyRowMenu from "./KeyRowMenu";
+import { KeyLimitBadge, KeyLimitMeter } from "./KeyLimitStatus";
 import { maskKey, relativeTime, sortKeysByLastUsed } from "../keyFormat";
 
 const COLS = "lg:grid-cols-[minmax(180px,1fr)_208px_120px_120px_110px_150px_130px_48px]";
@@ -18,7 +19,7 @@ function accessLabel(key) {
 }
 
 export default function KeysTable({
-  keys, usage, usageState = "ready", copied, onCopy, onCreate, onToggle, onDelete, onUpdateAccess, onUpdateBudget, onRequestRestrict,
+  keys, usage, usageState = "ready", copied, onCopy, onCreate, onEdit, onToggle, onDelete, onUpdateAccess, onUpdateBudget, onRequestRestrict,
 }) {
   const reqText = (u) => (usageState === "loading" ? "…" : usageState === "error" ? "—" : (u?.requests24h ?? 0).toLocaleString());
   const lastText = (u) => (usageState === "loading" ? "…" : usageState === "error" ? "—" : relativeTime(u?.lastUsed));
@@ -92,11 +93,20 @@ export default function KeysTable({
         {sorted.map((k) => {
           const u = usage?.[k.id];
           const paused = k.isActive === false;
-          const menu = <KeyRowMenu keyName={k.name} onCopy={() => onCopy(k.key, k.id)} onDelete={() => onDelete(k)} />;
+          const menu = <KeyRowMenu keyName={k.name} onEdit={() => onEdit(k)} onCopy={() => onCopy(k.key, k.id)} onDelete={() => onDelete(k)} />;
           return (
             <div key={k.id} role="rowgroup" className="border-b border-line last:border-b-0">
               <div role="row" className={`hidden min-h-12 items-center gap-3 px-1 lg:grid ${COLS} ${paused ? "opacity-70" : ""}`}>
-                <span role="cell" className="truncate text-sm font-semibold text-ink" title={k.name}>{k.name}</span>
+                <span role="cell" className="flex min-w-0 flex-col gap-0.5">
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="min-w-0 truncate text-sm font-semibold text-ink" title={k.name}>{k.name}</span>
+                    <KeyLimitBadge status={k.limitStatus} />
+                  </span>
+                  {k.note && (
+                    <span className="truncate text-xs text-muted" title={k.note}>{k.note}</span>
+                  )}
+                  <KeyLimitMeter status={k.limitStatus} />
+                </span>
                 <span role="cell">{keyCell(k)}</span>
                 <span role="cell" className="text-right font-mono text-[12.5px] tabular-nums text-ink">{reqText(u)}</span>
                 <span role="cell" className="text-[13px] text-muted">{lastText(u)}</span>
@@ -107,12 +117,17 @@ export default function KeysTable({
               </div>
               <div role="row" className={`flex flex-col gap-1 px-1 py-3 lg:hidden ${paused ? "opacity-70" : ""}`}>
                 <div className="flex items-center justify-between gap-2">
-                  <span className="min-w-0 truncate text-sm font-semibold text-ink">{k.name}</span>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="min-w-0 truncate text-sm font-semibold text-ink" title={k.name}>{k.name}</span>
+                    <KeyLimitBadge status={k.limitStatus} />
+                  </span>
                   <div className="flex shrink-0 items-center gap-1">
                     {statusToggle(k)}
                     {menu}
                   </div>
                 </div>
+                {k.note && <p className="truncate text-xs text-muted" title={k.note}>{k.note}</p>}
+                <KeyLimitMeter status={k.limitStatus} />
                 <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3">
                   {keyCell(k)}
                   <span className="font-mono text-xs tabular-nums text-muted">
@@ -149,6 +164,7 @@ KeysTable.propTypes = {
   copied: PropTypes.string,
   onCopy: PropTypes.func.isRequired,
   onCreate: PropTypes.func.isRequired,
+  onEdit: PropTypes.func.isRequired,
   onToggle: PropTypes.func.isRequired,
   onDelete: PropTypes.func.isRequired,
   onUpdateAccess: PropTypes.func.isRequired,
