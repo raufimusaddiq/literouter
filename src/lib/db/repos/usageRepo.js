@@ -22,6 +22,7 @@ import {
   emptyDay,
   formatLogDate,
   calculateCost,
+  inputCacheShare,
 } from "./usageHelpers.js";
 
 export { statsEmitter, trackPendingRequest, getActiveRequests };
@@ -509,6 +510,32 @@ function getLiveCacheTotals(db, period, cutoff, provider = null) {
   return totals;
 }
 
+export const GPT_CACHE_PROVIDERS = ["chatgpt", "openai"];
+
+function getLiveInputCacheTotals(db, period, cutoff, providers) {
+  const key = `${period}\u0000input:${providers.join(",")}`;
+  const hit = cacheTotalsCache.get(key);
+  const now = Date.now();
+  if (hit && hit.dbRef === db && now - hit.at < LIVE_STATS_TTL_MS && hit.cutoff === cutoff) return hit.totals;
+  const row = db.get(
+    `SELECT
+       COALESCE(SUM(promptTokens), 0) AS inputTokens,
+       COALESCE(SUM(CASE WHEN json_valid(tokens) THEN COALESCE(json_extract(tokens,'$.cached_tokens'), json_extract(tokens,'$.prompt_tokens_details.cached_tokens'), 0) ELSE 0 END), 0) AS cachedTokens
+     FROM usageHistory WHERE timestamp >= ? AND provider IN (${providers.map(() => "?").join(",")})`,
+    [cutoff, ...providers]
+  );
+  const totals = { inputTokens: row?.inputTokens || 0, cachedTokens: row?.cachedTokens || 0 };
+  cacheTotalsCache.set(key, { at: now, dbRef: db, cutoff, totals });
+  return totals;
+}
+
+function applyGptCacheStats(stats, db, period, cutoff) {
+  const gpt = getLiveInputCacheTotals(db, period, cutoff, GPT_CACHE_PROVIDERS);
+  stats.gptCacheInputTokens = gpt.inputTokens;
+  stats.gptCacheReadTokens = gpt.cachedTokens;
+  stats.gptCacheEfficiency = inputCacheShare(gpt.cachedTokens, gpt.inputTokens);
+}
+
 export function _resetLiveStatsCache() { liveAggCache.clear(); cacheTotalsCache.clear(); }
 
 export async function getUsageStats(period = "all") {
@@ -761,6 +788,7 @@ export async function getUsageStats(period = "all") {
     stats.claudeCacheReadTokens = claudeTotals.readTokens;
     stats.claudeCacheCreationTokens = claudeTotals.createTokens;
     stats.claudeCacheEfficiency = cacheRatio(claudeTotals.readTokens, claudeTotals.createTokens);
+    applyGptCacheStats(stats, db, period, claudeCutoff);
   } else {
     let cutoff;
     if (period === "today") {
@@ -856,6 +884,7 @@ export async function getUsageStats(period = "all") {
     stats.claudeCacheReadTokens = claudeTotals.readTokens;
     stats.claudeCacheCreationTokens = claudeTotals.createTokens;
     stats.claudeCacheEfficiency = cacheRatio(claudeTotals.readTokens, claudeTotals.createTokens);
+    applyGptCacheStats(stats, db, period, cutoff);
   }
 
   stats.totalRequests = Object.values(stats.byProvider).reduce((sum, p) => sum + (p.requests || 0), 0);

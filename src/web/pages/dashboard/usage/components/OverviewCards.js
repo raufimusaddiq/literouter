@@ -82,6 +82,11 @@ export default function OverviewCards({ stats, periodLabel = "" }) {
   const claudeWritten = stats.claudeCacheCreationTokens || 0;
   const claudeTotal = claudeRead + claudeWritten || 1;
 
+  const gptShare = stats.gptCacheEfficiency;
+  const gptInput = stats.gptCacheInputTokens || 0;
+  const gptRead = Math.min(gptInput, stats.gptCacheReadTokens || 0);
+  const gptFresh = gptInput - gptRead;
+
   const models = Object.entries(stats.byModel || {})
     .map(([key, entry]) => ({
       key,
@@ -100,6 +105,7 @@ export default function OverviewCards({ stats, periodLabel = "" }) {
       readShare == null ? null : `Cache serves ${pct(readShare)} of cacheable input;`,
       top ? `${top.name} takes ${pct(top.share)} of requests;` : null,
       claudeShare == null ? null : `Claude reads ${pct(claudeShare)}.`,
+      gptShare == null ? null : `GPT serves ${pct(gptShare)} of input from cache.`,
     ].filter(Boolean).join(" ");
 
   const cacheSegments = [
@@ -155,6 +161,23 @@ export default function OverviewCards({ stats, periodLabel = "" }) {
               )}
             />
           )}
+          {gptShare == null ? null : (
+            <Meter
+              value={{
+                label: "GPT Cache",
+                segments: [
+                  { key: "read", tone: "bg-mark", share: gptShare },
+                ],
+              }}
+              share={gptShare}
+              legend={(
+                <>
+                  <span className="inline-flex items-center gap-1.5"><span aria-hidden="true" className="size-[7px] bg-mark" />{compact(gptRead)} cached</span>
+                  <span>{compact(gptFresh)} fresh input</span>
+                </>
+              )}
+            />
+          )}
         </div>
       </div>
 
@@ -204,6 +227,9 @@ OverviewCards.propTypes = {
     claudeCacheEfficiency: PropTypes.number,
     claudeCacheReadTokens: PropTypes.number,
     claudeCacheCreationTokens: PropTypes.number,
+    gptCacheEfficiency: PropTypes.number,
+    gptCacheReadTokens: PropTypes.number,
+    gptCacheInputTokens: PropTypes.number,
     byModel: PropTypes.object,
   }),
   periodLabel: PropTypes.string,

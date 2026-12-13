@@ -113,3 +113,7 @@ export async function calculateCost(provider, model, tokens) {
     return 0;
   }
 }
+
+export function inputCacheShare(cachedTokens, inputTokens) {
+  return inputTokens > 0 ? Math.min(1, Math.max(0, cachedTokens / inputTokens)) : null;
+}
