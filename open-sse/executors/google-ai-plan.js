@@ -131,11 +131,9 @@ function contentsToSteps(contents) {
         const signature = item.own ?? (signed ? undefined : SKIP_THOUGHT_SIGNATURE);
         if (item.own) signed = true;
         steps.push({ type: "function_call", id, name: fc.name, arguments: fc.args || {}, ...(signature ? { signature } : {}) });
-        if (!fc.id) {
-          const queue = unansweredByName.get(fc.name) || [];
-          queue.push(id);
-          unansweredByName.set(fc.name, queue);
-        }
+        const queue = unansweredByName.get(fc.name) || [];
+        queue.push(id);
+        unansweredByName.set(fc.name, queue);
       }
       continue;
     }
@@ -149,8 +147,10 @@ function contentsToSteps(contents) {
       if (part.functionResponse) {
         flushUser();
         const fr = part.functionResponse;
-        let callId = fr.id;
-        if (!callId) callId = unansweredByName.get(fr.name)?.shift() || `call_${++callSeq}`;
+        const queue = unansweredByName.get(fr.name);
+        const callId = fr.id || queue?.[0] || `call_${++callSeq}`;
+        const matched = queue?.indexOf(callId) ?? -1;
+        if (matched >= 0) queue.splice(matched, 1);
         steps.push({ type: "function_result", call_id: callId, name: fr.name, result: functionResultValue(fr.response), is_error: false });
         continue;
       }

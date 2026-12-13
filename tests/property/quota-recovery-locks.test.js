@@ -269,7 +269,7 @@ describe("quota capacity arithmetic", () => {
         ? { window: { used: 100 - remaining, total: 100 } }
         : { window: { remainingPercentage: remaining } };
       expect(hasQuotaCapacity(quotas)).toBe(remaining > 0);
-      expect(hasQuotaCapacity(usedQuota(100 - remaining))).toBe(remaining > 0);
+      expect(hasQuotaCapacity(usedQuota(100 - remaining).quotas)).toBe(remaining > 0);
     }),
   );
 

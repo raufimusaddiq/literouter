@@ -224,7 +224,11 @@ describe("claude request restore", () => {
       model: "claude-sonnet-4-5",
       max_tokens: 2048,
       thinking: { type: "enabled", budget_tokens: 1024 },
-      messages: [{ role: "assistant", content: [{ type: "tool_use", id: "toolu_t", name: "read", input: {} }] }],
+      messages: [
+        { role: "user", content: "Read the file" },
+        { role: "assistant", content: [{ type: "tool_use", id: "toolu_t", name: "read", input: {} }] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "toolu_t", content: "done" }] },
+      ],
     }, false, null, "claude", null, [], "conn-a", "openai");
     const assistant = body.messages.find((msg) => msg.role === "assistant");
     expect(assistant.content[0].signature).toBe("sig-t");

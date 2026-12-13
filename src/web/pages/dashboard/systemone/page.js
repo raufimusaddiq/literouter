@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Link } from "@/web/router";
-import { APIKEY_PROVIDERS, supportsServiceKind } from "@/shared/constants/providers";
+import { APIKEY_PROVIDERS, getProviderAlias, supportsServiceKind } from "@/shared/constants/providers";
+import { buildStandardProviderModels } from "@/shared/utils/selectableModels";
 import { getModelsByProviderId } from "@/shared/constants/models";
 import { Badge, Button, Card, Select, Toggle } from "@/shared/components";
 import PageHeader from "@/shared/components/shell/PageHeader";
@@ -28,8 +29,12 @@ import {
 const STORAGE_KEY = "literouter.systemone.lab";
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 
-function getSystemOneModels(providerId) {
-  return getModelsByProviderId(providerId).filter((model) => (model.kind || model.type) === "systemone");
+function getSystemOneModels(providerId, customModels, disabled = {}) {
+  const alias = getProviderAlias(providerId);
+  const hidden = new Set([...(disabled[providerId] || []), ...(disabled[alias] || [])]);
+  return buildStandardProviderModels({
+    alias, customModels, kindFilter: "systemone", hardcodedModels: getModelsByProviderId(providerId),
+  }).filter((entry) => !hidden.has(entry.id));
 }
 
 function getSystemOneProviders() {
@@ -59,7 +64,8 @@ export default function SystemOnePage() {
   const providers = getSystemOneProviders();
   const [providerId, setProviderId] = useState(providers[0]?.id || "");
   const provider = providers.find((entry) => entry.id === providerId) || providers[0];
-  const models = getSystemOneModels(provider?.id || "");
+  const [catalog, setCatalog] = useState({});
+  const models = getSystemOneModels(provider?.id || "", catalog.models, catalog.disabled);
   const [model, setModel] = useState(getSystemOneModels(providers[0]?.id || "")[0]?.id || "");
   const selectedModel = models.some((entry) => entry.id === model) ? model : models[0]?.id || "";
   const [form, setForm] = useState(blankForm);
@@ -84,6 +90,11 @@ export default function SystemOnePage() {
   }, []);
 
   useEffect(() => {
+    Promise.all(["custom", "disabled"].map(async (path) => {
+      const response = await fetch(`/api/models/${path}`);
+      return response.ok ? response.json() : {};
+    })).then(([custom, disabled]) => setCatalog({ models: custom.models, disabled: disabled.disabled }))
+      .catch(() => setCatalog({}));
     Promise.all([fetch("/api/providers"), fetch("/api/keys")])
       .then(async ([providersResponse, keysResponse]) => {
         const providersData = await providersResponse.json();

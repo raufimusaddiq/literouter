@@ -43,7 +43,7 @@ export function formatPlanLimitNotice(planLimitHitAt) {
 
 export function formatWhamWindow(window) {
   const used = window?.used_percent ?? window?.percent_used;
-  if (!Number.isFinite(used) || used < 0) return null;
+  if (!Number.isFinite(used)) return null;
   const clamped = Math.max(0, Math.min(100, used));
   return {
     used: clamped,
@@ -79,6 +79,7 @@ export function parseWhamUsage(data) {
   let quotasComplete = true;
   for (const [window, fallback] of [[primary, "5h limit"], [secondary, "Weekly limit"]]) {
     if (!window) continue;
+    if ((window.used_percent ?? window.percent_used) < 0) quotasComplete = false;
     const row = formatWhamWindow(window);
     if (!row) {
       quotasComplete = false;
