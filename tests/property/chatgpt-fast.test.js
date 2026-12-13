@@ -118,3 +118,30 @@ describe("ChatGPT Fast models", () => {
     }),
   );
 });
+
+const TEXT = gen.constantFrom("You are Korpo.", "# Worker\nBe terse.", "", "   ");
+
+describe("ChatGPT Plan instructions", () => {
+  propTest(
+    "instructions go out as the leading developer message so a growing conversation keeps its cached prefix",
+    property(TEXT, gen.constantFrom(true, false), (instructions, withTools) => {
+      const body = {
+        model: "gpt-6.3-astra",
+        instructions,
+        input: [{ role: "user", content: [{ type: "input_text", text: "hi" }] }],
+        ...(withTools ? { tools: [{ type: "function", name: "terminal", parameters: { type: "object" } }] } : {}),
+      };
+      const out = new ChatgptExecutor().transformRequest("gpt-6.3-astra", body, true, { connectionId: "c", rawHeaders: {} });
+      expect("instructions" in out).toBe(false);
+      const rest = withTools ? out.input.slice(1) : out.input;
+      if (withTools) expect(out.input[0].type).toBe("additional_tools");
+      if (instructions.trim()) {
+        expect(rest[0]).toEqual({ role: "developer", content: [{ type: "input_text", text: instructions }] });
+        expect(rest.slice(1)).toEqual(body.input);
+      } else {
+        expect(rest).toEqual(body.input);
+      }
+    }),
+  );
+});
+
