@@ -97,6 +97,14 @@ export class ChatgptExecutor extends BaseExecutor {
 
     for (const field of CHATGPT_UNSUPPORTED_FIELDS) delete next[field];
     next.input = foldSystemRole(toRequiredInput(next.input));
+    if (typeof next.instructions === "string") {
+      const instructions = next.instructions;
+      delete next.instructions;
+      if (instructions.trim()) {
+        const rest = Array.isArray(next.input) ? next.input : next.input == null ? [] : [next.input];
+        next.input = [{ role: "developer", content: [{ type: "input_text", text: instructions }] }, ...rest];
+      }
+    }
     if (Array.isArray(next.tools) && Array.isArray(next.input)) {
       const local = next.tools.filter(tool => tool.type === "function" || tool.type === "custom");
       if (local.length) {
