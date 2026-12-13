@@ -1,5 +1,6 @@
-import { getApiKeyByKey } from "@/lib/db/repos/apiKeysRepo.js";
+import { getApiKeyByKey, getApiKeyPeriodUsage } from "@/lib/db/repos/apiKeysRepo.js";
 import { getConfigVersion } from "@/lib/db/configVersion.js";
+import { isKeyExpired, keyLimitStatus, formatLimitAmount } from "@/shared/utils/keyLimits.js";
 import { getCombos } from "@/lib/db/repos/combosRepo.js";
 import { getModelInfo, getComboModels } from "./model.js";
 import { resolveProviderId } from "@/shared/constants/providers.js";
@@ -33,6 +34,36 @@ export function extractClientApiKey(request) {
   }
 }
 
+function keyLimitResponse(status, type, code, message, retryAfterSec) {
+  const headers = { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", "x-should-retry": "false" };
+  if (retryAfterSec) headers["retry-after"] = String(retryAfterSec);
+  return new Response(JSON.stringify({ type: "error", error: { type, code, message } }), { status, headers });
+}
+
+export async function checkKeyLimits(record, now = new Date()) {
+  const name = record.name || record.id;
+  if (isKeyExpired(record, now)) {
+    log.warn("AUTH", `key-limits: key "${name}" expired at ${record.expiresAt}`);
+    return keyLimitResponse(HTTP_STATUS.UNAUTHORIZED, "authentication_error", "key_expired",
+      `API key "${name}" expired at ${record.expiresAt}.`);
+  }
+  if (record.limitInvalid) {
+    log.warn("AUTH", `key-limits: key "${name}" refused (stored limit is invalid)`);
+    return errorResponse(HTTP_STATUS.FORBIDDEN, `API key "${name}" has an invalid usage limit stored; re-save its limit`, null, FORMATS.OPENAI, "invalid_key_limit");
+  }
+  if (!record.limit) return null;
+  const status = keyLimitStatus(record, await getApiKeyPeriodUsage(record, record.limit.reset, now), now);
+  if (!status.blocked) return null;
+  const { type, value, reset } = record.limit;
+  const period = reset === "never" ? "total" : reset;
+  const used = formatLimitAmount(type, status.used);
+  log.warn("AUTH", `key-limits: key "${name}" used ${used} of its ${period} limit ${formatLimitAmount(type, value)}`);
+  const tail = status.resetsAt ? ` Resets at ${status.resetsAt}.` : " Raise the limit in the dashboard to continue.";
+  const retryAfterSec = status.resetsAt ? Math.max(1, Math.ceil((new Date(status.resetsAt) - now) / 1000)) : null;
+  return keyLimitResponse(HTTP_STATUS.RATE_LIMITED, "rate_limit_error", "quota_exceeded",
+    `API key "${name}" reached its ${period} limit of ${formatLimitAmount(type, value)} (${used} used).${tail}`, retryAfterSec);
+}
+
 export async function getKeyAccessContext(request) {
   const apiKey = extractClientApiKey(request);
   if (!apiKey) return null;
@@ -40,16 +71,70 @@ export async function getKeyAccessContext(request) {
   if (!record) return null;
   const restricted = record.access?.restricted === true;
   const budgetInvalid = record.budgetInvalid === true;
-  if (!restricted && !record.budget && !budgetInvalid) return null;
+  const limitInvalid = record.limitInvalid === true;
+  const denied = await checkKeyLimits(record);
+  if (!restricted && !record.budget && !record.limit && !budgetInvalid && !limitInvalid && !denied) return null;
   return {
     keyId: record.id,
     keyName: record.name || record.id,
     restricted,
     allow: record.access?.allow || [],
     budget: record.budget || null,
+    limit: record.limit || null,
     budgetInvalid,
+    limitInvalid,
+    denied,
     _sets: null,
   };
+}
+
+function meteredByCost(ctx) {
+  return ctx?.limit?.type === "usd" || ctx?.budget?.maxCost != null;
+}
+
+function keyPricingDeniedResponse(ctx, requested) {
+  log.warn("AUTH", `key-limits: key "${ctx.keyName}" refused unpriced "${requested}" (USD limit)`);
+  return errorResponse(
+    HTTP_STATUS.FORBIDDEN,
+    `API key "${ctx.keyName}" has a USD limit but model "${requested}" has no pricing; request refused`,
+    null,
+    undefined,
+    "model_not_priced",
+  );
+}
+
+async function resolveMeteredTargets(requested, provider, model) {
+  if (provider && model) return [{ provider, model }];
+  if (typeof requested !== "string" || !requested) return null;
+  const comboModels = await getComboModels(requested);
+  if (comboModels) {
+    const targets = [];
+    for (const entry of comboModels) {
+      const info = await getModelInfo(entry);
+      if (!info?.provider || !info.model) return null;
+      targets.push({ provider: info.provider, model: info.model });
+    }
+    return targets;
+  }
+  const info = await getModelInfo(requested);
+  return info?.provider && info.model ? [{ provider: info.provider, model: info.model }] : null;
+}
+
+async function enforceKeyPricing(ctx, requested, provider, model) {
+  if (!ctx || !meteredByCost(ctx)) return null;
+  const targets = await resolveMeteredTargets(requested, provider, model);
+  if (!targets) return keyPricingDeniedResponse(ctx, requested || provider || "");
+  const { getPricingForModel } = await import("@/lib/db/repos/pricingRepo.js");
+  for (const target of targets) {
+    let pricing = null;
+    try {
+      pricing = await getPricingForModel(target.provider, target.model);
+    } catch {
+      pricing = null;
+    }
+    if (!pricing) return keyPricingDeniedResponse(ctx, `${target.provider}/${target.model}`);
+  }
+  return null;
 }
 
 const ALLOW_SETS_TTL_MS = 5000;
@@ -98,7 +183,11 @@ export function keyAccessDeniedResponse(ctx, requested) {
 }
 
 export async function enforceKeyAccess(ctx, requested) {
-  if (!ctx || ctx.restricted === false) return null;
+  if (!ctx) return null;
+  if (ctx.denied) return ctx.denied;
+  const pricingDenied = await enforceKeyPricing(ctx, requested);
+  if (pricingDenied) return pricingDenied;
+  if (!ctx.restricted) return null;
   if (typeof requested !== "string" || !requested) return keyAccessDeniedResponse(ctx, String(requested ?? ""));
   const sets = await getAllowSets(ctx);
   const comboModels = await getComboModels(requested);
@@ -109,7 +198,11 @@ export async function enforceKeyAccess(ctx, requested) {
 }
 
 export async function enforceKeyAccessResolved(ctx, requested, provider, model) {
-  if (!ctx || ctx.restricted === false) return null;
+  if (!ctx) return null;
+  if (ctx.denied) return ctx.denied;
+  const pricingDenied = await enforceKeyPricing(ctx, requested, provider, model);
+  if (pricingDenied) return pricingDenied;
+  if (!ctx.restricted) return null;
   const label = requested || (provider ? `${provider}/${model ?? ""}` : "");
   if (!provider || !model) return keyAccessDeniedResponse(ctx, label);
   const sets = await getAllowSets(ctx);
@@ -117,7 +210,9 @@ export async function enforceKeyAccessResolved(ctx, requested, provider, model) 
 }
 
 export async function enforceKeyAccessProvider(ctx, requested, comboModels) {
-  if (!ctx || ctx.restricted === false) return null;
+  if (!ctx) return null;
+  if (ctx.denied) return ctx.denied;
+  if (!ctx.restricted) return null;
   if (typeof requested !== "string" || !requested) return keyAccessDeniedResponse(ctx, String(requested ?? ""));
   const sets = await getAllowSets(ctx);
   const allowed = comboModels
@@ -154,6 +249,7 @@ export function keyBudgetInvalidResponse(ctx) {
 
 export async function enforceKeyBudget(ctx) {
   if (!ctx) return null;
+  if (ctx.denied) return ctx.denied;
   if (ctx.budgetInvalid) return keyBudgetInvalidResponse(ctx);
   if (!ctx.budget) return null;
   const spend = await getBudgetSpend(ctx.keyId, ctx.budget.period);
@@ -164,11 +260,12 @@ export async function enforceKeyBudget(ctx) {
 }
 
 export async function filterAdapterModels(ctx, augmented, original) {
-  if (!ctx || ctx.restricted === false || !Array.isArray(augmented)) return augmented;
+  if (!ctx || !Array.isArray(augmented)) return augmented;
   const keep = new Set(original || []);
   const out = [];
   for (const m of augmented) {
-    if (keep.has(m) || await isModelStringAllowed(ctx, m)) out.push(m);
+    if (await enforceKeyPricing(ctx, m)) continue;
+    if (ctx.restricted === false || keep.has(m) || await isModelStringAllowed(ctx, m)) out.push(m);
     else log.info("AUTH", `key-access: key "${ctx.keyName}" skips adapter model "${m}" (not allowed)`);
   }
   return out;

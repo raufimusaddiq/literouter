@@ -171,7 +171,7 @@ async function handleChatCoreInner({ body, modelInfo, credentials, log, onCreden
   if (passthrough) {
     log?.debug?.("PASSTHROUGH", `${clientTool} → ${provider} | native lossless`);
     translatedBody = { ...body, model: stripThinkingSuffix(upstreamModel) };
-    if (clientTool === "claude") normalizeClaudePassthrough(translatedBody, translatedBody.model, provider);
+    if (clientTool === "claude") normalizeClaudePassthrough(translatedBody, translatedBody.model, provider, connectionId);
   } else {
     try {
       translatedBody = translateRequest(sourceFormat, targetFormat, upstreamModel, body, stream, credentials, provider, reqLogger, stripList, connectionId, clientTool);

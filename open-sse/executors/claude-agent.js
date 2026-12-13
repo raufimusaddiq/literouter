@@ -1,5 +1,5 @@
 import { BaseExecutor } from "./base.js";
-import { DefaultExecutor } from "./default.js";
+import { ClaudeExecutor } from "./claude.js";
 import { PROVIDERS } from "../config/providers.js";
 import { errorResponse } from "../utils/error.js";
 import { FORMATS } from "../translator/formats.js";
@@ -221,7 +221,7 @@ export class ClaudeDispatchExecutor extends BaseExecutor {
   constructor() {
     super("claude", PROVIDERS.claude);
     this.agent = new ClaudeAgentExecutor();
-    this.direct = new DefaultExecutor("claude");
+    this.direct = new ClaudeExecutor();
   }
 
   getProvider() {

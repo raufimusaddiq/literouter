@@ -10,6 +10,7 @@ import { stringifyJson } from "./helpers/jsonCol.js";
 import { fingerprintKey } from "open-sse/utils/keyFingerprint.js";
 import { rewriteUsageDay } from "./migrations/003-fingerprint-usage-api-keys.js";
 import { budgetToColumns, validateKeyBudgetInput } from "@/shared/utils/keyBudget.js";
+import { validateKeyLimitInput } from "@/shared/utils/keyLimits.js";
 import { backfillUsageRollup, ROLLUP_RETENTION_MS } from "./usageRollup.js";
 
 const MIGRATED_MARKER = path.join(DB_DIR, ".migrated-from-json");
@@ -138,10 +139,18 @@ function importLegacyMain(adapter, data) {
       if (!checked.ok) throw new Error(checked.error);
       budget = checked.value;
     }
+    let limit = null;
+    let expiresAt = null;
+    if (k.limit !== undefined || k.expiresAt !== undefined) {
+      const checked = validateKeyLimitInput({ limit: k.limit, expiresAt: k.expiresAt });
+      if (!checked.ok) throw new Error(checked.error);
+      limit = checked.value.limit ?? null;
+      expiresAt = checked.value.expiresAt ?? null;
+    }
     const budgetCols = budgetToColumns(budget);
     adapter.run(
-      `INSERT OR REPLACE INTO apiKeys(id, key, name, machineId, isActive, createdAt, budgetPeriod, budgetMaxTokens, budgetMaxCost) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [k.id, k.key, k.name || null, k.machineId || null, k.isActive === false ? 0 : 1, k.createdAt || new Date().toISOString(), budgetCols.budgetPeriod, budgetCols.budgetMaxTokens, budgetCols.budgetMaxCost]
+      `INSERT OR REPLACE INTO apiKeys(id, key, name, note, machineId, isActive, createdAt, budgetPeriod, budgetMaxTokens, budgetMaxCost, limitType, limitValue, limitReset, expiresAt) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [k.id, k.key, k.name || null, k.note || null, k.machineId || null, k.isActive === false ? 0 : 1, k.createdAt || new Date().toISOString(), budgetCols.budgetPeriod, budgetCols.budgetMaxTokens, budgetCols.budgetMaxCost, limit?.type || null, limit?.value || null, limit?.reset || null, expiresAt]
     );
   }, (k) => ({ id: k.id ?? null, name: k.name ?? null }));
 

@@ -6,13 +6,23 @@ import PageHeader from "@/shared/components/shell/PageHeader";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import EndpointStrip from "./components/EndpointStrip";
 import KeysTable from "./components/KeysTable";
+import KeyLimitFields from "./components/KeyLimitFields";
+import { limitFormFromKey, limitFormError, limitPayloadFromForm } from "./keyLimitForm";
+import { API_KEY_NAME_MAX_LENGTH, API_KEY_NOTE_MAX_LENGTH } from "@/shared/constants/apiKeys.js";
 export default function APIPageClient() {
   const [keys, setKeys] = useState([]);
   const [loading, setLoading] = useState(true);
   const [showAddModal, setShowAddModal] = useState(false);
   const [newKeyName, setNewKeyName] = useState("");
+  const [newKeyLimits, setNewKeyLimits] = useState(() => limitFormFromKey(null));
+  const [createError, setCreateError] = useState("");
   const [createdKey, setCreatedKey] = useState(null);
   const [confirmState, setConfirmState] = useState(null);
+  const [editKey, setEditKey] = useState(null);
+  const [editName, setEditName] = useState("");
+  const [editNote, setEditNote] = useState("");
+  const [editLimits, setEditLimits] = useState(() => limitFormFromKey(null));
+  const [editError, setEditError] = useState("");
 
   const [requireApiKey, setRequireApiKey] = useState(false);
   const [requireLogin, setRequireLogin] = useState(true);
@@ -108,26 +118,40 @@ export default function APIPageClient() {
     return () => window.clearTimeout(id);
   }, []);
 
+  const closeAddModal = () => {
+    setShowAddModal(false);
+    setNewKeyName("");
+    setNewKeyLimits(limitFormFromKey(null));
+    setCreateError("");
+  };
+
   const handleCreateKey = async () => {
     if (!newKeyName.trim()) return;
+    const invalid = limitFormError(newKeyLimits);
+    if (invalid) {
+      setCreateError(invalid);
+      return;
+    }
 
     try {
       const res = await fetch("/api/keys", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: newKeyName }),
+        body: JSON.stringify({ name: newKeyName.trim(), ...limitPayloadFromForm(newKeyLimits) }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
 
       if (res.ok) {
         setCreatedKey(data.key);
         await fetchData();
         fetchUsage();
-        setNewKeyName("");
-        setShowAddModal(false);
+        closeAddModal();
+      } else {
+        setCreateError(data.error || "Failed to create key");
       }
     } catch (error) {
       console.log("Error creating key:", error);
+      setCreateError("Failed to create key");
     }
   };
 
@@ -198,6 +222,42 @@ export default function APIPageClient() {
     } catch (error) {
       console.log("Error updating key budget:", error);
       return "Failed to update budget";
+    }
+  };
+
+  const handleEditKey = (key) => {
+    setEditKey(key);
+    setEditName(key.name || "");
+    setEditNote(key.note || "");
+    setEditLimits(limitFormFromKey(key));
+    setEditError("");
+  };
+
+  const handleSaveKeyEdit = async () => {
+    if (!editKey || !editName.trim()) return;
+    const invalid = limitFormError(editLimits);
+    if (invalid) {
+      setEditError(invalid);
+      return;
+    }
+    try {
+      const res = await fetch(`/api/keys/${editKey.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: editName.trim(), note: editNote.trim(), ...limitPayloadFromForm(editLimits) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.key) {
+        await fetchData();
+        fetchUsage();
+        setEditKey(null);
+        setEditError("");
+      } else {
+        setEditError(data.error || "Failed to save key");
+      }
+    } catch (error) {
+      console.log("Error updating key:", error);
+      setEditError("Failed to save key");
     }
   };
 
@@ -276,6 +336,7 @@ It will only be able to call the combos and models you add. Until you add one, i
         copied={copied}
         onCopy={copy}
         onCreate={() => setShowAddModal(true)}
+        onEdit={handleEditKey}
         onToggle={handleToggleRequest}
         onDelete={handleDeleteKey}
         onUpdateAccess={handleUpdateKeyAccess}
@@ -286,13 +347,10 @@ It will only be able to call the combos and models you add. Until you add one, i
       <Modal
         isOpen={showAddModal}
         title="Create API key"
-        onClose={() => {
-          setShowAddModal(false);
-          setNewKeyName("");
-        }}
+        onClose={closeAddModal}
       >
         <form
-          className="flex flex-col gap-4"
+          className="flex flex-col gap-4 pb-1"
           onSubmit={(e) => { e.preventDefault(); handleCreateKey(); }}
         >
           <Input
@@ -300,20 +358,77 @@ It will only be able to call the combos and models you add. Until you add one, i
             value={newKeyName}
             onChange={(e) => setNewKeyName(e.target.value)}
             placeholder="Production Key"
+            maxLength={API_KEY_NAME_MAX_LENGTH}
+            autoFocus
           />
+          <div className="border-t border-line pt-4">
+            <KeyLimitFields
+              idPrefix="new-key"
+              value={newKeyLimits}
+              onChange={(v) => { setNewKeyLimits(v); setCreateError(""); }}
+            />
+          </div>
+          {createError && <p role="alert" className="text-xs text-danger">{createError}</p>}
           <div className="flex gap-2">
             <Button type="submit" fullWidth disabled={!newKeyName.trim()}>
               Create
             </Button>
             <Button
-              onClick={() => {
-                setShowAddModal(false);
-                setNewKeyName("");
-              }}
+              onClick={closeAddModal}
               type="button"
               variant="ghost"
               fullWidth
             >
+              Cancel
+            </Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        isOpen={!!editKey}
+        title="Edit API key"
+        onClose={() => setEditKey(null)}
+      >
+        <form
+          className="flex flex-col gap-4 pb-1"
+          onSubmit={(e) => { e.preventDefault(); handleSaveKeyEdit(); }}
+        >
+          <Input
+            label="Key name"
+            value={editName}
+            onChange={(e) => setEditName(e.target.value)}
+            placeholder="Production Key"
+            maxLength={API_KEY_NAME_MAX_LENGTH}
+            required
+            autoFocus
+          />
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="key-note" className="text-[13px] font-medium text-ink">Note</label>
+            <textarea
+              id="key-note"
+              rows={3}
+              value={editNote}
+              onChange={(e) => setEditNote(e.target.value)}
+              placeholder="What is this key used for?"
+              maxLength={API_KEY_NOTE_MAX_LENGTH}
+              className="w-full min-h-20 resize-y rounded-md border border-line-strong bg-raise px-3 py-2 text-[16px] text-ink placeholder:text-faint transition-[border-color,box-shadow] duration-150 focus:outline-none focus:ring-2 focus:ring-mark-line focus:border-mark-line sm:text-sm"
+            />
+            <p className="text-xs text-muted">{editNote.length}/{API_KEY_NOTE_MAX_LENGTH}</p>
+          </div>
+          <div className="border-t border-line pt-4">
+            <KeyLimitFields
+              idPrefix="edit-key"
+              value={editLimits}
+              onChange={(v) => { setEditLimits(v); setEditError(""); }}
+            />
+          </div>
+          {editError && <p role="alert" className="text-xs text-danger">{editError}</p>}
+          <div className="flex gap-2">
+            <Button type="submit" fullWidth disabled={!editName.trim()}>
+              Save
+            </Button>
+            <Button type="button" onClick={() => setEditKey(null)} variant="ghost" fullWidth>
               Cancel
             </Button>
           </div>

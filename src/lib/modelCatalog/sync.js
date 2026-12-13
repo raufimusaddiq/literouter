@@ -76,6 +76,12 @@ export function build(catalog, entries) {
   const byProvider = {};
   const providers = {};
   const registryIds = new Set(entries.map(({ provider }) => provider));
+  const minimaxRegistered = new Map(
+    ["minimax", "minimax-cn"].map((provider) => [
+      provider,
+      new Set(entries.filter(({ provider: id }) => id === provider).map(({ model }) => baseId(model))),
+    ]),
+  );
   const models = {};
   const prices = {};
   for (const [providerId, provider] of Object.entries(catalog)) {
@@ -117,6 +123,8 @@ export function build(catalog, entries) {
   }
 
   for (const { provider, model, contextLength, current } of entries) {
+    const registered = minimaxRegistered.get(provider);
+    if (registered?.has(baseId(model))) continue;
     const alias = PROVIDER_ALIASES[provider];
     const upstream = catalog[provider] ? provider : (alias && catalog[alias] ? alias : null);
     const entry = upstream && byProvider[upstream]?.[baseId(model)];
@@ -133,6 +141,21 @@ export function build(catalog, entries) {
       delta.maxOutput = output;
     }
     if (Object.keys(delta).length) (providers[provider] || (providers[provider] = {}))[model] = delta;
+  }
+
+  const minimaxCatalog = byProvider.minimax || byProvider["minimax-cn"];
+  if (minimaxCatalog) {
+    for (const provider of ["minimax", "minimax-cn"]) {
+      const registered = minimaxRegistered.get(provider);
+      for (const [id, entry] of Object.entries(minimaxCatalog)) {
+        if (registered.has(id)) continue;
+        const { context, output } = entry?.limit || {};
+        const limits = {};
+        if (Number.isFinite(context) && context > 0) limits.contextWindow = context;
+        if (Number.isFinite(output) && output > 0) limits.maxOutput = output;
+        if (Object.keys(limits).length) (providers[provider] || (providers[provider] = {}))[id] = limits;
+      }
+    }
   }
 
   return { models, providers, prices };

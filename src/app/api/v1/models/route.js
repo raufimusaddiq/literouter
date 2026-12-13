@@ -22,6 +22,7 @@ import { resolveGrokCliModels } from "open-sse/services/grokCliModels.js";
 import { resolveCursorModels } from "open-sse/services/cursorModels.js";
 import { resolveZedModels } from "open-sse/shared/zedAuth.js";
 import { resolveCommandCodeModels } from "open-sse/services/commandcodeModels.js";
+import { resolveMiniMaxModels } from "open-sse/services/minimaxModels.js";
 import { getModelsByProviderId } from "open-sse/config/providerModels.js";
 import { noteUntrackedModel } from "open-sse/providers/trackingGaps.js";
 import { isClaudeOAuthConnection } from "@/lib/claudeAgent/install.js";
@@ -78,7 +79,24 @@ function makeComboSeatResolver(nestedComboModels) {
   return comboSeatCapabilities;
 }
 
+const resolveMiniMaxConnectionModels = async (conn, { skipDynamicFetch } = {}) => {
+  if (skipDynamicFetch) return null;
+  const proxy = await resolveConnectionProxyConfig(conn.providerSpecificData || {});
+  return resolveMiniMaxModels(conn, {
+    proxyOptions: {
+      proxyPoolId: proxy.proxyPoolId || null,
+      connectionProxyEnabled: proxy.connectionProxyEnabled === true,
+      connectionProxyUrl: proxy.connectionProxyUrl || "",
+      connectionNoProxy: proxy.connectionNoProxy || "",
+      vercelRelayUrl: proxy.vercelRelayUrl || "",
+      strictProxy: proxy.strictProxy === true,
+    },
+  });
+};
+
 const LIVE_MODEL_RESOLVERS = {
+  minimax: resolveMiniMaxConnectionModels,
+  "minimax-cn": resolveMiniMaxConnectionModels,
   kiro: async (conn) => {
     const result = await resolveKiroModels({
       accessToken: conn.accessToken,

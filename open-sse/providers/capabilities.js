@@ -336,6 +336,10 @@ PROVIDER_CAPABILITIES.deeprelay = {
   "gpt-oss-120b":                 { reasoning: true, thinkingFormat: "openai", contextWindow: 131072, maxOutput: 8192 },
 };
 
+PROVIDER_CAPABILITIES["google-ai-plan"] = {
+  "gemini-flash-lite-latest": { vision: true, audioInput: true, videoInput: true, reasoning: true, search: true, thinkingFormat: "gemini-level", thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 65536 },
+};
+
 PROVIDER_CAPABILITIES["cloudflare-ai"] = {
   "@cf/cloudflare/clef": { tools: false, contextWindow: 65536 },
   "@cf/cloudflare/clef-flash": { tools: false, contextWindow: 24576 },

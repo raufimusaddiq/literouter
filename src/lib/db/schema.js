@@ -1,4 +1,4 @@
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 export const PRAGMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -78,9 +78,14 @@ export const TABLES = {
       createdAt: "TEXT NOT NULL",
       accessRestricted: "INTEGER DEFAULT 0",
       accessAllow: "TEXT",
+      note: "TEXT",
       budgetPeriod: "TEXT",
       budgetMaxTokens: "INTEGER",
       budgetMaxCost: "REAL",
+      limitType: "TEXT",
+      limitValue: "REAL",
+      limitReset: "TEXT",
+      expiresAt: "TEXT",
     },
     indexes: ["CREATE INDEX IF NOT EXISTS idx_ak_key ON apiKeys(key)"],
   },
@@ -137,6 +142,7 @@ export const TABLES = {
       "CREATE INDEX IF NOT EXISTS idx_uh_provider ON usageHistory(provider)",
       "CREATE INDEX IF NOT EXISTS idx_uh_model ON usageHistory(model)",
       "CREATE INDEX IF NOT EXISTS idx_uh_conn ON usageHistory(connectionId)",
+      "CREATE INDEX IF NOT EXISTS idx_usageHistory_apiKey_timestamp ON usageHistory(apiKey, timestamp)",
     ],
   },
   usageDaily: {

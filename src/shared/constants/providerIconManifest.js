@@ -57,6 +57,7 @@ export const PROVIDER_ICON_IDS = new Set([
   "gitlab",
   "glm",
   "glm-cn",
+  "google-ai-plan",
   "google-pse",
   "google-tts",
   "grok-cli",

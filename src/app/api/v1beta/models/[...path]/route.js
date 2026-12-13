@@ -206,9 +206,15 @@ async function forwardGeminiNativeRequest(request, body, model, action) {
 
   const keyAccess = await getKeyAccessContext(request);
   const keyAccessDenied = await enforceKeyAccessResolved(keyAccess, model, "gemini", modelId);
-  if (keyAccessDenied) return keyAccessDenied;
+  if (keyAccessDenied) return reshapeErrorResponse(keyAccessDenied, FORMATS.GEMINI);
   const keyBudgetDenied = await enforceKeyBudget(keyAccess);
   if (keyBudgetDenied) return reshapeErrorResponse(keyBudgetDenied, FORMATS.GEMINI);
+  if (keyAccess?.limit || keyAccess?.budget) {
+    return geminiErrorResponse(
+      403,
+      `API key "${keyAccess.keyName}" has a usage limit; native Gemini requests are not metered`
+    );
+  }
   const excludeConnectionIds = new Set();
   const bodyText = JSON.stringify(body);
   let lastError = null;

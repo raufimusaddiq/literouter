@@ -11,6 +11,7 @@ import xai from "./xai.js";
 import grokCli from "./grok-cli.js";
 import geminiCli from "./gemini-cli.js";
 import antigravity, { resolveAntigravityRedirectUri } from "./antigravity.js";
+import googleAiPlan from "./google-ai-plan.js";
 import iflow from "./iflow.js";
 import qoder from "./qoder.js";
 import github from "./github.js";
@@ -25,6 +26,7 @@ import codebuddyCn from "./codebuddy-cn.js";
 import codebuddyIntl from "./codebuddy-intl.js";
 import kimchi from "./kimchi.js";
 import zed from "./zed.js";
+import opencodeConsole from "./opencode-console.js";
 
 const PROVIDERS = {
   claude,
@@ -34,6 +36,7 @@ const PROVIDERS = {
   "grok-cli": grokCli,
   "gemini-cli": geminiCli,
   antigravity,
+  "google-ai-plan": googleAiPlan,
   iflow,
   qoder,
   github,
@@ -48,6 +51,7 @@ const PROVIDERS = {
   "codebuddy-intl": codebuddyIntl,
   kimchi,
   zed,
+  "opencode-go": opencodeConsole,
 };
 
 export { PROVIDERS };

@@ -222,6 +222,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
         "codebuddy-intl",
         "qoder",
         "grok-cli",
+        "opencode-go",
       ];
       if (deviceCodeProviders.includes(provider)) {
         setIsDeviceCode(true);

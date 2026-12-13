@@ -42,11 +42,13 @@ export function formatPlanLimitNotice(planLimitHitAt) {
 }
 
 export function formatWhamWindow(window) {
-  const used = Math.max(0, Math.min(100, toFiniteNumber(window?.used_percent ?? window?.percent_used, 0)));
+  const used = window?.used_percent ?? window?.percent_used;
+  if (!Number.isFinite(used) || used < 0) return null;
+  const clamped = Math.max(0, Math.min(100, used));
   return {
-    used,
+    used: clamped,
     total: 100,
-    remaining: Math.max(0, 100 - used),
+    remaining: Math.max(0, 100 - clamped),
     resetAt: parseResetTime(window?.reset_at ?? window?.resets_at ?? window?.resetAt ?? null),
     unlimited: false,
   };
@@ -74,16 +76,23 @@ export function parseWhamUsage(data) {
   const primary = body.primary_window || body.primary;
   const secondary = body.secondary_window || body.secondary;
   const quotas = {};
+  let quotasComplete = true;
   for (const [window, fallback] of [[primary, "5h limit"], [secondary, "Weekly limit"]]) {
     if (!window) continue;
+    const row = formatWhamWindow(window);
+    if (!row) {
+      quotasComplete = false;
+      continue;
+    }
     let label = windowLabel(window, fallback);
     if (Object.hasOwn(quotas, label)) label = `${label} (2)`;
-    quotas[label] = formatWhamWindow(window);
+    quotas[label] = row;
   }
   const credits = root.rate_limit_reset_credits;
   return {
     plan: root.plan_type || root.summary?.plan || null,
     quotas,
+    quotasComplete,
     resetCredits: credits && typeof credits === "object" && !Array.isArray(credits)
       ? { availableCount: Math.max(0, toFiniteNumber(credits.available_count ?? credits.availableCount, 0)) }
       : null,
@@ -325,6 +334,7 @@ export async function getChatgptUsage(connection = {}, overrides = {}) {
     plan: parsed.plan ? formatChatgptPlan(parsed.plan) : base.plan,
     usageLinkStatus: "active",
     quotas: parsed.quotas,
+    quotasComplete: parsed.quotasComplete,
     ...(parsed.resetCredits ? { resetCredits: parsed.resetCredits } : {}),
   };
 }

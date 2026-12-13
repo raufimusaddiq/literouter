@@ -265,6 +265,9 @@ export function findExistingOAuth(all, data) {
     if (incomingWs && existingWs) return incomingWs === existingWs;
     if (incomingWs && !existingWs) return false;
     if (!incomingWs && existingWs) return false;
+    const incomingOrg = data.providerSpecificData?.orgId;
+    const existingOrg = c.providerSpecificData?.orgId;
+    if (incomingOrg || existingOrg) return !!incomingOrg && incomingOrg === existingOrg;
     const existingUsername = c.providerSpecificData?.username;
     if (incomingUsername && existingUsername) {
       return incomingUsername === existingUsername;

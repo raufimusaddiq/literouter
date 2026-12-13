@@ -77,6 +77,35 @@ describe("ChatGPT usage link windows", () => {
   );
 
   propTest(
+    "a window with no finite percentage is omitted instead of defaulting to zero",
+    property(gen.constantFrom(
+      { reset_at: "2026-01-01T00:00:00.000Z" },
+      { used_percent: null },
+      { used_percent: "" },
+      { used_percent: "abc" },
+      { percent_used: null },
+    ), (window) => {
+      const parsed = parseWhamUsage({ rate_limit: { primary_window: window } });
+      expect(parsed.quotas).toEqual({});
+      expect(parsed.quotasComplete).toBe(false);
+    }),
+  );
+
+  propTest(
+    "one unmeasured window keeps the whole read incomplete",
+    property(gen.int({ min: 0, max: 100 }), (used) => {
+      const parsed = parseWhamUsage({
+        rate_limit: {
+          primary_window: { used_percent: used },
+          secondary_window: { used_percent: null },
+        },
+      });
+      expect(parsed.quotas["5h limit"].used).toBe(used);
+      expect(parsed.quotasComplete).toBe(false);
+    }),
+  );
+
+  propTest(
     "an unlinked connection keeps the existing message and no rows",
     property(gen.int({ min: 0, max: 4_102_444_800_000 }), gen.constantFrom(true, false), async (hitMs, hit) => {
       const planLimitHitAt = hit ? new Date(hitMs).toISOString() : null;

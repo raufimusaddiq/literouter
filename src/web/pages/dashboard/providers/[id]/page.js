@@ -173,6 +173,7 @@ export default function ProviderDetailPage() {
     providerId === "xai" ? "Grok Build OAuth"
     : providerId === "grok-cli" ? "Grok CLI Device Login"
     : providerId === "kimi" ? "Kimi Coding OAuth"
+    : providerId === "opencode-go" ? "OpenCode Console Sign-in"
     : providerId === "chatgpt" ? "Continue with ChatGPT"
     : "OAuth";
   const apiKeyConnectionLabel =

@@ -5,7 +5,8 @@ import { isOpenAICompatibleProvider, isAnthropicCompatibleProvider, isSystemOneP
 import { getDefaultModel } from "open-sse/config/providerModels.js";
 import { resolveOllamaLocalHost, PROVIDERS } from "open-sse/config/providers.js";
 import { buildKiroIdentityHeaders } from "open-sse/shared/kiroIdentity.js";
-import { ANTIGRAVITY_IDE_USER_AGENT } from "open-sse/providers/shared.js";
+import { ANTIGRAVITY_IDE_USER_AGENT, OPENCODE_CONSOLE_OAUTH } from "open-sse/providers/shared.js";
+import { GOOGLE_AI_PLAN_USER_AGENT } from "open-sse/providers/registry/google-ai-plan.js";
 import { GROK_CLI_PAGER_USER_AGENT, GROK_CLI_VERSION } from "open-sse/config/grokCli.js";
 import {
   refreshProviderCredentials,
@@ -22,7 +23,7 @@ import {
 } from "@/lib/oauth/constants/oauth";
 import { buildClineHeaders } from "@/shared/utils/clineAuth";
 
-const OAUTH_TEST_CONFIG = {
+export const OAUTH_TEST_CONFIG = {
   claude: { checkExpiry: true, refreshable: true },
   chatgpt: {
     url: "https://api.openai.com/v1/models",
@@ -43,6 +44,14 @@ const OAUTH_TEST_CONFIG = {
     method: "GET",
     authHeader: "Authorization",
     authPrefix: "Bearer ",
+    refreshable: true,
+  },
+  "google-ai-plan": {
+    url: "https://generativelanguage.googleapis.com/v1alpha/models/gemini-4-hydrogen:getUsagePerUserQuota",
+    method: "GET",
+    authHeader: "Authorization",
+    authPrefix: "Bearer ",
+    extraHeaders: { Accept: "application/json", "User-Agent": GOOGLE_AI_PLAN_USER_AGENT },
     refreshable: true,
   },
   github: {
@@ -112,6 +121,14 @@ const OAUTH_TEST_CONFIG = {
     softFailMessage: {
       402: "Connected, but Grok Build credits are exhausted (spending limit). Add credits or upgrade SuperGrok.",
     },
+  },
+  "opencode-go": {
+    url: `${OPENCODE_CONSOLE_OAUTH.server}/api/user`,
+    method: "GET",
+    authHeader: "Authorization",
+    authPrefix: "Bearer ",
+    extraHeaders: { Accept: "application/json", "User-Agent": OPENCODE_CONSOLE_OAUTH.userAgent },
+    refreshable: true,
   },
 };
 
@@ -216,7 +233,7 @@ async function refreshOAuthToken(connection) {
       return { accessToken: data.access_token, expiresIn: data.expires_in, refreshToken: data.refresh_token || refreshToken };
     }
 
-    if (provider === "chatgpt" || provider === "grok-cli" || provider === "xai") {
+    if (provider === "chatgpt" || provider === "grok-cli" || provider === "xai" || provider === "google-ai-plan" || provider === "opencode-go") {
       return await refreshProviderCredentials(provider, connection, console);
     }
 

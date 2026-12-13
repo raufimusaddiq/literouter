@@ -112,7 +112,8 @@ async function fetchClaudeUsageRaw(accessToken, proxyOptions = null) {
       const quotas = {};
 
       const hasUtilization = (window) =>
-        window && typeof window === "object" && typeof window.utilization === "number";
+        Number.isFinite(window?.utilization) && window.utilization >= 0;
+      let quotasComplete = true;
 
       const createQuotaObject = (window) => {
         const used = window.utilization;
@@ -136,6 +137,7 @@ async function fetchClaudeUsageRaw(accessToken, proxyOptions = null) {
       }
 
       for (const [key, value] of Object.entries(data)) {
+        if (key.startsWith("seven_day_") && value != null && !hasUtilization(value)) quotasComplete = false;
         if (key.startsWith("seven_day_") && key !== "seven_day" && hasUtilization(value)) {
           const modelName = key.replace("seven_day_", "");
           quotas[`weekly ${modelName} (7d)`] = createQuotaObject(value);
@@ -146,7 +148,10 @@ async function fetchClaudeUsageRaw(accessToken, proxyOptions = null) {
         for (const limit of data.limits) {
           if (limit?.kind !== "weekly_scoped") continue;
           const modelName = String(limit?.scope?.model?.display_name || "").trim().toLowerCase();
-          if (!modelName || typeof limit.percent !== "number") continue;
+          if (!modelName || !Number.isFinite(limit.percent) || limit.percent < 0) {
+            quotasComplete = false;
+            continue;
+          }
           quotas[`weekly ${modelName} (7d)`] = createQuotaObject({
             utilization: Math.max(0, Math.min(100, limit.percent)),
             resets_at: limit.resets_at,
@@ -156,6 +161,7 @@ async function fetchClaudeUsageRaw(accessToken, proxyOptions = null) {
 
       return {
         plan: "Claude Code",
+        quotasComplete,
         extraUsage: data.extra_usage ?? null,
         quotas,
       };

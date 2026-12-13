@@ -19,6 +19,7 @@ import { resolveCursorModels } from "open-sse/services/cursorModels.js";
 import { resolveZedModels } from "open-sse/shared/zedAuth.js";
 import { resolveClineModels, resolveClinepassModels } from "open-sse/services/clinepassModels.js";
 import { resolveCommandCodeModels } from "open-sse/services/commandcodeModels.js";
+import { resolveMiniMaxModels } from "open-sse/services/minimaxModels.js";
 import { noteUntrackedModel } from "open-sse/providers/trackingGaps.js";
 import { listKenariModels } from "open-sse/providers/kenariCatalog.js";
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
@@ -69,6 +70,36 @@ const getStaticProviderModels = (providerId) =>
     id: model.id,
     name: model.name || model.id,
   }));
+
+const withMiniMaxLimits = (provider, models) => models.map((model) => {
+  const caps = getCapabilitiesForModel(provider, model.id);
+  const contextLength = model.contextLength ?? caps.contextWindow;
+  const maxOutputTokens = model.maxOutputTokens ?? caps.maxOutput;
+  return {
+    ...model,
+    ...(Number.isFinite(contextLength) ? { contextLength } : {}),
+    ...(Number.isFinite(maxOutputTokens) ? { maxOutputTokens } : {}),
+  };
+});
+
+const resolveMiniMaxProviderModels = async (connection) => {
+  const proxy = await resolveConnectionProxyConfig(connection.providerSpecificData || {});
+  const result = await resolveMiniMaxModels(connection, {
+    proxyOptions: {
+      proxyPoolId: proxy.proxyPoolId || null,
+      connectionProxyEnabled: proxy.connectionProxyEnabled === true,
+      connectionProxyUrl: proxy.connectionProxyUrl || "",
+      connectionNoProxy: proxy.connectionNoProxy || "",
+      vercelRelayUrl: proxy.vercelRelayUrl || "",
+      strictProxy: proxy.strictProxy === true,
+    },
+  });
+  if (result?.models?.length) return { models: withMiniMaxLimits(connection.provider, result.models) };
+  return {
+    models: withMiniMaxLimits(connection.provider, getStaticProviderModels(connection.provider)),
+    warning: "MiniMax returned no live models; falling back to static catalog.",
+  };
+};
 
 const fetchAnthropicApiModels = async (connection) => {
   const token = connection.providerSpecificData?.copilotToken || connection.accessToken || connection.apiKey;
@@ -267,6 +298,12 @@ const PROVIDER_MODELS_CONFIG = {
         }),
       };
     },
+  },
+  minimax: {
+    customResolver: resolveMiniMaxProviderModels,
+  },
+  "minimax-cn": {
+    customResolver: resolveMiniMaxProviderModels,
   },
   anthropic: {
     url: "https://api.anthropic.com/v1/models",
