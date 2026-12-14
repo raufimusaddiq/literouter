@@ -17,7 +17,7 @@
 - **A Gemini-native TTS passthrough is budget-checked but writes no usage row**: counting it would mean parsing the upstream body, so the budget there is a floor. Where: `src/app/api/v1beta/models/[...path]/route.js`
 - **`resolveProxyUrl` and `proxyIntended` are exported from `proxyFetch.js` and never re-implemented**, so the Claude Code child's proxy environment and `proxyAwareFetch` cannot drift apart. Where: `open-sse/utils/proxyFetch.js`
 
-- **Claude Code sign-in is the one spawn route a remote dashboard may reach**, and only with a password session while `requireLogin` is on, from the dashboard's own origin (`Sec-Fetch-Site: same-origin`): a containerised install has no local browser, so local-only made it unusable. Install and every other spawn route stay local-only. Where: `src/server/guard.js`
+- **Claude Code sign-in and runtime install are the only spawn routes a remote dashboard may reach**, and only with a password session while `requireLogin` is on, from the dashboard's own origin (`Sec-Fetch-Site: same-origin`): a containerised install has no local browser or shell for the operator, so local-only made both unusable. A remote install is limited to the tested or latest SDK version, so a stolen password cannot pin an arbitrary release. Every other spawn route stays local-only. Where: `src/server/guard.js`, `src/app/api/claude-agent/install/route.js`
 
 ## SSRF and outbound URLs
 

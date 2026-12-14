@@ -54,7 +54,7 @@ const LOCAL_ONLY_PATHS = [
   "/api/claude-agent/login",
 ];
 
-const SESSION_SIGN_IN_PATH = "/api/claude-agent/login";
+const REMOTE_SESSION_PATHS = ["/api/claude-agent/login", "/api/claude-agent/install"];
 
 const LOCAL_ONLY_MUTATING_PATHS = ["/api/headroom/extras"];
 
@@ -110,7 +110,11 @@ async function canAccessPublicLlmApi(request) {
 async function canAccessLocalOnlyRoute(request) {
   if (await hasValidCliToken(request)) return true;
   if (isLocalRequest(request) && await isAuthenticated(request)) return true;
-  return isSignInFromDashboard(request);
+  return isRemoteDashboardSession(request);
+}
+
+export async function isLocalOperator(request) {
+  return isLocalRequest(request) || await hasValidCliToken(request);
 }
 
 async function hasValidToken(request) {
@@ -118,9 +122,9 @@ async function hasValidToken(request) {
   return await verifyDashboardAuthToken(token);
 }
 
-async function isSignInFromDashboard(request) {
+async function isRemoteDashboardSession(request) {
   const { pathname } = nextUrl(request);
-  if (pathname !== SESSION_SIGN_IN_PATH && !pathname.startsWith(`${SESSION_SIGN_IN_PATH}/`)) return false;
+  if (!REMOTE_SESSION_PATHS.some((p) => pathname === p || pathname.startsWith(`${p}/`))) return false;
   if (request.headers.get("sec-fetch-site") !== "same-origin") return false;
   const settings = await loadSettings();
   if (!settings || settings.requireLogin === false) return false;
