@@ -1,3 +1,6 @@
+# Unreleased
+- **Claude**: Update, Reinstall and Roll back for the Claude Code runtime work from a remote dashboard with a password session, instead of failing with `Local only: CLI token required`. Remote installs are limited to the tested or latest SDK version.
+
 # v1.0.4
 - **API keys**: edit names and notes, set expiry dates and cap usage by tokens or USD (daily, weekly, monthly or lifetime). Existing keys keep their access and budgets. Usage limits apply to subsequent requests; requests already in flight can finish. Unpriced targets are unavailable to cost-limited keys, and the unmetered native Gemini forwarding route rejects metered keys.
 - **Sign-in**: OpenCode Go supports Console sign-in alongside API keys. Google AI Ultra uses Gemini Interactions and requires server-side Google OAuth configuration.
