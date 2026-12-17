@@ -424,7 +424,9 @@ export const PROVIDER_PRICING = {
     "z-ai/glm-5.3-free": { input: 0, output: 0, cached: 0, reasoning: 0 },
   },
   openkodo: {
+    "deepseek-v4.1-flash": { input: 0.15,  output: 0.60,  cached: 0.003, reasoning: 0.60 },
     "deepseek-v4.1-flash-1017": { input: 0.15,  output: 0.60,  cached: 0.003, reasoning: 0.60 },
+    "deepseek-v4.1-flash-1214": { input: 0.15,  output: 0.60,  cached: 0.003, reasoning: 0.60 },
     "deepseek-v4.1-flash-economy": { input: 0.15,  output: 0.60,  cached: 0.003, reasoning: 0.60 },
     "deepseek-v4-pro-0813": { input: 0.66,  output: 1.98,  cached: 0.022, reasoning: 1.98 },
     "glm-5.3": { input: 1.40,  output: 4.40,  cached: 0.26,  reasoning: 4.40 },
