@@ -1,4 +1,5 @@
 # Unreleased
+- **Pricing**: OpenKodo `deepseek-v4.1-flash` and `deepseek-v4.1-flash-1214` are priced at the published $0.15 / $0.60 / $0.003 per 1M tokens instead of the generic DeepSeek fallback.
 - **Claude**: Update, Reinstall and Roll back for the Claude Code runtime work from a remote dashboard with a password session, instead of failing with `Local only: CLI token required`. Remote installs are limited to the tested or latest SDK version.
 
 # v1.0.4
