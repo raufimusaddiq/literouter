@@ -203,7 +203,12 @@ export async function handleNonStreamingResponse({ providerResponse, provider, m
   let responseBody;
   if (contentType.includes("text/event-stream")) {
     const sseText = await readBodyBounded(providerResponse, { signal });
-    const parsed = parseSSEToOpenAIResponse(sseText, model);
+    let parsed;
+    try {
+      parsed = parseSSEToOpenAIResponse(sseText, model);
+    } catch {
+      return createErrorResult(HTTP_STATUS.BAD_GATEWAY, "Malformed upstream SSE response");
+    }
     if (!parsed) {
       return createErrorResult(HTTP_STATUS.BAD_GATEWAY, "Invalid SSE response for non-streaming request");
     }

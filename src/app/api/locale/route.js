@@ -7,7 +7,7 @@ export async function POST(request) {
     const body = await readJsonBody(request, LOCALE_BODY_LIMIT);
     if (!body.ok) {
       return json(
-        { error: body.status === 413 ? "Payload too large" : "Invalid locale" },
+        { error: body.status === 413 ? "Payload too large" : body.status === 408 ? "Request timeout" : "Invalid locale" },
         { status: body.status }
       );
     }

@@ -23,7 +23,7 @@ export async function POST(request) {
     const body = await readJsonBody(request, LOGIN_BODY_LIMIT);
     if (!body.ok) {
       return json(
-        { error: body.status === 413 ? "Payload too large" : "Invalid login request" },
+        { error: body.status === 413 ? "Payload too large" : body.status === 408 ? "Request timeout" : "Invalid login request" },
         { status: body.status, headers: NO_STORE_HEADERS }
       );
     }

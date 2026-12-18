@@ -87,26 +87,53 @@ export function parseSSEToOpenAIResponse(rawSSE, fallbackModel) {
   const chunks = [];
   let streamError = null;
 
-  for (const line of String(rawSSE || "").split("\n")) {
-    const trimmed = line.trim();
-    if (!trimmed.startsWith("data:")) continue;
-    const payload = trimmed.slice(5).trim();
-    if (!payload || payload === "[DONE]") continue;
-    let chunk;
-    try { chunk = JSON.parse(payload); }
-    catch { throw new Error("Invalid SSE data JSON"); }
-    if (chunk?.error) streamError = chunk.error;
-    else chunks.push(chunk);
+  const consume = (value) => {
+    if (value?.error) streamError = value.error;
+    else if (Array.isArray(value?.choices) || (value?.usage && typeof value.usage === "object")) chunks.push(value);
+  };
+
+  const dataLines = [];
+  const flush = () => {
+    if (!dataLines.length) return;
+    if (dataLines.length > 1) {
+      try {
+        consume(JSON.parse(dataLines.join("\n")));
+        dataLines.length = 0;
+        return;
+      } catch {}
+    }
+    for (const line of dataLines) {
+      const payload = line.trim();
+      if (payload === "[DONE]" || !/^(?:\[|[{"\d-]|(?:true|false|null)\b)/.test(payload)) continue;
+      try { consume(JSON.parse(payload)); }
+      catch { throw new Error("Invalid SSE data JSON"); }
+    }
+    dataLines.length = 0;
+  };
+
+  for (const rawLine of String(rawSSE || "").split(/\r\n|\r|\n/)) {
+    if (rawLine.trim() === "") {
+      flush();
+      continue;
+    }
+    const line = rawLine.trimStart();
+    if (line.startsWith(":")) continue;
+    if (line === "data" || line.startsWith("data:")) {
+      let payload = line === "data" ? "" : line.slice(5);
+      if (payload.startsWith(" ")) payload = payload.slice(1);
+      dataLines.push(payload);
+    }
   }
+  flush();
 
   if (streamError) return { error: streamError };
-  if (chunks.length === 0) return null;
+  if (!chunks.length) return null;
 
   const first = chunks[0];
   const contentParts = [];
   const reasoningParts = [];
   const toolCallMap = new Map();
-  let finishReason = "stop";
+  let finishReason = null;
   let usage = null;
 
   for (const chunk of chunks) {
@@ -132,6 +159,7 @@ export function parseSSEToOpenAIResponse(rawSSE, fallbackModel) {
     }
   }
 
+  if (!finishReason && !contentParts.length && !reasoningParts.length && !toolCallMap.size) return null;
   const message = { role: "assistant", content: contentParts.join("") || (toolCallMap.size > 0 ? null : "") };
   if (reasoningParts.length > 0) message.reasoning_content = reasoningParts.join("");
   if (toolCallMap.size > 0) {
@@ -143,7 +171,7 @@ export function parseSSEToOpenAIResponse(rawSSE, fallbackModel) {
     object: "chat.completion",
     created: first.created || Math.floor(Date.now() / 1000),
     model: first.model || fallbackModel || "unknown",
-    choices: [{ index: 0, message, finish_reason: finishReason }]
+    choices: [{ index: 0, message, finish_reason: finishReason || "stop" }]
   };
   if (usage) result.usage = usage;
   return result;
@@ -180,9 +208,26 @@ export async function handleForcedSSEToJson({ providerResponse, sourceFormat, ta
         ? JSON.parse((await readBodyTextCapped(providerResponse, { signal })).replace(/\s*data:\s*\[DONE\]\s*$/, "").trim())
         : await convertResponsesStreamToJson(providerResponse.body, { signal });
       const status = jsonResponse?.status;
+      const upstreamError = jsonResponse?.error;
+      const hasError = upstreamError != null;
+      const output = jsonResponse?.output;
+      const isOutputPart = (part) => part?.type === "refusal"
+        ? typeof part.refusal === "string"
+        : (part?.type === "output_text" || part?.type === "text") && typeof part.text === "string";
+      const isValidOutputItem = (item) => {
+        if (typeof item?.type !== "string" || !item.type.trim()) return false;
+        if (item.status !== undefined && item.status !== "completed" && item.status !== "done") return false;
+        if (item.type === "message") return (item.role === undefined || item.role === "assistant") && Array.isArray(item.content) && item.content.every(isOutputPart);
+        if (item.type === "function_call") return typeof item.name === "string" && item.name.trim().length > 0 && typeof item.arguments === "string";
+        if (item.type === "custom_tool_call") return typeof item.name === "string" && item.name.trim().length > 0 && typeof item.input === "string";
+        return true;
+      };
+      const isUsableOutputItem = (item) => item.type === "message"
+        ? item.content.some((part) => part.type === "refusal" ? sourceFormat === FORMATS.OPENAI_RESPONSES && part.refusal.trim() : part.text.trim())
+        : (item.type === "function_call" || item.type === "custom_tool_call");
+      const validStatusless = isResponsesJson && status === undefined && !hasError && Array.isArray(output) && output.length > 0 && output.every(isValidOutputItem) && output.some(isUsableOutputItem);
       const terminalSuccess = status === "completed" || status === "done" || status === "incomplete";
-      if (status === "failed" || !terminalSuccess) {
-        const upstreamError = jsonResponse?.error;
+      if (hasError || (!terminalSuccess && !validStatusless)) {
         const message = (typeof upstreamError === "string" ? upstreamError : upstreamError?.message) || "Upstream Responses stream ended without a result";
         return createErrorResult(upstreamError?.type === "invalid_request_error" ? HTTP_STATUS.BAD_REQUEST : HTTP_STATUS.BAD_GATEWAY, message);
       }
