@@ -152,6 +152,12 @@ export const TABLES = {
       data: "TEXT NOT NULL",
     },
   },
+  usageRetry: {
+    columns: {
+      eventId: "TEXT PRIMARY KEY",
+      data: "TEXT NOT NULL",
+    },
+  },
   usageDailyQuarantine: {
     columns: {
       dateKey: "TEXT PRIMARY KEY",

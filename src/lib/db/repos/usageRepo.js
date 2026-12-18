@@ -60,6 +60,7 @@ usageWriteBuffer.degradedCounts ??= new Map();
 usageWriteBuffer.degraded = usageWriteBuffer.degradedCounts.size > 0;
 
 export function isUsageAccountingDegraded(keyId = null) {
+  if (usageWriteBuffer.recoveryBlocked) return true;
   if (usageWriteBuffer.items.length >= USAGE_MAX_BUFFERED) return true;
   const counts = usageWriteBuffer.degradedCounts;
   if (!counts || counts.size === 0) return false;
@@ -96,32 +97,15 @@ export const __usageBuffer__ = {
   isDegraded: () => usageWriteBuffer.degraded,
 };
 
-const DAILY_FLUSH_INTERVAL_MS = Math.max(250, Number(process.env.USAGE_DAILY_FLUSH_MS || 5000));
 const MAX_CACHED_DAYS = 4;
-const dailyState = globalThis.__liteRouterUsageDailyState ??= { days: new Map(), timer: null };
-
-const quarantineReadyDBs = new WeakSet();
-
-function ensureUsageQuarantine(db) {
-  if (quarantineReadyDBs.has(db)) return true;
-  try {
-    db.run(`CREATE TABLE IF NOT EXISTS usageDailyQuarantine (dateKey TEXT PRIMARY KEY, data TEXT NOT NULL, quarantinedAt TEXT NOT NULL)`);
-    quarantineReadyDBs.add(db);
-    return true;
-  } catch {
-    return false;
-  }
-}
+const dailyWrites = new Map();
 
 function quarantineDay(db, dateKey, data) {
-  if (!ensureUsageQuarantine(db)) return;
-  try {
-    db.run(
-      `INSERT INTO usageDailyQuarantine(dateKey, data, quarantinedAt) VALUES(?, ?, ?)
-       ON CONFLICT(dateKey) DO UPDATE SET data = excluded.data, quarantinedAt = excluded.quarantinedAt`,
-      [dateKey, String(data), new Date().toISOString()]
-    );
-  } catch {}
+  db.run(
+    `INSERT INTO usageDailyQuarantine(dateKey, data, quarantinedAt) VALUES(?, ?, ?)
+     ON CONFLICT(dateKey) DO UPDATE SET data = excluded.data, quarantinedAt = excluded.quarantinedAt`,
+    [dateKey, String(data), new Date().toISOString()]
+  );
 }
 
 function parseValidDay(data) {
@@ -130,62 +114,18 @@ function parseValidDay(data) {
 }
 
 function getCachedDay(db, dateKey) {
-  let slot = dailyState.days.get(dateKey);
-  if (!slot) {
-    const row = db.get(`SELECT data FROM usageDaily WHERE dateKey = ?`, [dateKey]);
-    let day = row ? parseValidDay(row.data) : emptyDay();
-    if (row && !day) {
-      quarantineDay(db, dateKey, row.data);
-      day = emptyDay();
-    }
-    slot = { day, dirty: false };
-    dailyState.days.set(dateKey, slot);
-  } else if (!isValidUsageDay(slot.day)) {
-    quarantineDay(db, dateKey, stringifyJson(slot.day));
-    slot.day = emptyDay();
-    slot.dirty = true;
-  }
-  return slot;
-}
-
-export function flushUsageDailySync(db = getAdapterSync()) {
-  if (dailyState.timer) {
-    clearTimeout(dailyState.timer);
-    dailyState.timer = null;
-  }
-  const dirty = [...dailyState.days].filter(([, slot]) => slot.dirty);
-  if (dirty.length) {
-    db.transaction(() => {
-      for (const [dateKey, slot] of dirty) {
-        db.run(
-          `INSERT INTO usageDaily(dateKey, data) VALUES(?, ?) ON CONFLICT(dateKey) DO UPDATE SET data = excluded.data`,
-          [dateKey, stringifyJson(slot.day)]
-        );
-      }
-    });
-    for (const [, slot] of dirty) slot.dirty = false;
-  }
-  if (dailyState.days.size > MAX_CACHED_DAYS) {
-    const keys = [...dailyState.days.keys()].sort().reverse();
-    for (const k of keys.slice(MAX_CACHED_DAYS)) {
-      if (!dailyState.days.get(k).dirty) dailyState.days.delete(k);
-    }
-  }
+  const cached = dailyWrites.get(dateKey);
+  if (cached) return cached;
+  const row = db.get(`SELECT data FROM usageDaily WHERE dateKey = ?`, [dateKey]);
+  if (!row) return emptyDay();
+  const day = parseValidDay(row.data);
+  if (day) return day;
+  quarantineDay(db, dateKey, row.data);
+  return emptyDay();
 }
 
 export function _resetUsageDailyCache() {
-  if (dailyState.timer) clearTimeout(dailyState.timer);
-  dailyState.timer = null;
-  dailyState.days.clear();
-}
-
-function scheduleDailyFlush() {
-  if (dailyState.timer) return;
-  dailyState.timer = setTimeout(() => {
-    dailyState.timer = null;
-    try { flushUsageDailySync(); } catch (e) { console.error("Failed to flush usageDaily:", e); }
-  }, DAILY_FLUSH_INTERVAL_MS);
-  dailyState.timer.unref?.();
+  dailyWrites.clear();
 }
 
 const tombstoneReadyDBs = new WeakSet();
@@ -305,7 +245,7 @@ function writeUsageBatch(db, entries) {
       const dateKey = getLocalDateKey(entry.timestamp);
       let day = daily.get(dateKey);
       if (!day) {
-        day = structuredClone(getCachedDay(db, dateKey).day);
+        day = getCachedDay(db, dateKey);
         daily.set(dateKey, day);
       }
       aggregateEntryToDay(day, entry);
@@ -318,21 +258,16 @@ function writeUsageBatch(db, entries) {
     }
   });
   for (const [dateKey, day] of daily) {
-    const slot = dailyState.days.get(dateKey);
-    if (slot) {
-      slot.day = day;
-      slot.dirty = false;
-    } else {
-      dailyState.days.set(dateKey, { day, dirty: false });
-    }
+    dailyWrites.set(dateKey, day);
+    if (dailyWrites.size > MAX_CACHED_DAYS) dailyWrites.delete(dailyWrites.keys().next().value);
   }
   } catch (err) {
     clearRollupKeyCache(db);
+    for (const dateKey of daily.keys()) dailyWrites.delete(dateKey);
     throw err;
   }
 
   settleBudgetSpend(entries);
-  if (insertedEntries.length) scheduleDailyFlush();
 
   return insertedEntries;
 }
@@ -427,12 +362,55 @@ function maybeFlushUsageQueue() {
 
 function settlePersistedBatch(batch) {
   for (const item of batch) {
+    if (item.journaled) {
+      try {
+        getAdapterSync().run("DELETE FROM usageRetry WHERE eventId = ?", [item.entry.eventId]);
+      } catch (error) {
+        console.error("Failed to clear persisted usage retry:", error);
+      }
+    }
     clearItemDegraded(item);
     item.resolve?.(true);
   }
 }
 
+function journalFailedCharge(item) {
+  const { entry } = item;
+  if (item.journaled || !entry.budgetKeyId || !entry.eventId) return;
+  try {
+    const { eventId, timestamp, provider, model, connectionId, endpoint, tokens, cost, status, budgetKeyId, requirePricing } = entry;
+    const data = JSON.stringify({
+      eventId, timestamp, provider, model, connectionId, endpoint, tokens, cost, status, budgetKeyId,
+      apiKey: fingerprintKey(entry.apiKey), requirePricing, pricingPending: item.pricingPending,
+    });
+    getAdapterSync().run("INSERT OR IGNORE INTO usageRetry(eventId, data) VALUES(?, ?)", [eventId, data]);
+    item.journaled = true;
+  } catch (error) {
+    console.error("Could not journal failed charge; retrying in memory:", error);
+  }
+}
+
+export async function recoverUsageRetries() {
+  usageWriteBuffer.recoveryBlocked = true;
+  const db = await getAdapter();
+  const rows = db.all("SELECT eventId, data FROM usageRetry LIMIT ?", [USAGE_MAX_BUFFERED + 1]);
+  if (rows.length > USAGE_MAX_BUFFERED) throw new Error("Usage retry backlog exceeds buffer capacity");
+  const queued = new Set(usageWriteBuffer.items.map(({ entry }) => entry.eventId));
+  for (const row of rows) {
+    if (queued.has(row.eventId)) continue;
+    const { pricingPending, ...entry } = JSON.parse(row.data);
+    if (entry.eventId !== row.eventId || !entry.budgetKeyId) throw new Error("Invalid usage retry record");
+    entry.limitKeyId = entry.budgetKeyId;
+    const item = { entry, pricingPending, journaled: true };
+    markItemDegraded(item);
+    usageWriteBuffer.items.push(item);
+  }
+  usageWriteBuffer.recoveryBlocked = false;
+  if (rows.length) await flushUsageQueue({ force: true });
+}
+
 function failUsageItem(item, error) {
+  journalFailedCharge(item);
   item.attempts = (item.attempts || 0) + 1;
   item.retryAfter = Date.now() + retryDelay(item.attempts);
   markItemDegraded(item);
@@ -525,6 +503,7 @@ export async function flushUsageQueue({ drainAll = true, force = false } = {}) {
       db = await getAdapter();
     } catch (error) {
       for (const item of usageWriteBuffer.items) {
+        journalFailedCharge(item);
         item.attempts = (item.attempts || 0) + 1;
         item.retryAfter = Date.now() + retryDelay(item.attempts);
         markItemDegraded(item);
@@ -606,7 +585,6 @@ export async function flushUsageQueue({ drainAll = true, force = false } = {}) {
 }
 
 function drainUsageSync() {
-  try { flushUsageDailySync(); } catch (e) { console.error("Failed to flush usageDaily on drain:", e); }
   if (usageWriteBuffer.items.length === 0) return;
   if (usageWriteBuffer.timer) {
     clearTimeout(usageWriteBuffer.timer);
@@ -655,7 +633,6 @@ function drainUsageSync() {
       console.error("Failed to drain usage stats:", e);
     }
   }
-  try { flushUsageDailySync(); } catch (e) { console.error("Failed to flush usageDaily on drain:", e); }
 }
 
 globalThis.__liteRouterUsageDrainSync = drainUsageSync;
@@ -703,12 +680,26 @@ export async function saveRequestUsage(entry) {
       while (usageWriteBuffer.items.length >= USAGE_MAX_BUFFERED) {
         try { await flushUsageQueue({ drainAll: false }); } catch {}
         if (usageWriteBuffer.items.length >= USAGE_MAX_BUFFERED) {
+          if (!pricingPending && !lookupPending) {
+            try {
+              const inserted = writeUsageBatch(getAdapterSync(), [prepared]);
+              onUsageBatchPersisted(inserted);
+              resolve(true);
+              return;
+            } catch (error) {
+              console.error("Failed to write usage at capacity:", error);
+            }
+          }
+          journalFailedCharge(item);
           settleBudgetSpend([prepared]);
           throw new Error("Usage write queue is full");
         }
       }
       usageWriteBuffer.items.push(item);
-      if (pricingPending || lookupPending) markItemDegraded(item);
+      if (pricingPending || lookupPending) {
+        journalFailedCharge(item);
+        markItemDegraded(item);
+      }
       if (usageWriteBuffer.items.length >= USAGE_BATCH_SIZE) {
         maybeFlushUsageQueue();
       } else {
@@ -750,9 +741,6 @@ function loadDaysInRange(adapter, maxDays) {
   for (const r of rows) {
     const day = parseDay(r.dateKey, r.data);
     if (day) days.set(r.dateKey, day);
-  }
-  for (const [dateKey, slot] of dailyState.days) {
-    if (slot.dirty && isValidUsageDay(slot.day) && (cutoffKey == null || dateKey >= cutoffKey)) days.set(dateKey, slot.day);
   }
   return [...days].map(([dateKey, day]) => ({ dateKey, day }));
 }

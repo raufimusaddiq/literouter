@@ -6,7 +6,7 @@ import m001 from "../../src/lib/db/migrations/001-initial.js";
 import m008 from "../../src/lib/db/migrations/008-usage-event-id.js";
 import { getAdapter } from "../../src/lib/db/driver.js";
 import { createApiKey, deleteApiKey, flushUsageQueue, saveRequestUsage } from "../../src/lib/db/index.js";
-import { __usageBuffer__, _resetLiveStatsCache, _resetUsageDailyCache, isUsageAccountingDegraded } from "../../src/lib/db/repos/usageRepo.js";
+import { __usageBuffer__, _resetLiveStatsCache, _resetUsageDailyCache, isUsageAccountingDegraded, recoverUsageRetries } from "../../src/lib/db/repos/usageRepo.js";
 import { aggregateEntryToDay, emptyDay, getLocalDateKey } from "../../src/lib/db/repos/usageHelpers.js";
 import { budgetWindow } from "../../src/lib/db/repos/keyBudgetRepo.js";
 import { getVerifiedApiKeyRecord } from "../../src/sse/services/keyAccess.js";
@@ -262,11 +262,18 @@ describe("usage accounting writes", () => {
         expect(acquireChatAdmission(access).response.status).toBe(503);
       }
       expect(await flushUsageQueue({ drainAll: false })).toBe(false);
+      const journal = adapter.get("SELECT data FROM usageRetry WHERE eventId = ?", [eventId]);
+      expect(JSON.parse(journal.data).budgetKeyId).toBe(key.id);
+      expect(journal.data).not.toContain(key.key);
       expect(adapter.all(`SELECT id FROM usageHistory WHERE model = ?`, [model])).toHaveLength(0);
       adapter.run(`DROP TRIGGER ${trigger}`);
       await expect(flushUsageQueue({ drainAll: true, force: true })).resolves.toBe(true);
       await expect(pending).resolves.toBe(true);
       await lease.released;
+      expect(adapter.get("SELECT data FROM usageRetry WHERE eventId = ?", [eventId])).toBeNull();
+      adapter.run("INSERT INTO usageRetry(eventId, data) VALUES(?, ?)", [eventId, journal.data]);
+      await recoverUsageRetries();
+      expect(adapter.get("SELECT data FROM usageRetry WHERE eventId = ?", [eventId])).toBeNull();
       expect(adapter.get(`SELECT tokens FROM apiKeyBudgetSpend WHERE keyId = ? AND window = ?`, [key.id, budgetWindow("day", Date.parse(ts))]).tokens).toBe(2);
       expect(isUsageAccountingDegraded()).toBe(false);
       expect(adapter.all(`SELECT eventId FROM usageHistory WHERE model = ?`, [model])).toEqual([{ eventId }]);

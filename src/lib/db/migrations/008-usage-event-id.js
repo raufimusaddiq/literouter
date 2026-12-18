@@ -22,5 +22,6 @@ export default {
     db.run(`CREATE TABLE IF NOT EXISTS usageEventTombstones (eventId TEXT PRIMARY KEY, prunedAt TEXT NOT NULL)`);
     db.run(`CREATE INDEX IF NOT EXISTS idx_uht_prunedAt ON usageEventTombstones(prunedAt)`);
     db.run(`CREATE TABLE IF NOT EXISTS usageDailyQuarantine (dateKey TEXT PRIMARY KEY, data TEXT NOT NULL, quarantinedAt TEXT NOT NULL)`);
+    db.run(`CREATE TABLE IF NOT EXISTS usageRetry (eventId TEXT PRIMARY KEY, data TEXT NOT NULL)`);
   },
 };
