@@ -13,104 +13,6 @@ function isLoopbackOrigin(origin) {
 }
 
 
-export function startLocalServer(onCallback, fixedPort = null) {
-  return new Promise((resolve, reject) => {
-    const server = http.createServer((req, res) => {
-      const url = new URL(req.url, `http://localhost`);
-
-      if (url.pathname === "/callback" || url.pathname === "/auth/callback") {
-        const params = Object.fromEntries(url.searchParams);
-
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-        res.end(`<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <title>Authentication Successful</title>
-  <style>
-    body { font-family: system-ui; display: flex; justify-content: center; align-items: center; height: 100vh; margin: 0; background: #f5f5f5; }
-    .container { text-align: center; padding: 2rem; background: white; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
-    .success { color: #22c55e; font-size: 3rem; }
-    h1 { margin: 1rem 0; }
-    p { color: #666; }
-    #countdown { font-weight: bold; }
-  </style>
-</head>
-<body>
-  <div class="container">
-    <div class="success">&#10003;</div>
-    <h1>Authentication Successful</h1>
-    <p id="message">Closing in <span id="countdown">3</span> seconds...</p>
-  </div>
-  <script>
-    let count = 3;
-    const countdown = document.getElementById("countdown");
-    const message = document.getElementById("message");
-    const timer = setInterval(() => {
-      count--;
-      countdown.textContent = count;
-      if (count <= 0) {
-        clearInterval(timer);
-        window.close();
-        setTimeout(() => {
-          message.textContent = "Please close this tab manually.";
-        }, 500);
-      }
-    }, 1000);
-  </script>
-</body>
-</html>`);
-
-        onCallback(params);
-      } else {
-        res.writeHead(404);
-        res.end("Not found");
-      }
-    });
-
-    const portToUse = fixedPort || 0;
-    server.listen(portToUse, "127.0.0.1", () => {
-      const { port } = server.address();
-      resolve({
-        server,
-        port,
-        close: () => server.close(),
-      });
-    });
-
-    server.on("error", (err) => {
-      if (err.code === "EADDRINUSE" && fixedPort) {
-        reject(new Error(`Port ${fixedPort} is already in use. Please close other applications using this port.`));
-      } else {
-        reject(err);
-      }
-    });
-  });
-}
-
-export function waitForCallback(timeoutMs = 300000) {
-  return new Promise((resolve, reject) => {
-    let resolved = false;
-
-    const timeout = setTimeout(() => {
-      if (!resolved) {
-        resolved = true;
-        reject(new Error("Authentication timeout"));
-      }
-    }, timeoutMs);
-
-    const onCallback = (params) => {
-      if (!resolved) {
-        resolved = true;
-        clearTimeout(timeout);
-        resolve(params);
-      }
-    };
-
-    resolve.__onCallback = onCallback;
-  });
-}
-
 function escapeHtml(str) {
   return String(str)
     .replace(/&/g, "&amp;")
@@ -172,7 +74,7 @@ export async function persistProxyConnection({ provider, tokenData, reconnectCon
   });
 }
 
-export function createFixedPortProxy({ provider, port, timeoutMs, exchange }) {
+export function createFixedPortProxy({ provider, port, timeoutMs, exchange, expiryMs = timeoutMs + 60000 }) {
   const sessions = new Map();
   let server = null;
   let timer = null;
@@ -276,14 +178,20 @@ export function createFixedPortProxy({ provider, port, timeoutMs, exchange }) {
 
   const registerSession = ({ state, codeVerifier, redirectUri, reconnectConnectionId }) => {
     if (!state || (!codeVerifier && !ATTEMPT_PROXY_PROVIDERS.has(provider)) || !redirectUri) return false;
-    sessions.set(state, {
+    const previous = sessions.get(state);
+    if (previous?.expiryTimer) clearTimeout(previous.expiryTimer);
+    const session = {
       ...(ATTEMPT_PROXY_PROVIDERS.has(provider) ? {} : { codeVerifier }),
       redirectUri,
       reconnectConnectionId: reconnectConnectionId || null,
       status: "pending",
       createdAt: Date.now(),
-    });
-    if (ATTEMPT_PROXY_PROVIDERS.has(provider)) setTimeout(() => sessions.delete(state), timeoutMs + 60000).unref();
+    };
+    session.expiryTimer = setTimeout(() => {
+      if (sessions.get(state) === session) sessions.delete(state);
+    }, expiryMs);
+    session.expiryTimer.unref?.();
+    sessions.set(state, session);
     return true;
   };
 
@@ -293,6 +201,8 @@ export function createFixedPortProxy({ provider, port, timeoutMs, exchange }) {
     registerSession,
     getSession: (state) => sessions.get(state) || null,
     clearSession: (state) => {
+      const session = sessions.get(state);
+      if (session?.expiryTimer) clearTimeout(session.expiryTimer);
       sessions.delete(state);
     },
   };
@@ -390,16 +300,31 @@ let zedProxyServer = null;
 let zedProxyTimeout = null;
 let zedProxyPort = null;
 let zedSession = null;
+let zedSessionExpiry = null;
+
+function clearZedSessionExpiry() {
+  if (zedSessionExpiry) {
+    clearTimeout(zedSessionExpiry);
+    zedSessionExpiry = null;
+  }
+}
 
 export function registerZedSession({ state, codeVerifier, systemId }) {
   if (!state || !codeVerifier) return false;
-  zedSession = {
+  clearZedSessionExpiry();
+  const session = {
     state,
     codeVerifier,
     systemId: systemId || null,
     status: "pending",
     createdAt: Date.now(),
   };
+  zedSession = session;
+  zedSessionExpiry = setTimeout(() => {
+    if (zedSession === session) zedSession = null;
+    zedSessionExpiry = null;
+  }, ZED_HOSTED_CONFIG.oauthTimeoutMs + 60000);
+  zedSessionExpiry.unref?.();
   return true;
 }
 export function getZedSessionStatus(state) {
@@ -408,7 +333,10 @@ export function getZedSessionStatus(state) {
   return zedSession;
 }
 export function clearZedSession(state) {
-  if (!state || (zedSession && zedSession.state === state)) zedSession = null;
+  if (!state || (zedSession && zedSession.state === state)) {
+    zedSession = null;
+    clearZedSessionExpiry();
+  }
 }
 
 export function startZedProxy(preferredPort = 0) {
@@ -524,11 +452,18 @@ const xiaomiMimoSessions = new Map();
 
 export function registerXiaomiMimoSession({ state, privateKeyDer }) {
   if (!state || !privateKeyDer) return false;
-  xiaomiMimoSessions.set(state, {
+  const previous = xiaomiMimoSessions.get(state);
+  if (previous?.expiryTimer) clearTimeout(previous.expiryTimer);
+  const session = {
     privateKeyDer,
     status: "pending",
     createdAt: Date.now(),
-  });
+  };
+  session.expiryTimer = setTimeout(() => {
+    if (xiaomiMimoSessions.get(state) === session) xiaomiMimoSessions.delete(state);
+  }, 300000 + 60000);
+  session.expiryTimer.unref?.();
+  xiaomiMimoSessions.set(state, session);
   return true;
 }
 
@@ -539,6 +474,8 @@ export function getXiaomiMimoSessionStatus(state) {
 }
 
 export function clearXiaomiMimoSession(state) {
+  const session = xiaomiMimoSessions.get(state);
+  if (session?.expiryTimer) clearTimeout(session.expiryTimer);
   xiaomiMimoSessions.delete(state);
 }
 
@@ -676,5 +613,8 @@ export function stopXiaomiMimoProxy() {
   if (xiaomiMimoProxyTimeout) { clearTimeout(xiaomiMimoProxyTimeout); xiaomiMimoProxyTimeout = null; }
   if (xiaomiMimoProxyServer) { xiaomiMimoProxyServer.close(); xiaomiMimoProxyServer = null; }
   xiaomiMimoProxyPort = null;
+  for (const session of xiaomiMimoSessions.values()) {
+    if (session.expiryTimer) clearTimeout(session.expiryTimer);
+  }
   xiaomiMimoSessions.clear();
 }

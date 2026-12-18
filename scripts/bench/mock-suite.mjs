@@ -6,7 +6,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { startMock } from "./mock-upstream.mjs";
 import { runBench } from "./run.mjs";
-import dataDirModule from "../../cli/hooks/dataDir.js";
 import { fmt, slope } from "./stats.mjs";
 import { slimRun, writeReports } from "./report-io.mjs";
 
@@ -22,6 +21,10 @@ const SOAK_SEC = Number(arg("soak-seconds", 600));
 const only = new Set(String(arg("only", "a,b,c,d")).split(","));
 const PASSWORD = "bench-password";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export function fileSizes(dir, pattern = /.*/) {
+  try { return fs.readdirSync(dir).filter((f) => pattern.test(f)).map((f) => [f, fs.statSync(path.join(dir, f)).size]); } catch { return []; }
+}
 
 function rssMb(pid) {
   try {
@@ -137,8 +140,8 @@ async function main() {
     if (only.has("c")) {
       const samples = [];
       const t0 = Date.now();
-      const dbFile = () => { try { const d = path.join(dataDir, "db"); return fs.readdirSync(d).filter((f) => /^data.sqlite/.test(f)).map((f) => [f, fs.statSync(path.join(d, f)).size]); } catch { return []; } };
-      const usageOf = () => { const d = dataDirModule.resolveDataDir().dir; try { return fs.readdirSync(d).map((f) => [f, fs.statSync(path.join(d, f)).size]); } catch { return []; } };
+      const dbFile = () => fileSizes(path.join(dataDir, "db"), /^data.sqlite/);
+      const usageOf = () => fileSizes(dataDir);
       const usageBefore = Object.fromEntries(usageOf());
       const sampler = setInterval(() => {
         samples.push({ t: (Date.now() - t0) / 1000, rssMb: rssMb(gw.pid), files: Object.fromEntries(dbFile()) });
@@ -193,4 +196,4 @@ async function main() {
   }
 }
 
-main().then(() => process.exit(0)).catch((e) => { console.error(e); process.exit(1); });
+if (import.meta.main) main().then(() => process.exit(0)).catch((e) => { console.error(e); process.exit(1); });

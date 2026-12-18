@@ -1,6 +1,6 @@
 
 import { proxyAwareFetch } from "../../utils/proxyFetch.js";
-import { parseResetTime, toFiniteNumber } from "./shared.js";
+import { parseResetTime, toFiniteNumber, withAbortSignal, rethrowIfAborted } from "./shared.js";
 import { buildKimiHeaders } from "../../config/appConstants.js";
 
 const USAGE_URL = "https://api.kimi.com/coding/v1/usages";
@@ -83,6 +83,7 @@ export async function getKimiUsage(
   apiKey = null,
   proxyOptions = null,
   providerSpecificData = null,
+  signal = null,
 ) {
   const useApiKey = typeof apiKey === "string" && apiKey.length > 0;
   const useOAuth = !useApiKey && typeof accessToken === "string" && accessToken.length > 0;
@@ -101,14 +102,14 @@ export async function getKimiUsage(
   try {
     const response = await proxyAwareFetch(
       USAGE_URL,
-      {
+      withAbortSignal({
         method: "GET",
         headers: {
           ...authHeaders,
           "Content-Type": "application/json",
           Accept: "application/json",
         },
-      },
+      }, signal),
       proxyOptions,
     );
 
@@ -182,6 +183,7 @@ export async function getKimiUsage(
       message: "Kimi Coding connected. Usage tracked per request.",
     };
   } catch (error) {
+    rethrowIfAborted(signal, error);
     return {
       message: `Kimi Coding connected. Unable to fetch usage: ${error.message}`,
     };

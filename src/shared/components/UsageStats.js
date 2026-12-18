@@ -22,23 +22,85 @@ function isUsageTopologyProvider(id) {
   return p.serviceKinds.includes("llm") || p.serviceKinds.includes("systemone");
 }
 
-function timeAgo(timestamp) {
-  const diff = Math.floor((Date.now() - new Date(timestamp)) / 1000);
+function timeAgo(timestamp, now = Date.now()) {
+  const diff = Math.floor((now - new Date(timestamp)) / 1000);
   if (diff < 60) return `${diff}s ago`;
   if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
   if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
   return `${Math.floor(diff / 86400)}d ago`;
 }
 
+export function createAgeClock({
+  doc = typeof document === "undefined" ? null : document,
+  now = () => Date.now(),
+  interval = 1000,
+  schedule = setInterval,
+  cancel = clearInterval,
+} = {}) {
+  let current = now();
+  let timer = null;
+  let onVisibility = null;
+  const listeners = new Set();
+  const tick = () => {
+    if (doc?.hidden) return;
+    current = now();
+    for (const listener of listeners) listener(current);
+  };
+  const start = () => {
+    if (timer !== null || doc?.hidden) return;
+    timer = schedule(tick, interval);
+  };
+  const stop = () => {
+    if (timer === null) return;
+    cancel(timer);
+    timer = null;
+  };
+  const visibility = () => {
+    if (doc?.hidden) stop();
+    else {
+      tick();
+      start();
+    }
+  };
+  const subscribe = (listener) => {
+    listeners.add(listener);
+    if (listeners.size === 1) {
+      current = now();
+      if (doc) {
+        onVisibility = visibility;
+        doc.addEventListener("visibilitychange", onVisibility);
+      }
+      start();
+    }
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size) return;
+      stop();
+      if (doc && onVisibility) {
+        doc.removeEventListener("visibilitychange", onVisibility);
+        onVisibility = null;
+      }
+    };
+  };
+  return { now: () => current, subscribe };
+}
+
+const ageClock = createAgeClock();
+
 function TimeAgo({ timestamp }) {
-  const [, setTick] = useState(0);
+  const [now, setNow] = useState(() => ageClock.now());
 
   useEffect(() => {
-    const timer = setInterval(() => setTick((t) => t + 1), 1000);
-    return () => clearInterval(timer);
+    const unsubscribe = ageClock.subscribe(setNow);
+    setNow(ageClock.now());
+    return unsubscribe;
   }, []);
 
-  return <>{timeAgo(timestamp)}</>;
+  return <>{timeAgo(timestamp, now)}</>;
+}
+
+function liveSnapshotKey(data) {
+  return JSON.stringify([data.activeRequests, data.recentRequests, data.errorProvider, data.pending]);
 }
 
 function RecentRequests({ requests = [], onOpenDetails }) {
@@ -165,6 +227,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
   const [periodLocal, setPeriodLocal] = useState("today");
   const isInitialLoad = useRef(true);
   const hasLoadedStats = useRef(false);
+  const lastLiveKey = useRef("");
   const period = periodProp ?? periodLocal;
   const setPeriod = setPeriodProp ?? setPeriodLocal;
   const periodRef = useRef(period);
@@ -214,6 +277,7 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
       .then((data) => {
         if (data) {
           hasLoadedStats.current = true;
+          lastLiveKey.current = liveSnapshotKey(data);
           setStats((prev) => ({ ...prev, ...data }));
         }
       })
@@ -233,7 +297,11 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
         refetchTimer = null;
         fetch(`/api/usage/stats?period=${periodRef.current}`)
           .then((r) => (r.ok ? r.json() : null))
-          .then((data) => { if (data) setStats((prev) => ({ ...prev, ...data })); })
+          .then((data) => {
+            if (!data) return;
+            lastLiveKey.current = liveSnapshotKey(data);
+            setStats((prev) => ({ ...prev, ...data }));
+          })
           .catch(() => {});
       }, STATS_REFETCH_DEBOUNCE_MS);
     };
@@ -241,17 +309,21 @@ export default function UsageStats({ period: periodProp, setPeriod: setPeriodPro
     es.onmessage = (e) => {
       try {
         const data = JSON.parse(e.data);
-        setStats((prev) => {
-          if (!prev) return prev;
-          const pending = JSON.stringify(prev.pending) === JSON.stringify(data.pending) ? prev.pending : data.pending;
-          return {
-            ...prev,
-            activeRequests: data.activeRequests,
-            recentRequests: data.recentRequests,
-            errorProvider: data.errorProvider,
-            pending,
-          };
-        });
+        const key = liveSnapshotKey(data);
+        if (key !== lastLiveKey.current) {
+          lastLiveKey.current = key;
+          setStats((prev) => {
+            if (!prev) return prev;
+            const pending = JSON.stringify(prev.pending) === JSON.stringify(data.pending) ? prev.pending : data.pending;
+            return {
+              ...prev,
+              activeRequests: data.activeRequests,
+              recentRequests: data.recentRequests,
+              errorProvider: data.errorProvider,
+              pending,
+            };
+          });
+        }
         if (data.refresh) scheduleRefetch();
         if (hasLoadedStats.current) setLoading(false);
       } catch (err) {

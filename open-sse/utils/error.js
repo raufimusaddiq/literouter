@@ -1,5 +1,6 @@
 import { ERROR_TYPES, DEFAULT_ERROR_MESSAGES, CLAUDE_ERROR_TYPES, GEMINI_ERROR_STATUS } from "../config/errorConfig.js";
 import { FORMATS } from "../translator/formats.js";
+import { readBodyBounded } from "./requestTimeouts.js";
 
 export function resolveErrorFormat(pathname, sourceFormat) {
   const path = pathname || "";
@@ -54,7 +55,7 @@ export function errorResponse(statusCode, message, extraHeaders = null, format =
 export async function parseUpstreamError(response, executor = null) {
   let bodyText = "";
   try {
-    bodyText = await response.text();
+    bodyText = await readBodyBounded(response, { maxBytes: 65536, totalMs: 10000 });
   } catch {
     bodyText = "";
   }

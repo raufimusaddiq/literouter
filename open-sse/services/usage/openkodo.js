@@ -1,5 +1,5 @@
 import { proxyAwareFetch } from "../../utils/proxyFetch.js";
-import { U, parseResetTime, toFiniteNumber } from "./shared.js";
+import { U, parseResetTime, toFiniteNumber, withAbortSignal, rethrowIfAborted } from "./shared.js";
 
 const USAGE_URL = "https://api.openkodo.dev/api/plugin/usage";
 
@@ -14,7 +14,7 @@ function quotaWindow(used, total, resetAt) {
   };
 }
 
-export async function getOpenKodoUsage(apiKey = null, proxyOptions = null) {
+export async function getOpenKodoUsage(apiKey = null, proxyOptions = null, signal = null) {
   if (!apiKey || typeof apiKey !== "string" || !apiKey.trim()) {
     return { message: "OpenKodo API key not available. Add a key to view usage." };
   }
@@ -22,12 +22,12 @@ export async function getOpenKodoUsage(apiKey = null, proxyOptions = null) {
   try {
     const response = await proxyAwareFetch(
       U("openkodo").url || USAGE_URL,
-      {
+      withAbortSignal({
         headers: {
           Authorization: `Bearer ${apiKey.trim()}`,
           Accept: "application/json",
         },
-      },
+      }, signal),
       proxyOptions,
     );
 
@@ -53,6 +53,7 @@ export async function getOpenKodoUsage(apiKey = null, proxyOptions = null) {
       },
     };
   } catch (error) {
+    rethrowIfAborted(signal, error);
     return { message: `OpenKodo error: ${error.message}` };
   }
 }

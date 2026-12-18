@@ -1,6 +1,6 @@
 
 import { proxyAwareFetch } from "../../utils/proxyFetch.js";
-import { U, parseResetTime, toFiniteNumber } from "./shared.js";
+import { U, parseResetTime, toFiniteNumber, withAbortSignal, rethrowIfAborted } from "./shared.js";
 import {
   GROK_CLI_CLIENT_IDENTIFIER,
   GROK_CLI_USER_AGENT,
@@ -252,12 +252,12 @@ export function parseGrokCliBilling(billing, user = null) {
   };
 }
 
-export async function fetchGrokCliCreditsConfig(accessToken, proxyOptions = null) {
+export async function fetchGrokCliCreditsConfig(accessToken, proxyOptions = null, signal = null) {
   if (!accessToken) return null;
   try {
     const res = await proxyAwareFetch(
       GRPC_CREDITS_URL,
-      {
+      withAbortSignal({
         method: "POST",
         headers: {
           Authorization: `Bearer ${accessToken}`,
@@ -266,14 +266,15 @@ export async function fetchGrokCliCreditsConfig(accessToken, proxyOptions = null
           Accept: "application/grpc-web+proto",
         },
         body: GRPC_WEB_EMPTY_REQUEST_FRAME,
-      },
+      }, signal),
       proxyOptions,
     );
     if (!res?.ok) return null;
     const arrayBuffer = await res.arrayBuffer().catch(() => null);
     if (!arrayBuffer) return null;
     return decodeGrokCreditsFrame(Buffer.from(arrayBuffer));
-  } catch {
+  } catch (error) {
+    rethrowIfAborted(signal, error);
     return null;
   }
 }
@@ -290,7 +291,7 @@ function quotasFromGrpcCredits(decoded) {
   };
 }
 
-export async function getGrokCliUsage(accessToken, providerSpecificData = null, proxyOptions = null) {
+export async function getGrokCliUsage(accessToken, providerSpecificData = null, proxyOptions = null, signal = null) {
   if (!accessToken) {
     return { message: "Grok CLI access token not available." };
   }
@@ -301,14 +302,17 @@ export async function getGrokCliUsage(accessToken, providerSpecificData = null, 
     const [billingRes, userRes] = await Promise.all([
       proxyAwareFetch(
         BILLING_URL,
-        { method: "GET", headers },
+        withAbortSignal({ method: "GET", headers }, signal),
         proxyOptions,
       ),
       proxyAwareFetch(
         USER_URL,
-        { method: "GET", headers },
+        withAbortSignal({ method: "GET", headers }, signal),
         proxyOptions,
-      ).catch(() => null),
+      ).catch((error) => {
+        rethrowIfAborted(signal, error);
+        return null;
+      }),
     ]);
 
     if (billingRes.status === 401 || billingRes.status === 403) {
@@ -335,7 +339,7 @@ export async function getGrokCliUsage(accessToken, providerSpecificData = null, 
     parsed.plan = planFromAccessToken(accessToken) || parsed.plan;
 
     if (!parsed.quotas || Object.keys(parsed.quotas).length === 0) {
-      const grpc = await fetchGrokCliCreditsConfig(accessToken, proxyOptions);
+      const grpc = await fetchGrokCliCreditsConfig(accessToken, proxyOptions, signal);
       const grpcQuotas = quotasFromGrpcCredits(grpc);
       if (grpcQuotas) {
         return {
@@ -357,6 +361,7 @@ export async function getGrokCliUsage(accessToken, providerSpecificData = null, 
       quotas: parsed.quotas,
     };
   } catch (error) {
+    rethrowIfAborted(signal, error);
     return { message: `Grok CLI usage error: ${error.message}` };
   }
 }

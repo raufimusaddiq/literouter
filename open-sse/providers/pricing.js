@@ -701,34 +701,6 @@ for (const [provider, table] of Object.entries(BACKFILL_PRICING)) {
   PROVIDER_PRICING[provider] = { ...table, ...PROVIDER_PRICING[provider] };
 }
 
-const ALIBABA_LIST = "alibabacloud.com/help/en/model-studio/model-pricing (first input tier)";
-const ZAI_LIST = "docs.z.ai/guides/overview/pricing";
-const DEEPSEEK_LIST = "api-docs.deepseek.com/quick_start/pricing (peak rate)";
-
-export const PRICING_STAND_INS = {
-  "alitp-intl": {
-    "auto": { family: "qwen4-max", source: ALIBABA_LIST },
-    "qwen4-max": { family: "qwen4-max", source: ALIBABA_LIST },
-    "qwen4-max-preview": { family: "qwen4-max", source: ALIBABA_LIST },
-    "qwen3.8-max": { family: "qwen3.8-max", source: ALIBABA_LIST },
-    "qwen3.8-max-preview": { family: "qwen3.8-max", source: ALIBABA_LIST },
-    "qwen3.8-flash": { family: "qwen3.8-flash", source: ALIBABA_LIST },
-    "qwen3.7-max": { family: "qwen3.7-max", source: ALIBABA_LIST },
-    "qwen3.7-plus": { family: "qwen3.7-plus", source: ALIBABA_LIST },
-    "qwen3.6-flash": { family: "qwen3.6-flash", source: ALIBABA_LIST },
-    "glm-5.3": { family: "glm-5.3", source: ZAI_LIST },
-    "glm-5.2": { family: "glm-5.2", source: ZAI_LIST },
-    "deepseek-v4-pro": { family: "deepseek-v4-pro", source: DEEPSEEK_LIST },
-    "deepseek-v4-pro-0813": { family: "deepseek-v4-pro", source: DEEPSEEK_LIST },
-    "deepseek-v4-flash-0731": { family: "deepseek-flash", source: DEEPSEEK_LIST },
-    "deepseek-v4.1-flash": { family: "deepseek-flash", source: DEEPSEEK_LIST },
-    "deepseek-v4.1-flash-1017": { family: "deepseek-flash", source: DEEPSEEK_LIST },
-  },
-  kimi: {
-    "k3.1-pro-highspeed": { family: "k3.1-pro", source: "k3.1-pro row (no Moonshot-published highspeed rate)" },
-  },
-};
-
 export const PATTERN_PRICING = [
   { pattern: "*-codex-xhigh",   pricing: { input: 10.00, output: 40.00, cached: 5.00,  reasoning: 60.00,  cache_creation: 10.00 } },
   { pattern: "*-codex-high",    pricing: { input: 8.00,  output: 32.00, cached: 4.00,  reasoning: 48.00,  cache_creation: 8.00  } },

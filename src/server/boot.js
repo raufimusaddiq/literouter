@@ -1,4 +1,5 @@
 const STEPS = [
+  ["usage retry recovery", async () => (await import("@/lib/db/repos/usageRepo.js")).recoverUsageRetries()],
   ["api key secret warning", async () => (await import("@/lib/auth/apiKeySecretWarning")).warnIfWeakApiKeySecret()],
   ["console log capture", async () => (await import("@/lib/consoleLogBuffer")).initConsoleLogCapture()],
   ["catalog source", async () => (await import("open-sse/providers/catalogOverride.js")).installCatalogSource()],

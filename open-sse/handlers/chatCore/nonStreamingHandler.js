@@ -197,13 +197,18 @@ function pivotToClientShape(pivot, clientFormat, customToolNames) {
   return pivot;
 }
 
-export async function handleNonStreamingResponse({ providerResponse, provider, model, sourceFormat, targetFormat, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, reqLogger, toolNameMap, customToolNames, trackDone, pxpipe, reqTag, log, signal }) {
+export async function handleNonStreamingResponse({ providerResponse, provider, model, sourceFormat, targetFormat, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, reqLogger, toolNameMap, customToolNames, trackDone, pxpipe, reqTag, log, signal, accountingAttempt }) {
   trackDone();
   const contentType = providerResponse.headers.get("content-type") || "";
   let responseBody;
   if (contentType.includes("text/event-stream")) {
     const sseText = await readBodyBounded(providerResponse, { signal });
-    const parsed = parseSSEToOpenAIResponse(sseText, model);
+    let parsed;
+    try {
+      parsed = parseSSEToOpenAIResponse(sseText, model);
+    } catch {
+      return createErrorResult(HTTP_STATUS.BAD_GATEWAY, "Malformed upstream SSE response");
+    }
     if (!parsed) {
       return createErrorResult(HTTP_STATUS.BAD_GATEWAY, "Invalid SSE response for non-streaming request");
     }
@@ -237,7 +242,7 @@ export async function handleNonStreamingResponse({ providerResponse, provider, m
   }
 
   const usage = extractUsageFromResponse(responseBody);
-  saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, silent: true, latencyMs: Date.now() - requestStartTime });
+  saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, silent: true, latencyMs: Date.now() - requestStartTime, accountingAttempt });
   if (log?.line) log.line(reqTag, "📊", formatDoneLine({ usage, latency: { total: Date.now() - requestStartTime } }));
 
   const translatedResponse = needsTranslation(targetFormat, sourceFormat)

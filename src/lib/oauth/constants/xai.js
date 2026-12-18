@@ -13,7 +13,6 @@ export const XAI_API_BASE = "https://api.x.ai/v1";
 
 export const XAI_LOOPBACK_PORT = 56121;
 export const XAI_CALLBACK_PATH = "/callback";
-export const XAI_REDIRECT_URI = `http://127.0.0.1:${XAI_LOOPBACK_PORT}${XAI_CALLBACK_PATH}`;
 
 export const XAI_PKCE_VERIFIER_BYTES = 96;
 
@@ -32,7 +31,6 @@ export const XAI_CONFIG = {
   discoveryUrl: `${XAI_ISSUER}${XAI_DISCOVERY_PATH}`,
   scope: XAI_SCOPE,
   apiBaseUrl: XAI_API_BASE,
-  redirectUri: XAI_REDIRECT_URI,
   loopbackPort: XAI_LOOPBACK_PORT,
   callbackPath: XAI_CALLBACK_PATH,
   pkceVerifierBytes: XAI_PKCE_VERIFIER_BYTES,

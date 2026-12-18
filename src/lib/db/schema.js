@@ -1,4 +1,4 @@
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 export const PRAGMA_SQL = `
 PRAGMA journal_mode = WAL;
@@ -121,6 +121,7 @@ export const TABLES = {
   usageHistory: {
     columns: {
       id: "INTEGER PRIMARY KEY AUTOINCREMENT",
+      eventId: "TEXT",
       timestamp: "TEXT NOT NULL",
       provider: "TEXT",
       model: "TEXT",
@@ -150,6 +151,26 @@ export const TABLES = {
       dateKey: "TEXT PRIMARY KEY",
       data: "TEXT NOT NULL",
     },
+  },
+  usageRetry: {
+    columns: {
+      eventId: "TEXT PRIMARY KEY",
+      data: "TEXT NOT NULL",
+    },
+  },
+  usageDailyQuarantine: {
+    columns: {
+      dateKey: "TEXT PRIMARY KEY",
+      data: "TEXT NOT NULL",
+      quarantinedAt: "TEXT NOT NULL",
+    },
+  },
+  usageEventTombstones: {
+    columns: {
+      eventId: "TEXT PRIMARY KEY",
+      prunedAt: "TEXT NOT NULL",
+    },
+    indexes: ["CREATE INDEX IF NOT EXISTS idx_uht_prunedAt ON usageEventTombstones(prunedAt)"],
   },
   requestDetails: {
     columns: {

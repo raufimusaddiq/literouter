@@ -1,276 +1,362 @@
-import { redactUrlSecrets } from "./redactUrl.js";
-import { redactClientHeaders, redactUpstreamHeaders } from "./keyFingerprint.js";
-
+function logEndpoint(value) {
+  try {
+    const url = new URL(value, "http://localhost");
+    return String(value).startsWith("/") ? url.pathname : url.origin + url.pathname;
+  } catch { return ""; }
+}
+import { REDACTED, isKeyFingerprint, redactClientHeaders, redactUpstreamHeaders } from "./keyFingerprint.js";
 const isNode = typeof process !== "undefined" && process.versions?.node && typeof window === "undefined";
-
-const LOGGING_ENABLED = typeof process !== "undefined" && process.env?.ENABLE_REQUEST_LOGS === 'true';
-
-let fs = null;
-let path = null;
-let LOGS_DIR = null;
-const LOG_MAX_SESSIONS = Math.max(1, Number.parseInt(process.env.REQUEST_LOG_MAX_SESSIONS || "1000", 10));
-const LOG_MAX_BYTES = Math.max(1, Number.parseInt(process.env.REQUEST_LOG_MAX_SIZE_MB || "1024", 10)) * 1024 * 1024;
-const LOG_PRUNE_INTERVAL_MS = Math.max(0, Number.parseInt(process.env.REQUEST_LOG_PRUNE_INTERVAL_MS || "300000", 10));
-let lastPruneAt = 0;
-let sessionCount = 0;
-
+export function createRequestLogStore(ENV) {
+const LOGGING_ENABLED = ENV.ENABLE_REQUEST_LOGS === "true";
+const PAYLOADS_ENABLED = ENV.REQUEST_LOG_PAYLOADS === "true";
+const intEnv = (name, fallback, min) => {
+  const n = Number.parseInt(ENV[name] || "", 10);
+  return Math.max(min, Number.isFinite(n) ? n : fallback);
+};
+const LOG_MAX_SESSIONS = intEnv("REQUEST_LOG_MAX_SESSIONS", 1000, 1);
+const LOG_MAX_BYTES = intEnv("REQUEST_LOG_MAX_SIZE_MB", 1024, 1) * 1024 * 1024;
+const LOG_PRUNE_INTERVAL_MS = intEnv("REQUEST_LOG_PRUNE_INTERVAL_MS", 300000, 0);
+const LOG_MAX_FILE_BYTES = intEnv("REQUEST_LOG_MAX_FILE_KB", 2048, 1) * 1024;
+const LOG_MAX_SESSION_BYTES = Math.max(LOG_MAX_FILE_BYTES, intEnv("REQUEST_LOG_MAX_SESSION_KB", 8192, 1) * 1024);
+const LOG_MAX_QUEUE_BYTES = intEnv("REQUEST_LOG_MAX_QUEUE_KB", 16384, 16) * 1024;
+const LOG_MAX_QUEUE_ENTRIES = intEnv("REQUEST_LOG_MAX_QUEUE_ENTRIES", 4096, 1);
+const STREAM_IDLE_CLOSE_MS = 2000;
+const TRUNCATED_MARKER = "[TRUNCATED]";
+const SESSION_MARKER = ".literouter-owner";
+const SESSION_OWNER = "literouter-request-log-v1";
+const SENSITIVE_FIELD_KEYS = new Set(["authorization", "proxyauthorization", "cookie", "setcookie", "xapikey", "apikey", "password", "passwd", "secret", "clientsecret", "token", "accesstoken", "refreshtoken", "idtoken", "sessiontoken", "bearertoken", "privatekey", "credential", "credentials"]);
+let fs = null, path = null, LOGS_DIR = null, lastPruneAt = 0, sessionCount = 0, trackedBytes = 0;
+let queuedBytes = 0, queuedEntries = 0, pruneTimer = null, sessionSeq = 0, pruning = null;
+const activeSessions = new Set();
+const logStats = { droppedEntries: 0, droppedBytes: 0, truncatedEntries: 0, writeErrors: 0, bytesWritten: 0, prunedSessions: 0, pruneErrors: 0 };
+function getRequestLogStats() {
+  return { ...logStats, loggingEnabled: LOGGING_ENABLED, payloadsEnabled: PAYLOADS_ENABLED, activeSessions: activeSessions.size, queuedBytes, queuedEntries, sessionCount, trackedBytes };
+}
 async function ensureNodeModules() {
   if (!isNode || !LOGGING_ENABLED || fs) return;
   try {
-    fs = await import("fs");
-    path = await import("path");
-    LOGS_DIR = path.join(typeof process !== "undefined" && process.cwd ? process.cwd() : ".", "logs");
-  } catch {
-  }
+    fs = await import("fs"); path = await import("path");
+    const root = ENV.REQUEST_LOG_DIR ? path.resolve(ENV.REQUEST_LOG_DIR) : path.join(typeof process !== "undefined" && process.cwd ? process.cwd() : ".", "logs");
+    LOGS_DIR = path.join(root, "request-logs");
+  } catch {}
 }
-
-async function getDirectorySize(directory) {
-  const entries = await fs.promises.readdir(/* turbopackIgnore: true */ directory, { withFileTypes: true });
-  const sizes = await Promise.all(entries.map(async (entry) => {
-    const entryPath = path.join(directory, entry.name);
-    if (entry.isDirectory()) return getDirectorySize(entryPath);
-    try { return (await fs.promises.stat(/* turbopackIgnore: true */ entryPath)).size; } catch { return 0; }
-  }));
-  return sizes.reduce((total, n) => total + n, 0);
-}
-
-let pruning = null;
-const activeSessions = new Set();
-
-function pruneLogSessions(force = false) {
-  if (!fs || !LOGS_DIR || (!force && Date.now() - lastPruneAt < LOG_PRUNE_INTERVAL_MS)) return Promise.resolve();
-  if (pruning) return pruning;
+function pruneLogSessions() {
+  if (!fs || !LOGS_DIR || pruning) return pruning || Promise.resolve();
   lastPruneAt = Date.now();
   pruning = doPrune().finally(() => { pruning = null; });
   return pruning;
 }
-
+function schedulePrune(force = false) {
+  if (!fs || !LOGS_DIR || pruning) return;
+  const farOver = sessionCount > LOG_MAX_SESSIONS * 2 || trackedBytes > LOG_MAX_BYTES * 2;
+  if (force || farOver || Date.now() - lastPruneAt >= LOG_PRUNE_INTERVAL_MS) { void pruneLogSessions(); return; }
+  if (pruneTimer) return;
+  pruneTimer = setTimeout(() => { pruneTimer = null; void pruneLogSessions(); }, Math.max(1, lastPruneAt + LOG_PRUNE_INTERVAL_MS - Date.now()));
+  pruneTimer.unref?.();
+}
+async function measureTree(dir) {
+  let total = 0;
+  for (const entry of await fs.promises.readdir(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) total += await measureTree(full);
+    else try { total += (await fs.promises.stat(full)).size; } catch {}
+  }
+  return total;
+}
+async function isOwnedSession(sessionPath) {
+  try {
+    return (await fs.promises.readFile(path.join(sessionPath, SESSION_MARKER), "utf8")) === SESSION_OWNER;
+  } catch { return false; }
+}
 async function doPrune() {
   try {
     let dirents;
-    try {
-      dirents = await fs.promises.readdir(/* turbopackIgnore: true */ LOGS_DIR, { withFileTypes: true });
-    } catch (err) {
-      if (err.code === "ENOENT") { sessionCount = 0; return; }
-      throw err;
+    try { dirents = await fs.promises.readdir(LOGS_DIR, { withFileTypes: true }); }
+    catch (err) { if (err.code === "ENOENT") { sessionCount = 0; trackedBytes = 0; return; } throw err; }
+    const sessions = [];
+    for (const entry of dirents) {
+      if (!entry.isDirectory()) continue;
+      const sessionPath = path.join(LOGS_DIR, entry.name);
+      if (!(await isOwnedSession(sessionPath))) continue;
+      try {
+        const stat = await fs.promises.stat(sessionPath);
+        sessions.push({ sessionPath, mtime: stat.mtimeMs, size: await measureTree(sessionPath) });
+      } catch {}
     }
-    const sessions = (await Promise.all(dirents
-      .filter((entry) => entry.isDirectory())
-      .map(async (entry) => {
-        const sessionPath = path.join(/* turbopackIgnore: true */ LOGS_DIR, entry.name);
-        try {
-          const stats = await fs.promises.stat(/* turbopackIgnore: true */ sessionPath);
-          return { sessionPath, mtime: stats.mtimeMs, size: await getDirectorySize(sessionPath) };
-        } catch { return null; }
-      })))
-      .filter(Boolean)
-      .sort((a, b) => a.mtime - b.mtime || (a.sessionPath < b.sessionPath ? -1 : a.sessionPath > b.sessionPath ? 1 : 0));
-    let totalBytes = sessions.reduce((total, session) => total + session.size, 0);
-
-    while (sessions.length > LOG_MAX_SESSIONS || totalBytes > LOG_MAX_BYTES) {
-      const index = sessions.findIndex((session) => !activeSessions.has(session.sessionPath));
-      if (index === -1) break;
+    sessions.sort((a, b) => a.mtime - b.mtime || (a.sessionPath < b.sessionPath ? -1 : a.sessionPath > b.sessionPath ? 1 : 0));
+    let total = sessions.reduce((sum, s) => sum + s.size, 0);
+    while (sessions.length > LOG_MAX_SESSIONS || total > LOG_MAX_BYTES) {
+      const index = sessions.findIndex((s) => !activeSessions.has(s.sessionPath));
+      if (index < 0) break;
       const [oldest] = sessions.splice(index, 1);
-      await fs.promises.rm(/* turbopackIgnore: true */ oldest.sessionPath, { recursive: true, force: true });
-      totalBytes -= oldest.size;
+      await fs.promises.rm(oldest.sessionPath, { recursive: true, force: true });
+      total -= oldest.size;
+      logStats.prunedSessions += 1;
     }
-    sessionCount = sessions.length;
-  } catch (err) {
-    console.log("[LOG] Failed to rotate request logs:", err.message);
-  }
+    sessionCount = sessions.length; trackedBytes = total;
+  } catch (err) { logStats.pruneErrors += 1; console.log("[LOG] Failed to rotate request logs:", err.message); }
 }
-
 function formatTimestamp(date = new Date()) {
   const pad = (n) => String(n).padStart(2, "0");
-  const y = date.getFullYear();
-  const m = pad(date.getMonth() + 1);
-  const d = pad(date.getDate());
-  const h = pad(date.getHours());
-  const min = pad(date.getMinutes());
-  const s = pad(date.getSeconds());
-  const ms = String(date.getMilliseconds()).padStart(3, "0");
-  return `${y}${m}${d}_${h}${min}${s}_${ms}`;
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}_${pad(date.getHours())}${pad(date.getMinutes())}${pad(date.getSeconds())}_${String(date.getMilliseconds()).padStart(3, "0")}`;
 }
-
+function safeSegment(value, fallback, maxLength) {
+  const cleaned = String(value || fallback).replace(/[^a-zA-Z0-9._-]+/g, "-").slice(0, maxLength);
+  return cleaned || fallback;
+}
 async function createLogSession(sourceFormat, targetFormat, model) {
   await ensureNodeModules();
   if (!fs || !LOGS_DIR) return null;
-
   let sessionPath = null;
   try {
-    const timestamp = formatTimestamp();
-    const safeModel = (model || "unknown").replace(/[/:]/g, "-");
-    const folderName = `${sourceFormat}_${targetFormat}_${safeModel}_${timestamp}`;
-    sessionPath = path.join(LOGS_DIR, folderName);
-    activeSessions.add(sessionPath);
-
-    await fs.promises.mkdir(/* turbopackIgnore: true */ sessionPath, { recursive: true });
-    sessionCount += 1;
-    await pruneLogSessions(sessionCount > LOG_MAX_SESSIONS);
-
+    sessionSeq += 1;
+    const suffix = `${sessionSeq.toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    const name = `${safeSegment(sourceFormat, "unknown", 40)}_${safeSegment(targetFormat, "unknown", 40)}_${safeSegment(model, "unknown", 80)}_${formatTimestamp()}_${suffix}`;
+    sessionPath = path.join(LOGS_DIR, name);
+    await fs.promises.mkdir(sessionPath, { recursive: true });
+    await fs.promises.writeFile(path.join(sessionPath, SESSION_MARKER), SESSION_OWNER);
+    activeSessions.add(sessionPath); sessionCount += 1;
+    schedulePrune(sessionCount > LOG_MAX_SESSIONS * 2 || trackedBytes > LOG_MAX_BYTES * 2);
     return sessionPath;
   } catch (err) {
+    if (sessionPath) {
+      activeSessions.delete(sessionPath);
+      if (await isOwnedSession(sessionPath)) await fs.promises.rm(sessionPath, { recursive: true, force: true }).catch(() => {});
+    }
     console.log("[LOG] Failed to create log session:", err.message);
     return null;
-  } finally {
-    if (sessionPath) activeSessions.delete(sessionPath);
   }
 }
-
-const STREAM_IDLE_CLOSE_MS = 2000;
-
+const isSensitiveField = (name) => SENSITIVE_FIELD_KEYS.has(String(name).toLowerCase().replace(/[^a-z0-9]/g, ""));
+function clipBytes(text, max) {
+  if (!text || max <= 0) return "";
+  if (Buffer.byteLength(text) <= max) return text;
+  let out = Buffer.from(text).subarray(0, max).toString();
+  while (out && Buffer.byteLength(out) > max) out = out.slice(0, -1);
+  return out;
+}
+function boundValue(value, state, depth, seen) {
+  if (state.left <= 0) { state.cut = true; return undefined; }
+  if (value === null) { state.left -= 4; return null; }
+  const type = typeof value;
+  if (type === "string") {
+    const max = Math.max(0, state.left - 2), bytes = Buffer.byteLength(value);
+    if (bytes <= max) { state.left -= bytes + 2; return value; }
+    state.cut = true;
+    const marker = Buffer.byteLength(TRUNCATED_MARKER), out = max > marker ? clipBytes(value, max - marker) + TRUNCATED_MARKER : clipBytes(value, max);
+    state.left = Math.max(0, state.left - Buffer.byteLength(out) - 2);
+    return out;
+  }
+  if (type === "number" || type === "boolean") {
+    const len = String(value).length;
+    if (len > state.left) { state.cut = true; return undefined; }
+    state.left -= len; return value;
+  }
+  if (type !== "object") return undefined;
+  if (depth >= 10) { state.cut = true; state.left -= 14; return TRUNCATED_MARKER; }
+  if (seen.has(value)) return "[Circular]";
+  if (typeof value.toJSON === "function") { try { return boundValue(value.toJSON(), state, depth + 1, seen); } catch { return undefined; } }
+  seen.add(value);
+  try {
+    if (Array.isArray(value)) {
+      state.left -= 2; const out = [];
+      for (const item of value) {
+        if (state.left <= 16) { state.cut = true; out.push(TRUNCATED_MARKER); state.left -= 13; break; }
+        const before = state.left, bounded = boundValue(item, state, depth + 1, seen);
+        if (bounded === undefined) { state.left = before; state.cut = true; out.push(TRUNCATED_MARKER); state.left -= 13; break; }
+        out.push(bounded); state.left -= 1;
+      }
+      state.left = Math.max(0, state.left); return out;
+    }
+    state.left -= 2; const out = {};
+    for (const name of Object.keys(value)) {
+      const cost = Buffer.byteLength(name) + 4;
+      if (state.left < cost + 14) { state.cut = true; break; }
+      state.left -= cost; const val = value[name];
+      if (isSensitiveField(name) && val !== undefined) {
+        const keep = typeof val === "string" && isKeyFingerprint(val) && val.length <= state.left;
+        const red = keep ? val : REDACTED;
+        state.left -= Buffer.byteLength(red) + 2; out[name] = red; continue;
+      }
+      const before = state.left, bounded = boundValue(val, state, depth + 1, seen);
+      if (bounded === undefined) { state.left = before; continue; }
+      out[name] = bounded;
+    }
+    state.left = Math.max(0, state.left); return out;
+  } finally { seen.delete(value); }
+}
+function serializeBounded(data, maxBytes) {
+  const limit = Math.max(64, maxBytes);
+  for (const extra of [64, 128, 256]) {
+    const state = { left: Math.max(16, limit - extra), cut: false };
+    const value = boundValue(data, state, 0, new WeakSet());
+    const root = value && typeof value === "object" && !Array.isArray(value) ? { ...value } : { value };
+    if (state.cut) root.log_truncated = true;
+    let text;
+    try { text = JSON.stringify(root); } catch { text = "{\"log_truncated\":true}"; }
+    if (text === undefined) text = "{\"log_truncated\":true}";
+    if (Buffer.byteLength(text) <= limit) return { text, truncated: state.cut };
+  }
+  return { text: "{\"log_truncated\":true}", truncated: true };
+}
 function createSessionWriter(sessionPath) {
-  const streams = new Map();
-  const pending = new Set();
-
-  const closeEntry = (filename) => {
-    const entry = streams.get(filename);
-    if (!entry) return Promise.resolve();
+  const streams = new Map(), fileBytes = new Map();
+  let chain = Promise.resolve(), sessionBytes = 0, closed = false;
+  const note = (filename, err) => { logStats.writeErrors += 1; console.log(`[LOG] Failed to write ${filename}:`, err?.message || String(err)); };
+  const release = () => { if (sessionPath) activeSessions.delete(sessionPath); };
+  const drop = (bytes) => { logStats.droppedEntries += 1; logStats.droppedBytes += bytes; };
+  const endEntry = (filename, entry) => {
     streams.delete(filename);
-    clearTimeout(entry.timer);
-    return new Promise((resolve) => {
-      entry.stream.once("close", resolve);
-      entry.stream.end();
+    if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
+    chain = chain.then(() => new Promise((resolve) => {
+      const stream = entry.stream;
+      if (!stream || stream.destroyed || stream.writableEnded) { resolve(); return; }
+      let done = false;
+      const finish = () => { if (!done) { done = true; resolve(); } };
+      stream.once("close", finish); stream.once("error", finish);
+      try { stream.end(); } catch { finish(); }
+    })).catch(() => {});
+  };
+  const scheduleClose = (filename, entry) => {
+    if (entry.timer) clearTimeout(entry.timer);
+    entry.timer = setTimeout(() => {
+      entry.timer = null;
+      if (entry.pending === 0 && streams.get(filename) === entry) endEntry(filename, entry);
+    }, STREAM_IDLE_CLOSE_MS);
+    entry.timer.unref?.();
+  };
+  const flush = async () => {
+    await chain;
+    for (const [filename, entry] of [...streams.entries()]) endEntry(filename, entry);
+    await chain;
+  };
+  const close = async () => { if (closed) return flush(); closed = true; await flush(); release(); };
+  const enqueue = (filename, task, bytes) => {
+    chain = chain.then(task).catch((err) => note(filename, err)).finally(() => {
+      queuedBytes = Math.max(0, queuedBytes - bytes); queuedEntries = Math.max(0, queuedEntries - 1);
+      if (trackedBytes > LOG_MAX_BYTES) schedulePrune();
     });
   };
-
   return {
     appendChunk(filename, chunk) {
-      if (!fs || !sessionPath) return;
+      if (!fs || !sessionPath || closed || !PAYLOADS_ENABLED || chunk == null) return;
+      const rawBytes = typeof chunk === "string" ? Buffer.byteLength(chunk) : (chunk.byteLength ?? chunk.length ?? 0);
+      if (!rawBytes) return;
+      if (queuedEntries >= LOG_MAX_QUEUE_ENTRIES) return drop(rawBytes);
+      const used = fileBytes.get(filename) || 0;
+      const limit = Math.min(LOG_MAX_FILE_BYTES - used, LOG_MAX_SESSION_BYTES - sessionBytes);
+      if (limit <= 0) return drop(rawBytes);
+      let payload = chunk, bytes = rawBytes;
+      if (bytes > limit) {
+        logStats.truncatedEntries += 1;
+        const markerBytes = Buffer.byteLength(TRUNCATED_MARKER), hasMarker = limit > markerBytes, cap = hasMarker ? limit - markerBytes : limit;
+        if (typeof chunk === "string") {
+          payload = hasMarker ? clipBytes(chunk, cap) + TRUNCATED_MARKER : clipBytes(chunk, cap);
+          bytes = Buffer.byteLength(payload);
+        } else {
+          const body = typeof chunk.subarray === "function" ? chunk.subarray(0, cap) : Buffer.from(chunk).subarray(0, cap);
+          payload = hasMarker ? Buffer.concat([body, Buffer.from(TRUNCATED_MARKER)]) : body;
+          bytes = payload.byteLength ?? payload.length;
+        }
+      }
+      if (queuedBytes + bytes > LOG_MAX_QUEUE_BYTES) return drop(bytes);
       let entry = streams.get(filename);
       if (!entry) {
-        const stream = fs.createWriteStream(/* turbopackIgnore: true */ path.join(sessionPath, filename), { flags: "a" });
-        stream.on("error", () => { streams.delete(filename); });
-        entry = { stream, timer: null };
+        const stream = fs.createWriteStream(path.join(sessionPath, filename), { flags: "a" });
+        entry = { stream, timer: null, pending: 0 };
+        stream.on("error", (err) => {
+          note(filename, err);
+          if (streams.get(filename) === entry) streams.delete(filename);
+          if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
+        });
         streams.set(filename, entry);
       }
-      entry.stream.write(chunk);
-      clearTimeout(entry.timer);
-      entry.timer = setTimeout(() => { closeEntry(filename); }, STREAM_IDLE_CLOSE_MS);
-      entry.timer.unref?.();
+      if (entry.timer) { clearTimeout(entry.timer); entry.timer = null; }
+      fileBytes.set(filename, used + bytes);
+      sessionBytes += bytes; trackedBytes += bytes; queuedBytes += bytes; queuedEntries += 1;
+      activeSessions.add(sessionPath); entry.pending += 1;
+      enqueue(filename, () => new Promise((resolve) => {
+        const stream = entry.stream;
+        if (stream.destroyed || stream.writableEnded) { entry.pending = Math.max(0, entry.pending - 1); resolve(); return; }
+        let done = false;
+        const finish = (err) => {
+          if (done) return;
+          done = true; entry.pending = Math.max(0, entry.pending - 1);
+          if (err) note(filename, err); else logStats.bytesWritten += bytes;
+          if (entry.pending === 0 && streams.get(filename) === entry && !stream.destroyed) scheduleClose(filename, entry);
+          resolve();
+        };
+        try { stream.write(payload, finish); } catch (err) { finish(err); }
+      }), bytes);
     },
     writeJson(filename, data) {
-      if (!fs || !sessionPath) return;
-      let text;
-      try { text = JSON.stringify(data, null, 2); } catch (err) {
-        console.log(`[LOG] Failed to write ${filename}:`, err.message);
-        return;
-      }
-      const p = fs.promises.writeFile(/* turbopackIgnore: true */ path.join(sessionPath, filename), text)
-        .catch((err) => { console.log(`[LOG] Failed to write ${filename}:`, err.message); })
-        .finally(() => pending.delete(p));
-      pending.add(p);
+      if (!fs || !sessionPath || closed) return;
+      if (queuedEntries >= LOG_MAX_QUEUE_ENTRIES) { logStats.droppedEntries += 1; return; }
+      const remaining = LOG_MAX_SESSION_BYTES - sessionBytes;
+      const fileLimit = Math.min(LOG_MAX_FILE_BYTES, remaining);
+      if (fileLimit < 16) { logStats.droppedEntries += 1; return; }
+      const { text, truncated } = serializeBounded(data, fileLimit);
+      const bytes = Buffer.byteLength(text);
+      if (truncated) logStats.truncatedEntries += 1;
+      if (bytes > remaining || queuedBytes + bytes > LOG_MAX_QUEUE_BYTES) return drop(bytes);
+      sessionBytes += bytes; trackedBytes += bytes; queuedBytes += bytes; queuedEntries += 1;
+      activeSessions.add(sessionPath);
+      const filePath = path.join(sessionPath, filename);
+      enqueue(filename, async () => {
+        await fs.promises.writeFile(filePath, text);
+        logStats.bytesWritten += bytes;
+      }, bytes);
     },
-    async flush() {
-      await Promise.all([...pending, ...[...streams.keys()].map(closeEntry)]);
-    }
+    flush, close
   };
 }
-
-function maskSensitiveHeaders(headers) {
-  return redactClientHeaders(headers);
-}
-
+const maskSensitiveHeaders = (headers) => redactClientHeaders(headers);
+const meta = (extra = {}) => ({ timestamp: new Date().toISOString(), metadata: true, ...extra });
 function createNoOpLogger() {
   return {
-    sessionPath: null,
-    logClientRawRequest() {},
-    logRawRequest() {},
-    logOpenAIRequest() {},
-    logTargetRequest() {},
-    logProviderResponse() {},
-    appendProviderChunk() {},
-    appendOpenAIChunk() {},
-    logConvertedResponse() {},
-    appendConvertedChunk() {},
-    logError() {},
-    async flush() {}
+    sessionPath: null, getStats: () => getRequestLogStats(),
+    logClientRawRequest() {}, logRawRequest() {}, logOpenAIRequest() {}, logTargetRequest() {},
+    logProviderResponse() {}, appendProviderChunk() {}, appendOpenAIChunk() {},
+    logConvertedResponse() {}, appendConvertedChunk() {}, logError() {},
+    async flush() {}, async close() {}
   };
 }
-
-export async function createRequestLogger(sourceFormat, targetFormat, model) {
-  if (!LOGGING_ENABLED) {
-    return createNoOpLogger();
-  }
-  
+async function createRequestLogger(sourceFormat, targetFormat, model) {
+  if (!LOGGING_ENABLED) return createNoOpLogger();
   const sessionPath = await createLogSession(sourceFormat, targetFormat, model);
   const writer = createSessionWriter(sessionPath);
   const writeJsonFile = (_sessionPath, filename, data) => writer.writeJson(filename, data);
-
   return {
-    flush: () => writer.flush(),
+    flush: () => writer.flush(), close: () => writer.close(),
+    getStats: () => ({ ...getRequestLogStats(), sessionPath }),
     get sessionPath() { return sessionPath; },
-    
     logClientRawRequest(endpoint, body, headers = {}) {
-      writeJsonFile(sessionPath, "1_req_client.json", {
-        timestamp: new Date().toISOString(),
-        endpoint,
-        headers: maskSensitiveHeaders(headers),
-        body
-      });
+      writeJsonFile(sessionPath, "1_req_client.json", { ...meta({ endpoint: logEndpoint(endpoint) }), ...(PAYLOADS_ENABLED ? { headers: maskSensitiveHeaders(headers), body } : {}) });
     },
-    
     logRawRequest(body, headers = {}) {
-      writeJsonFile(sessionPath, "2_req_source.json", {
-        timestamp: new Date().toISOString(),
-        headers: maskSensitiveHeaders(headers),
-        body
-      });
+      writeJsonFile(sessionPath, "2_req_source.json", { ...meta(), ...(PAYLOADS_ENABLED ? { headers: maskSensitiveHeaders(headers), body } : {}) });
     },
-    
     logOpenAIRequest(body) {
-      writeJsonFile(sessionPath, "3_req_openai.json", {
-        timestamp: new Date().toISOString(),
-        body
-      });
+      writeJsonFile(sessionPath, "3_req_openai.json", { ...meta(), ...(PAYLOADS_ENABLED ? { body } : {}) });
     },
-    
     logTargetRequest(url, headers, body) {
-      writeJsonFile(sessionPath, "4_req_target.json", {
-        timestamp: new Date().toISOString(),
-        url: redactUrlSecrets(url),
-        headers: redactUpstreamHeaders(headers),
-        body
-      });
+      writeJsonFile(sessionPath, "4_req_target.json", { ...meta({ url: logEndpoint(url) }), ...(PAYLOADS_ENABLED ? { headers: redactUpstreamHeaders(headers), body } : {}) });
     },
-    
     logProviderResponse(status, statusText, headers, body) {
-      const filename = "5_res_provider.json";
-      writeJsonFile(sessionPath, filename, {
-        timestamp: new Date().toISOString(),
-        status,
-        statusText,
-        headers: headers ? (typeof headers.entries === "function" ? Object.fromEntries(headers.entries()) : headers) : {},
-        body
-      });
+      writeJsonFile(sessionPath, "5_res_provider.json", { ...meta({ status }), ...(PAYLOADS_ENABLED ? { statusText, headers: redactUpstreamHeaders(headers), body } : {}) });
     },
-    
-    appendProviderChunk(chunk) {
-      writer.appendChunk("5_res_provider.txt", chunk);
-    },
-    
-    appendOpenAIChunk(chunk) {
-      writer.appendChunk("6_res_openai.txt", chunk);
-    },
-    
+    appendProviderChunk(chunk) { writer.appendChunk("5_res_provider.txt", chunk); },
+    appendOpenAIChunk(chunk) { writer.appendChunk("6_res_openai.txt", chunk); },
     logConvertedResponse(body) {
-      writeJsonFile(sessionPath, "7_res_client.json", {
-        timestamp: new Date().toISOString(),
-        body
-      });
+      writeJsonFile(sessionPath, "7_res_client.json", { ...meta(), ...(PAYLOADS_ENABLED ? { body } : {}) });
     },
-    
-    appendConvertedChunk(chunk) {
-      writer.appendChunk("7_res_client.txt", chunk);
-    },
-    
+    appendConvertedChunk(chunk) { writer.appendChunk("7_res_client.txt", chunk); },
     logError(error, requestBody = null) {
-      writeJsonFile(sessionPath, "6_error.json", {
-        timestamp: new Date().toISOString(),
-        error: error?.message || String(error),
-        stack: error?.stack,
-        requestBody
-      });
+      writeJsonFile(sessionPath, "6_error.json", { ...meta({ error: true }), ...(PAYLOADS_ENABLED ? { requestBody, message: error?.message } : {}) });
     }
   };
 }
+return { createRequestLogger, getRequestLogStats };
+}
+
+export const { createRequestLogger, getRequestLogStats } = createRequestLogStore(typeof process !== "undefined" ? process.env : {});

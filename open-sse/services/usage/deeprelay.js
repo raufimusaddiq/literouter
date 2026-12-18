@@ -1,6 +1,5 @@
 
-import { proxyAwareFetch } from "../../utils/proxyFetch.js";
-import { fetchWithTimeout, parseResetTime, toFiniteNumber } from "./shared.js";
+import { fetchWithTimeout, parseResetTime, toFiniteNumber, rethrowIfAborted } from "./shared.js";
 
 const BALANCE_URL = "https://api.deeprelay.ai/v1/billing/balance";
 const USAGE_URL = "https://api.deeprelay.ai/v1/usage?bucket=day";
@@ -42,25 +41,24 @@ function spendQuota(usageBody) {
   };
 }
 
-async function fetchUsageSpend(apiKey, proxyOptions) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), USAGE_TIMEOUT_MS);
+async function fetchUsageSpend(apiKey, proxyOptions, signal) {
   try {
-    const response = await proxyAwareFetch(
+    const response = await fetchWithTimeout(
       USAGE_URL,
-      { method: "GET", headers: authHeaders(apiKey), signal: controller.signal },
+      { method: "GET", headers: authHeaders(apiKey) },
+      USAGE_TIMEOUT_MS,
       proxyOptions,
+      signal,
     );
     if (!response.ok) return null;
     return spendQuota(await response.json().catch(() => null));
-  } catch {
+  } catch (error) {
+    rethrowIfAborted(signal, error);
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
-export async function getDeepRelayUsage(apiKey, proxyOptions = null) {
+export async function getDeepRelayUsage(apiKey, proxyOptions = null, signal = null) {
   if (!apiKey || typeof apiKey !== "string" || !apiKey.trim()) {
     return { message: "DeepRelay API key not available. Add a key to view usage." };
   }
@@ -71,6 +69,7 @@ export async function getDeepRelayUsage(apiKey, proxyOptions = null) {
       { method: "GET", headers: authHeaders(apiKey) },
       10000,
       proxyOptions,
+      signal,
     );
 
     if (response.status === 401) {
@@ -127,11 +126,12 @@ export async function getDeepRelayUsage(apiKey, proxyOptions = null) {
       };
     }
 
-    const spend = await fetchUsageSpend(apiKey.trim(), proxyOptions);
+    const spend = await fetchUsageSpend(apiKey.trim(), proxyOptions, signal);
     if (spend) quotas["Spend (30d)"] = spend;
 
     return { plan: PLAN, quotas };
   } catch (error) {
+    rethrowIfAborted(signal, error);
     return { message: `DeepRelay error: ${error.message}` };
   }
 }

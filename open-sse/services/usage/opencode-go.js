@@ -1,6 +1,6 @@
 
 import { proxyAwareFetch } from "../../utils/proxyFetch.js";
-import { parseResetTime, toFiniteNumber, U } from "./shared.js";
+import { parseResetTime, toFiniteNumber, U, withAbortSignal, rethrowIfAborted } from "./shared.js";
 
 const USAGE_URL = U("opencode-go").url;
 const QUOTA_NAMES = {
@@ -18,7 +18,7 @@ function parsePercent(value) {
   return null;
 }
 
-export async function getOpenCodeGoUsage(apiKey = null, proxyOptions = null) {
+export async function getOpenCodeGoUsage(apiKey = null, proxyOptions = null, signal = null) {
   if (!apiKey || typeof apiKey !== "string" || !apiKey.trim()) {
     return {
       message: "OpenCode Go API key not available. Add a key to view usage.",
@@ -28,13 +28,13 @@ export async function getOpenCodeGoUsage(apiKey = null, proxyOptions = null) {
   try {
     const response = await proxyAwareFetch(
       USAGE_URL,
-      {
+      withAbortSignal({
         method: "GET",
         headers: {
           Authorization: `Bearer ${apiKey.trim()}`,
           Accept: "application/json",
         },
-      },
+      }, signal),
       proxyOptions,
     );
 
@@ -98,6 +98,7 @@ export async function getOpenCodeGoUsage(apiKey = null, proxyOptions = null) {
 
     return { plan: "OpenCode Go", quotas };
   } catch (error) {
+    rethrowIfAborted(signal, error);
     return { message: `OpenCode Go error: ${error.message}` };
   }
 }

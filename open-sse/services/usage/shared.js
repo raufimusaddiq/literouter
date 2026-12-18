@@ -48,12 +48,33 @@ export function normalizeCloudCodeProjectId(project) {
   return null;
 }
 
-export async function fetchWithTimeout(url, opts, ms = 10000, proxyOptions = null) {
+export function withAbortSignal(options, signal) {
+  return signal ? { ...options, signal } : options;
+}
+
+export function throwIfAborted(signal) {
+  if (!signal?.aborted) return;
+  const reason = signal.reason;
+  if (reason instanceof Error) throw reason;
+  const error = new Error("Request aborted");
+  error.name = "AbortError";
+  throw error;
+}
+
+export function rethrowIfAborted(signal, error) {
+  if (signal?.aborted) throw error;
+}
+
+export async function fetchWithTimeout(url, opts, ms = 10000, proxyOptions = null, signal = null) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), ms);
+  const onAbort = () => controller.abort(signal.reason);
+  if (signal?.aborted) onAbort();
+  else signal?.addEventListener("abort", onAbort, { once: true });
   try {
     return await proxyAwareFetch(url, { ...opts, signal: controller.signal }, proxyOptions);
   } finally {
     clearTimeout(timeoutId);
+    signal?.removeEventListener("abort", onAbort);
   }
 }

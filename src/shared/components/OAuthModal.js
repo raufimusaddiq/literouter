@@ -16,6 +16,9 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
   const [polling, setPolling] = useState(false);
   const popupRef = useRef(null);
   const pollingAbortRef = useRef(false);
+  const pollingControllerRef = useRef(null);
+  const startupControllerRef = useRef(null);
+  const flowGenerationRef = useRef(0);
   const openedRef = useRef(false);
   const flowRef = useRef({ proxyStarted: false, proxyProvider: null, stopSent: false });
   const onSuccessRef = useRef(onSuccess);
@@ -28,6 +31,13 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
     typeof window === "undefined" ? "/callback?code=..." : `${window.location.origin}/callback?code=...`
   );
   const callbackProcessedRef = useRef(false);
+
+  const cancelFlow = useCallback(() => {
+    flowGenerationRef.current += 1;
+    pollingAbortRef.current = true;
+    pollingControllerRef.current?.abort();
+    startupControllerRef.current?.abort();
+  }, []);
 
   const exchangeTokens = useCallback(async (code, state, extraMeta) => {
     if (!authData) return;
@@ -82,22 +92,42 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
     }
   }, [authData]);
 
-  const startPolling = useCallback(async (deviceCode, codeVerifier, interval, extraData, deadlineMs) => {
-    pollingAbortRef.current = false;
+  const startPolling = useCallback(async (deviceCode, codeVerifier, interval, extraData, deadlineMs, generation) => {
+    if (flowGenerationRef.current !== generation || !isOpenRef.current || pollingAbortRef.current) return;
+    pollingControllerRef.current?.abort();
+    const controller = new AbortController();
+    pollingControllerRef.current = controller;
+    const active = () => flowGenerationRef.current === generation && isOpenRef.current && !pollingAbortRef.current && !controller.signal.aborted;
+    const stale = () => flowGenerationRef.current !== generation;
     setPolling(true);
     const startedAt = Date.now();
     const deadline = startedAt + (Number.isFinite(deadlineMs) && deadlineMs > 0 ? deadlineMs : 120_000);
 
     while (Date.now() < deadline) {
-      if (pollingAbortRef.current) {
+      if (stale()) return;
+      if (!active()) {
         console.log("[OAuthModal] Polling aborted");
         setPolling(false);
         return;
       }
 
-      await new Promise((r) => setTimeout(r, interval * 1000));
+      await new Promise((resolve) => {
+        let timer = null;
+        const finish = () => {
+          controller.signal.removeEventListener("abort", onAbort);
+          resolve();
+        };
+        const onAbort = () => {
+          if (timer) clearTimeout(timer);
+          finish();
+        };
+        timer = setTimeout(finish, interval * 1000);
+        controller.signal.addEventListener("abort", onAbort, { once: true });
+        if (controller.signal.aborted) onAbort();
+      });
 
-      if (pollingAbortRef.current) {
+      if (stale()) return;
+      if (!active()) {
         console.log("[OAuthModal] Polling aborted after sleep");
         setPolling(false);
         return;
@@ -108,9 +138,16 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ deviceCode, codeVerifier, extraData, ...(reconnectConnectionId ? { reconnectConnectionId } : {}) }),
+          signal: controller.signal,
         });
 
         const data = await res.json();
+
+        if (stale()) return;
+        if (!active()) {
+          setPolling(false);
+          return;
+        }
 
         if (data.success) {
           pollingAbortRef.current = true;
@@ -128,6 +165,11 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
           interval = Math.min(interval + 5, 30);
         }
       } catch (err) {
+        if (stale()) return;
+        if (pollingAbortRef.current || controller.signal.aborted || err?.name === "AbortError") {
+          setPolling(false);
+          return;
+        }
         setError(err.message);
         setStep("error");
         setPolling(false);
@@ -135,6 +177,11 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       }
     }
 
+    if (stale()) return;
+    if (!active()) {
+      setPolling(false);
+      return;
+    }
     setError("Authorization timeout");
     setStep("error");
     setPolling(false);
@@ -148,30 +195,29 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
     }
   }, []);
 
-  const startProxyFlow = useCallback(async (providerId) => {
-    const startRes = await fetch(`/api/oauth/${providerId}/start-proxy`);
+  const startProxyFlow = useCallback(async (providerId, generation, signal) => {
+    const active = () => flowGenerationRef.current === generation && isOpenRef.current && !signal.aborted;
+    const startRes = await fetch(`/api/oauth/${providerId}/start-proxy`, { signal });
     const startData = await startRes.json();
     if (!startRes.ok || !startData.success || !startData.callbackUrl) {
       throw new Error(startData.reason || startData.error || `Failed to start ${providerId} callback server`);
     }
-    flowRef.current.proxyStarted = true;
-    flowRef.current.proxyProvider = providerId;
-    flowRef.current.stopSent = false;
-    if (!isOpenRef.current) {
-      stopOwnedProxy();
+    if (!active()) {
+      fetch(`/api/oauth/${providerId}/stop-proxy`).catch(() => {});
       return;
     }
+    flowRef.current = { proxyStarted: true, proxyProvider: providerId, stopSent: false, generation };
     const authorizeUrl = new URL(`/api/oauth/${providerId}/authorize`, window.location.origin);
     authorizeUrl.searchParams.set("redirect_uri", startData.callbackUrl);
-    const authRes = await fetch(authorizeUrl);
+    const authRes = await fetch(authorizeUrl, { signal });
     const authData = await authRes.json();
+    if (!active()) {
+      if (flowRef.current.generation === generation) stopOwnedProxy();
+      return;
+    }
     if (!authRes.ok) {
       stopOwnedProxy();
       throw new Error(authData.error);
-    }
-    if (!isOpenRef.current) {
-      stopOwnedProxy();
-      return;
     }
     const regBody = { state: authData.state };
     if (authData.codeVerifier) regBody.codeVerifier = authData.codeVerifier;
@@ -180,13 +226,19 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(regBody),
+      signal,
     });
     let regData = null;
     try {
       regData = await regRes.json();
     } catch (err) {
+      if (!active()) return;
       console.error("Session registration returned no JSON:", err);
       regData = null;
+    }
+    if (!active()) {
+      if (flowRef.current.generation === generation) stopOwnedProxy();
+      return;
     }
     if (!regRes.ok || regData?.success === false) {
       stopOwnedProxy();
@@ -201,14 +253,25 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
 
   const startOAuthFlow = async () => {
     if (!provider) return;
+    flowGenerationRef.current += 1;
+    const generation = flowGenerationRef.current;
+    pollingAbortRef.current = false;
+    pollingControllerRef.current?.abort();
+    startupControllerRef.current?.abort();
+    stopOwnedProxy();
+    flowRef.current = { proxyStarted: false, proxyProvider: null, stopSent: false };
+    const controller = new AbortController();
+    startupControllerRef.current = controller;
+    const active = () => flowGenerationRef.current === generation && isOpenRef.current && !controller.signal.aborted;
     try {
       setError(null);
       setAuthData(null);
       setCallbackUrl("");
+      setPolling(false);
       callbackProcessedRef.current = false;
 
       if (provider === "zed") {
-        await startProxyFlow(provider);
+        await startProxyFlow(provider, generation, controller.signal);
         return;
       }
 
@@ -236,13 +299,15 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
           }
           deviceCodeUrl.searchParams.set("auth_method", "idc");
         }
-        const res = await fetch(deviceCodeUrl.toString());
+        const res = await fetch(deviceCodeUrl.toString(), { signal: controller.signal });
         const data = await res.json();
+        if (!active()) return;
         if (!res.ok) throw new Error(data.error);
 
         setDeviceData(data);
 
         const verifyUrl = data.verification_uri_complete || data.verification_uri;
+        if (!active()) return;
         if (verifyUrl) window.open(verifyUrl, "_blank", "noopener,noreferrer");
 
         const extraData = provider === "kiro"
@@ -270,6 +335,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
           Number.isFinite(data.expires_in) && data.expires_in > 0
             ? data.expires_in * 1000
             : undefined,
+          generation,
         );
         return;
       }
@@ -292,8 +358,9 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       if (oauthMeta) {
         Object.entries(oauthMeta).forEach(([k, v]) => { if (v) authorizeUrl.searchParams.set(k, v); });
       }
-      const res = await fetch(authorizeUrl.toString());
+      const res = await fetch(authorizeUrl.toString(), { signal: controller.signal });
       const data = await res.json();
+      if (!active()) return;
       if (!res.ok) throw new Error(data.error);
 
       redirectUri = data.redirectUri || redirectUri;
@@ -307,26 +374,30 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
           proxyUrl.searchParams.set("state", data.state);
           if (data.codeVerifier) proxyUrl.searchParams.set("code_verifier", data.codeVerifier);
           proxyUrl.searchParams.set("redirect_uri", redirectUri);
-          const proxyRes = await fetch(proxyUrl.toString());
+          const proxyRes = await fetch(proxyUrl.toString(), { signal: controller.signal });
           const proxyData = await proxyRes.json();
+          if (!active()) return;
           proxyActive = !!proxyData.success;
           proxyServerSide = !!proxyData.serverSide;
           if (provider === "xai" && !proxyActive && proxyData.reason === "port_busy") {
             throw new Error("Port 56121 in use; close the conflicting process and retry");
           }
         } catch (err) {
+          if (!active()) return;
           if (provider === "xai" && err?.message) throw err;
           console.error(`${provider} proxy start failed:`, err);
           proxyActive = false;
         }
       }
 
+      if (!active()) {
+        if (proxyActive) fetch(`/api/oauth/${provider}/stop-proxy`).catch(() => {});
+        return;
+      }
       setAuthData({ ...data, redirectUri, proxyServerSide: proxyServerSide ? provider : null });
 
       if (proxyActive) {
-        flowRef.current.proxyStarted = true;
-        flowRef.current.proxyProvider = provider;
-        flowRef.current.stopSent = false;
+        flowRef.current = { proxyStarted: true, proxyProvider: provider, stopSent: false, generation };
       }
 
       if (!data.authUrl) {
@@ -338,6 +409,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
         throw new Error("No authorization URL returned from OAuth provider");
       }
 
+      if (!active()) return;
       const crossOrigin = new URL(redirectUri).origin !== window.location.origin;
       if (proxyActive || (!PROXY_PROVIDERS.has(provider) && !crossOrigin)) {
         setStep("waiting");
@@ -350,6 +422,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
         window.open(data.authUrl, "_blank");
       }
     } catch (err) {
+      if (!active() || err?.name === "AbortError") return;
       setError(err.message);
       setStep("error");
     }
@@ -372,24 +445,33 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
     setIsDeviceCode(false);
     setDeviceData(null);
     setPolling(false);
-    pollingAbortRef.current = false;
     flowRef.current = { proxyStarted: false, proxyProvider: null, stopSent: false };
     startOAuthFlowRef.current();
   }, [isOpen, provider]);
 
   useEffect(() => {
     if (isOpen) return;
-    pollingAbortRef.current = true;
+    cancelFlow();
+    openedRef.current = false;
+    setPolling(false);
+    stopOwnedProxy();
+    flowRef.current = { proxyStarted: false, proxyProvider: null, stopSent: false };
+  }, [isOpen, provider, cancelFlow, stopOwnedProxy]);
+
+  useEffect(() => () => {
+    cancelFlow();
     openedRef.current = false;
     stopOwnedProxy();
     flowRef.current = { proxyStarted: false, proxyProvider: null, stopSent: false };
-  }, [isOpen, provider, stopOwnedProxy]);
+  }, [cancelFlow, stopOwnedProxy]);
 
   useEffect(() => {
     const pollProvider = authData?.proxyServerSide || authData?.proxyProvider || null;
-    if (!pollProvider || !authData?.state) return;
+    if (!isOpen || !pollProvider || !authData?.state) return;
     if (callbackProcessedRef.current) return;
     let cancelled = false;
+    let timer = null;
+    const controller = new AbortController();
     const POLL_INTERVAL_MS = 1500;
     const MAX_ATTEMPTS = 200;
     let attempts = 0;
@@ -398,7 +480,9 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       if (cancelled || callbackProcessedRef.current) return;
       attempts += 1;
       try {
-          const res = await fetch(`/api/oauth/${pollProvider}/poll-status?state=${encodeURIComponent(authData.state)}`);
+          const res = await fetch(`/api/oauth/${pollProvider}/poll-status?state=${encodeURIComponent(authData.state)}`, {
+            signal: controller.signal,
+          });
         const data = await res.json();
         if (cancelled || callbackProcessedRef.current) return;
         if (data.status === "done") {
@@ -414,19 +498,25 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
           return;
         }
       } catch (err) {
+        if (cancelled || controller.signal.aborted || err?.name === "AbortError") return;
         if (attempts >= MAX_ATTEMPTS) console.error("OAuth status polling failed:", err);
       }
+      if (cancelled) return;
       if (attempts >= MAX_ATTEMPTS) {
         callbackProcessedRef.current = true;
         setError("Authentication timeout");
         setStep("error");
         return;
       }
-      setTimeout(tick, POLL_INTERVAL_MS);
+      timer = setTimeout(tick, POLL_INTERVAL_MS);
     };
-    setTimeout(tick, POLL_INTERVAL_MS);
-    return () => { cancelled = true; };
-  }, [authData]);
+    timer = setTimeout(tick, POLL_INTERVAL_MS);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      controller.abort();
+    };
+  }, [authData, isOpen]);
 
   useEffect(() => {
     if (!authData) return;
@@ -584,9 +674,12 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
   };
 
   const handleClose = useCallback(() => {
+    cancelFlow();
+    setPolling(false);
     stopOwnedProxy();
+    flowRef.current = { proxyStarted: false, proxyProvider: null, stopSent: false };
     onCloseRef.current();
-  }, [stopOwnedProxy]);
+  }, [cancelFlow, stopOwnedProxy]);
 
   if (!provider || !providerInfo) return null;
   const isXaiProvider = provider === "xai";

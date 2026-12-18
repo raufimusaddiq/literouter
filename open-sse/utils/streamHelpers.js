@@ -37,13 +37,21 @@ export function parseSSELine(line, format = null) {
 }
 
 export function hasValuableContent(chunk, format) {
-  if (format === FORMATS.OPENAI && chunk.choices?.[0]?.delta) {
-    const delta = chunk.choices[0].delta;
-    return delta.content && delta.content !== "" ||
-           delta.reasoning_content && delta.reasoning_content !== "" ||
-           delta.tool_calls && delta.tool_calls.length > 0 ||
-           chunk.choices[0].finish_reason ||
-           delta.role;
+  if (format === FORMATS.OPENAI) {
+    if (chunk?.usage && typeof chunk.usage === "object") return true;
+    if (!Array.isArray(chunk?.choices)) return true;
+    return chunk.choices.some((choice) => {
+      if (!choice || typeof choice !== "object") return false;
+      if (choice.finish_reason) return true;
+      const delta = choice.delta;
+      if (!delta || typeof delta !== "object") return false;
+      if (delta.content && delta.content !== "") return true;
+      if (delta.reasoning_content && delta.reasoning_content !== "") return true;
+      if (Array.isArray(delta.tool_calls) ? delta.tool_calls.length > 0 : delta.tool_calls != null) return true;
+      if (delta.refusal && delta.refusal !== "") return true;
+      if (delta.function_call && typeof delta.function_call === "object" && Object.keys(delta.function_call).length > 0) return true;
+      return Boolean(delta.role);
+    });
   }
 
   if (format === FORMATS.CLAUDE) {

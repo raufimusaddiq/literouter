@@ -1,5 +1,6 @@
 import * as log from "../utils/logger.js";
-import { getProviderConnectionById, updateProviderConnection } from "@/lib/db/index.js";
+import { getProviderConnectionById } from "@/lib/db/index.js";
+import { persistProviderCredentials, sameCredentialGeneration } from "@/lib/db/repos/connectionsRepo.js";
 import {
   getProjectIdForConnection,
   invalidateProjectId,
@@ -13,6 +14,7 @@ import {
 import {
   refreshProviderCredentials as _refreshProviderCredentials,
   shouldRefreshCredentials as _shouldRefreshCredentials,
+  getRefreshPersistExpected,
 } from "open-sse/services/oauthCredentialManager.js";
 
 export const TOKEN_EXPIRY_BUFFER_MS = BUFFER_MS;
@@ -38,6 +40,42 @@ function normalizeExpiresAt(expiresAt) {
 
 function needsProjectId(provider) {
   return provider === "antigravity" || provider === "gemini-cli";
+}
+
+function connectionNotFoundError() {
+  const error = new Error("Connection not found");
+  error.code = "CONNECTION_NOT_FOUND";
+  return error;
+}
+
+function credentialsFromConnection(connection) {
+  if (!connection) return null;
+  return {
+    connectionId: connection.id,
+    accessToken: connection.accessToken,
+    refreshToken: connection.refreshToken,
+    idToken: connection.idToken,
+    apiKey: connection.apiKey,
+    expiresAt: connection.expiresAt || connection.tokenExpiresAt,
+    expiresIn: connection.expiresIn,
+    lastRefreshAt: connection.lastRefreshAt,
+    projectId: connection.projectId,
+    providerSpecificData: connection.providerSpecificData,
+    copilotToken: connection.providerSpecificData?.copilotToken ?? connection.copilotToken,
+    copilotTokenExpiresAt: connection.providerSpecificData?.copilotTokenExpiresAt ?? connection.copilotTokenExpiresAt,
+  };
+}
+
+function expectedGeneration(credentials) {
+  if (!credentials || typeof credentials !== "object") return null;
+  return {
+    accessToken: credentials.accessToken,
+    refreshToken: credentials.refreshToken,
+    idToken: credentials.idToken,
+    apiKey: credentials.apiKey,
+    copilotToken: credentials.copilotToken ?? credentials.providerSpecificData?.copilotToken,
+    providerSpecificData: credentials.providerSpecificData ? { ...credentials.providerSpecificData } : undefined,
+  };
 }
 
 function _refreshProjectId(provider, connectionId, accessToken, providerSpecificData) {
@@ -66,7 +104,8 @@ function _refreshProjectId(provider, connectionId, accessToken, providerSpecific
 }
 
 
-export async function updateProviderCredentials(connectionId, newCredentials) {
+export async function updateProviderCredentials(connectionId, newCredentials, expectedTokens) {
+  if (!connectionId) return false;
   try {
     const updates = {};
 
@@ -100,13 +139,20 @@ export async function updateProviderCredentials(connectionId, newCredentials) {
     }
     if (newCredentials.projectId)            updates.projectId = newCredentials.projectId;
 
-    const result = await updateProviderConnection(connectionId, updates);
+    const expected = expectedTokens || getRefreshPersistExpected();
+    const outcome = await persistProviderCredentials(connectionId, expected, updates);
     log.info("TOKEN_REFRESH", "Credentials updated in localDb", {
       connectionId,
-      success: !!result
+      success: outcome.status === "saved"
     });
-    return !!result;
+    if (outcome.status === "deleted") {
+      if (expected) throw connectionNotFoundError();
+      return false;
+    }
+    if (outcome.status === "conflict") return credentialsFromConnection(outcome.connection);
+    return true;
   } catch (error) {
+    if (error?.code === "CONNECTION_NOT_FOUND") throw error;
     log.error("TOKEN_REFRESH", "Error updating credentials in localDb", {
       connectionId,
       error: error.message,
@@ -123,18 +169,21 @@ export async function checkAndRefreshToken(provider, credentials, options = {}) 
   }
 
   if (creds.connectionId) {
-    const latest = await getProviderConnectionById(creds.connectionId).catch(() => null);
-    const latestRefreshMs = Date.parse(latest?.lastRefreshAt || "");
+    const latest = await getProviderConnectionById(creds.connectionId);
+    if (!latest) throw connectionNotFoundError();
+    const latestRefreshMs = Date.parse(latest.lastRefreshAt || "");
     const credsRefreshMs = Date.parse(creds.lastRefreshAt || "");
     const dbIsNewer = Number.isFinite(latestRefreshMs)
       && (!Number.isFinite(credsRefreshMs) || latestRefreshMs > credsRefreshMs);
-    if (dbIsNewer && latest.refreshToken && latest.refreshToken !== creds.refreshToken) {
+    if (!sameCredentialGeneration(latest, creds) || dbIsNewer) {
+      const latestCreds = credentialsFromConnection(latest);
       creds = {
         ...creds,
-        refreshToken: latest.refreshToken,
-        accessToken: latest.accessToken || creds.accessToken,
-        expiresAt: latest.expiresAt || latest.tokenExpiresAt || creds.expiresAt,
-        lastRefreshAt: latest.lastRefreshAt || creds.lastRefreshAt,
+        ...latestCreds,
+        providerSpecificData: {
+          ...(creds.providerSpecificData || {}),
+          ...(latest.providerSpecificData || {}),
+        },
       };
     }
   }
@@ -153,14 +202,16 @@ export async function checkAndRefreshToken(provider, credentials, options = {}) 
       lastRefreshAt: creds.lastRefreshAt || null,
     });
 
+    const refreshExpected = expectedGeneration(creds);
     const newCreds = await _refreshProviderCredentials(provider, creds, log, {
       onRefreshed: async (merged) => {
         if (merged?.accessToken || merged?.apiKey || merged?.copilotToken) {
-          await updateProviderCredentials(creds.connectionId, {
+          return updateProviderCredentials(creds.connectionId, {
             ...merged,
             existingProviderSpecificData: creds.providerSpecificData,
-          });
+          }, refreshExpected);
         }
+        return false;
       },
     });
     if (newCreds?.accessToken || newCreds?.apiKey || newCreds?.copilotToken) {
@@ -201,12 +252,23 @@ export async function checkAndRefreshToken(provider, credentials, options = {}) 
           copilotTokenExpiresAt: copilotTokenResult.expiresAt,
         };
 
-        await updateProviderCredentials(creds.connectionId, {
+        const persisted = await updateProviderCredentials(creds.connectionId, {
           providerSpecificData: updatedSpecific,
-        });
+        }, expectedGeneration(creds));
 
-        creds.providerSpecificData = updatedSpecific;
-        creds.copilotToken = copilotTokenResult.token;
+        if (persisted && typeof persisted === "object") {
+          creds = {
+            ...creds,
+            ...persisted,
+            providerSpecificData: {
+              ...(creds.providerSpecificData || {}),
+              ...(persisted.providerSpecificData || {}),
+            },
+          };
+        } else if (persisted === true) {
+          creds.providerSpecificData = updatedSpecific;
+          creds.copilotToken = copilotTokenResult.token;
+        }
       }
     }
   }

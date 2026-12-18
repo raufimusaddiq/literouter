@@ -1,7 +1,7 @@
 
 import { buildClineHeaders } from "../../shared/clineAuth.js";
 import { proxyAwareFetch } from "../../utils/proxyFetch.js";
-import { U, parseResetTime, toFiniteNumber } from "./shared.js";
+import { U, parseResetTime, toFiniteNumber, withAbortSignal, rethrowIfAborted } from "./shared.js";
 
 const WINDOW_LABELS = {
   five_hour: "Session (5h)",
@@ -35,7 +35,7 @@ function buildAuthHeaders(accessToken, apiKey) {
   return null;
 }
 
-export async function getClinepassUsage(accessToken = null, apiKey = null, proxyOptions = null) {
+export async function getClinepassUsage(accessToken = null, apiKey = null, proxyOptions = null, signal = null) {
   const headers = buildAuthHeaders(accessToken, apiKey);
   if (!headers) {
     return { message: "ClinePass access token or API key not available." };
@@ -49,7 +49,7 @@ export async function getClinepassUsage(accessToken = null, apiKey = null, proxy
   try {
     const response = await proxyAwareFetch(
       usageUrl,
-      { method: "GET", headers },
+      withAbortSignal({ method: "GET", headers }, signal),
       proxyOptions,
     );
 
@@ -99,6 +99,7 @@ export async function getClinepassUsage(accessToken = null, apiKey = null, proxy
 
     return { plan: "ClinePass", quotas };
   } catch (error) {
+    rethrowIfAborted(signal, error);
     return { message: `ClinePass usage error: ${error.message}` };
   }
 }

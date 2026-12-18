@@ -1,7 +1,7 @@
 
 import { proxyAwareFetch } from "../../utils/proxyFetch.js";
 import { PROVIDERS } from "../../providers/index.js";
-import { U, parseResetTime } from "./shared.js";
+import { U, parseResetTime, withAbortSignal, rethrowIfAborted } from "./shared.js";
 
 const PROVIDER_ID = "codebuddy-cn";
 
@@ -21,14 +21,14 @@ function refillCadence(acc) {
   return "Monthly";
 }
 
-async function getCodeBuddyUsage(providerId, accessToken, apiKey, providerSpecificData, proxyOptions = null) {
+async function getCodeBuddyUsage(providerId, accessToken, apiKey, providerSpecificData, proxyOptions = null, signal = null) {
   const token = accessToken || apiKey;
   if (!token) {
     return { message: `CodeBuddy (${providerId}) credential not available.` };
   }
 
   try {
-    const response = await proxyAwareFetch(U(providerId).url, {
+    const response = await proxyAwareFetch(U(providerId).url, withAbortSignal({
       method: "POST",
       headers: {
         ...(PROVIDERS[providerId]?.headers || {}),
@@ -37,7 +37,7 @@ async function getCodeBuddyUsage(providerId, accessToken, apiKey, providerSpecif
         Accept: "application/json",
       },
       body: "{}",
-    }, proxyOptions);
+    }, signal), proxyOptions);
 
     if (response.status === 401 || response.status === 403) {
       return { message: "CodeBuddy CN credential invalid or expired." };
@@ -101,14 +101,15 @@ async function getCodeBuddyUsage(providerId, accessToken, apiKey, providerSpecif
 
     return { plan, quotas };
   } catch (error) {
+    rethrowIfAborted(signal, error);
     return { message: `CodeBuddy (${providerId}) error: ${error.message}` };
   }
 }
 
-export async function getCodeBuddyCnUsage(accessToken, apiKey, providerSpecificData, proxyOptions = null) {
-  return getCodeBuddyUsage(PROVIDER_ID, accessToken, apiKey, providerSpecificData, proxyOptions);
+export async function getCodeBuddyCnUsage(accessToken, apiKey, providerSpecificData, proxyOptions = null, signal = null) {
+  return getCodeBuddyUsage(PROVIDER_ID, accessToken, apiKey, providerSpecificData, proxyOptions, signal);
 }
 
-export async function getCodeBuddyIntlUsage(accessToken, apiKey, providerSpecificData, proxyOptions = null) {
-  return getCodeBuddyUsage("codebuddy-intl", accessToken, apiKey, providerSpecificData, proxyOptions);
+export async function getCodeBuddyIntlUsage(accessToken, apiKey, providerSpecificData, proxyOptions = null, signal = null) {
+  return getCodeBuddyUsage("codebuddy-intl", accessToken, apiKey, providerSpecificData, proxyOptions, signal);
 }

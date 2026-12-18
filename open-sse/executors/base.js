@@ -2,7 +2,7 @@ import { HTTP_STATUS, DEFAULT_RETRY_CONFIG, resolveRetryEntry, FETCH_CONNECT_TIM
 import { shouldRefreshCredentials } from "../services/oauthCredentialManager.js";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
 import { dbg } from "../utils/debugLog.js";
-import { createRequestSignal, abortableSleep, throwIfAborted } from "../utils/requestTimeouts.js";
+import { createRequestSignal, createRequestBudget, abortableSleep, throwIfAborted } from "../utils/requestTimeouts.js";
 import { stringifyWellFormed } from "../utils/wellFormedJson.js";
 import { ANTHROPIC_API_VERSION, OPENAI_COMPAT_BASE, ANTHROPIC_COMPAT_BASE } from "../providers/shared.js";
 import { resolveOpenAICompatibleApiType } from "../services/provider.js";
@@ -28,6 +28,13 @@ export class BaseExecutor {
 
   getFallbackCount() {
     return this.getBaseUrls().length || 1;
+  }
+
+  getMaxSends() {
+    const fallbackCount = this.getFallbackCount();
+    const retryConfig = { ...DEFAULT_RETRY_CONFIG, ...this.config.retry };
+    const maxRetries = Object.values(retryConfig).reduce((max, entry) => Math.max(max, resolveRetryEntry(entry).attempts || 0), 0);
+    return Math.max(fallbackCount, 1 + maxRetries);
   }
 
   buildUrl(model, stream, urlIndex = 0, credentials = null) {
@@ -96,7 +103,7 @@ export class BaseExecutor {
     return { status: response.status, message: bodyText || `HTTP ${response.status}` };
   }
 
-  async execute({ model, body, stream, credentials, signal, log, proxyOptions = null }) {
+  async execute({ model, body, stream, credentials, signal, log, proxyOptions = null, budget: sharedBudget = null, deadline: sharedDeadline = null }) {
     const fallbackCount = this.getFallbackCount();
     let lastError = null;
     let lastStatus = 0;
@@ -104,24 +111,35 @@ export class BaseExecutor {
     const forceFreshSocketByUrl = {};
 
     const retryConfig = { ...DEFAULT_RETRY_CONFIG, ...this.config.retry };
+    const budget = sharedBudget || createRequestBudget({ maxSends: this.getMaxSends() });
+    const providerTimeoutMs = this.config?.timeoutMs;
+    const timeoutMs = providerTimeoutMs || FETCH_CONNECT_TIMEOUT_MS;
+    const totalTimeoutMs = providerTimeoutMs || NON_STREAM_TOTAL_TIMEOUT_MS;
+    const deadline = sharedDeadline ?? Date.now() + (stream ? timeoutMs : totalTimeoutMs);
 
-    const tryRetry = async (urlIndex, statusKey, reason, response = null) => {
+    const tryRetry = async (urlIndex, statusKey, reason, response = null, beforeSleep = null) => {
       const { attempts, delayMs } = resolveRetryEntry(retryConfig[statusKey]);
-      if (attempts <= 0 || retryAttemptsByUrl[urlIndex] >= attempts) return false;
+      if (attempts <= 0 || retryAttemptsByUrl[urlIndex] >= attempts || !budget.canSend()) return false;
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) return false;
       let waitMs = delayMs;
       if (response && this.computeRetryDelay) {
         const dynamic = await this.computeRetryDelay(response, retryAttemptsByUrl[urlIndex] + 1, delayMs);
         if (dynamic === false) return false;
         if (dynamic != null) waitMs = dynamic;
       }
+      const deadlineMs = deadline - Date.now();
+      if (deadlineMs <= 0) return false;
       retryAttemptsByUrl[urlIndex]++;
       log?.debug?.("RETRY", `${reason} retry ${retryAttemptsByUrl[urlIndex]}/${attempts} after ${waitMs / 1000}s`);
       discardResponse(response);
-      await abortableSleep(waitMs, signal);
+      beforeSleep?.();
+      await abortableSleep(Math.min(waitMs, deadlineMs), signal);
       return true;
     };
 
     for (let urlIndex = 0; urlIndex < fallbackCount; urlIndex++) {
+      if (!budget.canSend()) break;
       const url = this.buildUrl(model, stream, urlIndex, credentials, body);
       const transformedBody = this.transformRequest(model, body, stream, credentials);
       const headers = this.buildHeaders(credentials, stream, url, model, transformedBody);
@@ -130,26 +148,27 @@ export class BaseExecutor {
 
       if (this.beforeUpstreamFetch) {
         const local = await this.beforeUpstreamFetch(transformedBody, { model, body, stream, credentials, url });
-        if (local) return { response: local, url, headers, transformedBody };
+        if (local) return { response: local, url, headers, transformedBody, budget, deadline };
       }
 
       throwIfAborted(signal);
-      const providerTimeoutMs = this.config?.timeoutMs;
-      const timeoutMs = providerTimeoutMs || FETCH_CONNECT_TIMEOUT_MS;
-      const totalTimeoutMs = providerTimeoutMs || NON_STREAM_TOTAL_TIMEOUT_MS;
-      const reqSignal = createRequestSignal(signal, { stream, headersTimeoutMs: timeoutMs, totalTimeoutMs });
+      const reqSignal = createRequestSignal(signal, { stream, headersTimeoutMs: timeoutMs, totalTimeoutMs, deadline });
       const mergedSignal = reqSignal.signal;
 
       try {
+        throwIfAborted(mergedSignal);
         const bodyStr = stringifyWellFormed(transformedBody);
         const fetchT0 = Date.now();
         dbg("FETCH", `${this.provider.toUpperCase()} → ${url} | body=${bodyStr.length}B | ${stream ? "headersTimeout" : "totalTimeout"}=${stream ? timeoutMs : totalTimeoutMs}ms`);
+        const attemptProxyOptions = forceFreshSocketByUrl[urlIndex]
+          ? { ...(proxyOptions || {}), forceFreshSocket: true }
+          : proxyOptions;
         const response = await proxyAwareFetch(url, {
           method: "POST",
           headers,
           body: bodyStr,
           signal: mergedSignal
-        }, forceFreshSocketByUrl[urlIndex] ? { ...(proxyOptions || {}), forceFreshSocket: true } : proxyOptions);
+        }, attemptProxyOptions, budget);
         reqSignal.headersArrived();
         const ct = response.headers?.get?.("content-type") || "";
         const cl = response.headers?.get?.("content-length") || "?";
@@ -159,14 +178,13 @@ export class BaseExecutor {
           ? await this.beforeUpstreamRetry(response, { model, body, credentials, urlIndex, transformedBody })
           : true;
 
-        if (retryAllowed && await tryRetry(urlIndex, response.status, `status ${response.status}`, response)) {
-          reqSignal.dispose();
+        if (retryAllowed && await tryRetry(urlIndex, response.status, `status ${response.status}`, response, reqSignal.dispose)) {
           if (response.status === HTTP_STATUS.BAD_GATEWAY || response.status === HTTP_STATUS.REQUEST_TIMEOUT) forceFreshSocketByUrl[urlIndex] = true;
           urlIndex--;
           continue;
         }
 
-        if (retryAllowed && this.shouldRetry(response.status, urlIndex)) {
+        if (retryAllowed && budget.canSend() && this.shouldRetry(response.status, urlIndex)) {
           log?.debug?.("RETRY", `${response.status} on ${url}, trying fallback ${urlIndex + 1}`);
           lastStatus = response.status;
           discardResponse(response);
@@ -174,14 +192,15 @@ export class BaseExecutor {
           continue;
         }
 
-        return { response, url, headers, transformedBody, dispose: reqSignal.dispose };
+        return { response, url, headers, transformedBody, dispose: reqSignal.dispose, budget, deadline };
       } catch (error) {
         reqSignal.dispose();
         lastError = error;
         const timeout = reqSignal.timeoutError();
         dbg("FETCH", `${this.provider.toUpperCase()} ✖ ${error.name}: ${error.message}${timeout ? ` (${timeout.phase} timeout)` : ""}`);
         if (timeout) throw timeout;
-        if (error.name === "AbortError") throw error;
+        if (error.name === "AbortError" || signal?.aborted) throw error;
+        if (error.code === "OUTBOUND_BUDGET_EXHAUSTED") throw error;
 
         if (await tryRetry(urlIndex, HTTP_STATUS.BAD_GATEWAY, `network "${error.message}"`)) {
           forceFreshSocketByUrl[urlIndex] = true;
@@ -189,7 +208,7 @@ export class BaseExecutor {
           continue;
         }
 
-        if (urlIndex + 1 < fallbackCount) {
+        if (urlIndex + 1 < fallbackCount && budget.canSend()) {
           log?.debug?.("RETRY", `Error on ${url}, trying fallback ${urlIndex + 1}`);
           continue;
         }

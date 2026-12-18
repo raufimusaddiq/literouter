@@ -1,15 +1,10 @@
 
 import { proxyAwareFetch } from "../../utils/proxyFetch.js";
 import { ANTHROPIC_API_VERSION } from "../../providers/shared.js";
-import { U, parseResetTime } from "./shared.js";
+import { U, parseResetTime, withAbortSignal, rethrowIfAborted, throwIfAborted } from "./shared.js";
 import { applyClaudeLiveUsage } from "./claudeLive.js";
 
-const CLAUDE_CONFIG = {
-  oauthUsageUrl: U("claude").oauthUrl,
-  usageUrl: U("claude").orgUrl,
-  settingsUrl: U("claude").settingsUrl,
-  apiVersion: ANTHROPIC_API_VERSION,
-};
+const CLAUDE_USAGE = U("claude");
 
 const OAUTH_429_COOLDOWN_MS = 180000;
 const oauthCooldown = new Map();
@@ -46,20 +41,52 @@ export async function getClaudeUsage(accessToken, proxyOptions = null, options =
   return applyClaudeLiveUsage(result, options?.connectionId || null);
 }
 
-async function fetchClaudeUsageCached(accessToken, proxyOptions = null, options = {}) {
-  const force = options?.force === true;
-
-  if (!force && accessToken) {
-    const hit = usageCache.get(accessToken);
-    if (hit?.promise) return hit.promise;
-    if (hit && hit.expiresAt > Date.now()) return hit.result;
+function waitForUsageEntry(entry, signal) {
+  if (signal?.aborted) {
+    try { throwIfAborted(signal); } catch (error) { return Promise.reject(error); }
   }
+  entry.waiters += 1;
+  if (!signal) {
+    return entry.promise.finally(() => { entry.waiters -= 1; });
+  }
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    function cleanup() {
+      signal.removeEventListener("abort", onAbort);
+      entry.waiters -= 1;
+    }
+    function onAbort() {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (entry.waiters === 0 && !entry.settled) entry.controller.abort(signal.reason);
+      let error;
+      try { throwIfAborted(signal); } catch (err) { error = err; }
+      reject(error || new Error("Request aborted"));
+    }
+    signal.addEventListener("abort", onAbort, { once: true });
+    entry.promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(value);
+      },
+      (error) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(error);
+      },
+    );
+  });
+}
 
-  const prev = accessToken ? usageCache.get(accessToken) : null;
-  const stale = (!force && prev?.result) || null;
-
+function createUsageEntry(accessToken, proxyOptions, stale) {
+  const controller = new AbortController();
+  const entry = { controller, waiters: 0, settled: false, stale, promise: null };
   const finish = (settled) => {
-    if (usageCache.get(accessToken)?.promise !== promise) return;
+    if (usageCache.get(accessToken)?.promise !== entry.promise) return;
     if (settled) {
       usageCache.set(accessToken, { result: settled, expiresAt: Date.now() + USAGE_CACHE_TTL_MS });
     } else if (stale) {
@@ -68,44 +95,67 @@ async function fetchClaudeUsageCached(accessToken, proxyOptions = null, options 
       usageCache.delete(accessToken);
     }
   };
-
-  const promise = (async () => {
+  entry.promise = (async () => {
     try {
-      const result = await fetchClaudeUsageRaw(accessToken, proxyOptions);
-      if (accessToken && result?.quotas) {
+      const result = await fetchClaudeUsageRaw(accessToken, proxyOptions, controller.signal);
+      throwIfAborted(controller.signal);
+      entry.settled = true;
+      if (result?.quotas) {
         finish(result);
         return result;
       }
-      if (accessToken) finish(null);
+      finish(null);
       return stale || result;
     } catch (err) {
-      if (accessToken) finish(null);
+      entry.settled = true;
+      finish(null);
       throw err;
     }
   })();
-
-  if (accessToken) {
-    evictUsageCache();
-    usageCache.set(accessToken, { promise });
-  }
-  return promise;
+  entry.promise.catch(() => {});
+  evictUsageCache();
+  usageCache.set(accessToken, { promise: entry.promise, entry });
+  return entry;
 }
 
-async function fetchClaudeUsageRaw(accessToken, proxyOptions = null) {
+async function fetchClaudeUsageCached(accessToken, proxyOptions = null, options = {}) {
+  const force = options?.force === true;
+  const signal = options?.signal || null;
+
+  if (signal?.aborted) throwIfAborted(signal);
+  if (!accessToken) return fetchClaudeUsageRaw(accessToken, proxyOptions, signal);
+
+  if (!force) {
+    const hit = usageCache.get(accessToken);
+    if (hit?.promise) {
+      const entry = hit.entry;
+      if (entry && !entry.settled && !entry.controller.signal.aborted) return waitForUsageEntry(entry, signal);
+    } else if (hit && hit.expiresAt > Date.now()) {
+      return hit.result;
+    }
+  }
+
+  const prev = usageCache.get(accessToken);
+  const stale = (!force && (prev?.result || prev?.entry?.stale)) || null;
+  const entry = createUsageEntry(accessToken, proxyOptions, stale);
+  return waitForUsageEntry(entry, signal);
+}
+
+async function fetchClaudeUsageRaw(accessToken, proxyOptions = null, signal = null) {
   try {
     const cooldownUntil = oauthCooldown.get(accessToken);
     if (cooldownUntil && Date.now() < cooldownUntil) {
-      return await getClaudeUsageLegacy(accessToken, proxyOptions);
+      return await getClaudeUsageLegacy(accessToken, proxyOptions, signal);
     }
 
-    const oauthResponse = await proxyAwareFetch(CLAUDE_CONFIG.oauthUsageUrl, {
+    const oauthResponse = await proxyAwareFetch(CLAUDE_USAGE.oauthUrl, withAbortSignal({
       method: "GET",
       headers: {
         "Authorization": `Bearer ${accessToken}`,
         "anthropic-beta": "oauth-2025-04-20",
-        "anthropic-version": CLAUDE_CONFIG.apiVersion,
+        "anthropic-version": ANTHROPIC_API_VERSION,
       },
-    }, proxyOptions);
+    }, signal), proxyOptions);
 
     if (oauthResponse.ok) {
       const data = await oauthResponse.json();
@@ -172,35 +222,36 @@ async function fetchClaudeUsageRaw(accessToken, proxyOptions = null) {
     }
 
     console.warn(`[Claude Usage] OAuth endpoint returned ${oauthResponse.status}, falling back to legacy`);
-    return await getClaudeUsageLegacy(accessToken, proxyOptions);
+    return await getClaudeUsageLegacy(accessToken, proxyOptions, signal);
   } catch (error) {
+    rethrowIfAborted(signal, error);
     return { message: `Claude connected. Unable to fetch usage: ${error.message}` };
   }
 }
 
-async function getClaudeUsageLegacy(accessToken, proxyOptions = null) {
+async function getClaudeUsageLegacy(accessToken, proxyOptions = null, signal = null) {
   try {
-    const settingsResponse = await proxyAwareFetch(CLAUDE_CONFIG.settingsUrl, {
+    const settingsResponse = await proxyAwareFetch(CLAUDE_USAGE.settingsUrl, withAbortSignal({
       method: "GET",
       headers: {
         "Authorization": `Bearer ${accessToken}`,
-        "anthropic-version": CLAUDE_CONFIG.apiVersion,
+        "anthropic-version": ANTHROPIC_API_VERSION,
       },
-    }, proxyOptions);
+    }, signal), proxyOptions);
 
     if (settingsResponse.ok) {
       const settings = await settingsResponse.json();
 
       if (settings.organization_id) {
         const usageResponse = await proxyAwareFetch(
-          CLAUDE_CONFIG.usageUrl.replace("{org_id}", settings.organization_id),
-          {
+          CLAUDE_USAGE.orgUrl.replace("{org_id}", settings.organization_id),
+          withAbortSignal({
             method: "GET",
             headers: {
               "Authorization": `Bearer ${accessToken}`,
-              "anthropic-version": CLAUDE_CONFIG.apiVersion,
+              "anthropic-version": ANTHROPIC_API_VERSION,
             },
-          },
+          }, signal),
           proxyOptions
         );
 
@@ -223,6 +274,7 @@ async function getClaudeUsageLegacy(accessToken, proxyOptions = null) {
 
     return { message: "Claude connected. Usage API requires admin permissions." };
   } catch (error) {
+    rethrowIfAborted(signal, error);
     return { message: `Claude connected. Unable to fetch usage: ${error.message}` };
   }
 }

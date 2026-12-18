@@ -1,5 +1,5 @@
 
-import { fetchWithTimeout, parseResetTime, toFiniteNumber, U } from "./shared.js";
+import { fetchWithTimeout, parseResetTime, toFiniteNumber, U, rethrowIfAborted } from "./shared.js";
 
 const QUOTAS_URL = U("synthetic").url;
 const PLAN = "Synthetic";
@@ -41,7 +41,7 @@ function weeklyQuota(weekly) {
   };
 }
 
-export async function getSyntheticUsage(apiKey, proxyOptions = null) {
+export async function getSyntheticUsage(apiKey, proxyOptions = null, signal = null) {
   if (!apiKey || typeof apiKey !== "string" || !apiKey.trim()) {
     return { message: "Synthetic API key not available. Add a key to view usage." };
   }
@@ -58,6 +58,7 @@ export async function getSyntheticUsage(apiKey, proxyOptions = null) {
       },
       10000,
       proxyOptions,
+      signal,
     );
 
     if (response.status === 401 || response.status === 403) {
@@ -95,6 +96,7 @@ export async function getSyntheticUsage(apiKey, proxyOptions = null) {
 
     return { plan: PLAN, quotas };
   } catch (error) {
+    rethrowIfAborted(signal, error);
     return { plan: PLAN, message: `Synthetic error: ${error.message}` };
   }
 }

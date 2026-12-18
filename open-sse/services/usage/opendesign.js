@@ -1,6 +1,6 @@
 
 import { proxyAwareFetch } from "../../utils/proxyFetch.js";
-import { parseResetTime, toFiniteNumber } from "./shared.js";
+import { parseResetTime, toFiniteNumber, rethrowIfAborted } from "./shared.js";
 
 const API_BASE = "https://amr-api.open-design.ai/api/v1";
 const WORKSPACES_URL = `${API_BASE}/workspaces`;
@@ -23,14 +23,16 @@ function authHeaders(controlKey, workspaceId) {
   return headers;
 }
 
-async function getJson(url, controlKey, workspaceId, proxyOptions) {
+async function getJson(url, controlKey, workspaceId, proxyOptions, signal = null) {
+  const timeoutSignal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  const requestSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
   try {
     const response = await proxyAwareFetch(
       url,
       {
         method: "GET",
         headers: authHeaders(controlKey, workspaceId),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: requestSignal,
       },
       proxyOptions,
     );
@@ -50,17 +52,18 @@ async function getJson(url, controlKey, workspaceId, proxyOptions) {
     }
     return { ok: true, body };
   } catch (error) {
+    rethrowIfAborted(signal, error);
     return { ok: false, error: error?.message || "request failed" };
   }
 }
 
-async function resolveWorkspaceId(controlKey, providerSpecificData, proxyOptions) {
+async function resolveWorkspaceId(controlKey, providerSpecificData, proxyOptions, signal = null) {
   const pinned = providerSpecificData?.opendesignWorkspaceId;
   if (typeof pinned === "string" && pinned.trim()) {
     return { workspaceId: pinned.trim(), error: null };
   }
 
-  const result = await getJson(WORKSPACES_URL, controlKey, null, proxyOptions);
+  const result = await getJson(WORKSPACES_URL, controlKey, null, proxyOptions, signal);
   if (!result.ok) return { workspaceId: null, error: result.error };
 
   const items = Array.isArray(result.body?.items) ? result.body.items : [];
@@ -171,7 +174,7 @@ export async function getOpenDesignUsage(ctx = {}) {
   }
 
   try {
-    const resolved = await resolveWorkspaceId(controlKey, providerSpecificData, ctx.proxyOptions);
+    const resolved = await resolveWorkspaceId(controlKey, providerSpecificData, ctx.proxyOptions, ctx.signal);
     if (!resolved.workspaceId) {
       return {
         plan: PLAN,
@@ -184,8 +187,8 @@ export async function getOpenDesignUsage(ctx = {}) {
     const balanceUrl = `${API_BASE}/workspaces/${encodeURIComponent(workspaceId)}/wallet/balance`;
 
     const [preflight, balance] = await Promise.all([
-      getJson(preflightUrl, controlKey, workspaceId, ctx.proxyOptions),
-      getJson(balanceUrl, controlKey, workspaceId, ctx.proxyOptions),
+      getJson(preflightUrl, controlKey, workspaceId, ctx.proxyOptions, ctx.signal),
+      getJson(balanceUrl, controlKey, workspaceId, ctx.proxyOptions, ctx.signal),
     ]);
 
     const quotas = {};
@@ -228,6 +231,7 @@ export async function getOpenDesignUsage(ctx = {}) {
 
     return { plan: PLAN, quotas };
   } catch (error) {
+    rethrowIfAborted(ctx.signal, error);
     return { plan: PLAN, message: `OpenDesign error: ${error.message}` };
   }
 }

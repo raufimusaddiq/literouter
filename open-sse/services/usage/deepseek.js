@@ -1,6 +1,6 @@
 
 import { proxyAwareFetch } from "../../utils/proxyFetch.js";
-import { toFiniteNumber } from "./shared.js";
+import { toFiniteNumber, withAbortSignal, rethrowIfAborted } from "./shared.js";
 
 const BALANCE_URL = "https://api.deepseek.com/user/balance";
 
@@ -32,7 +32,7 @@ function parseBalanceInfos(data) {
   return results;
 }
 
-export async function getDeepseekUsage(apiKey = null, proxyOptions = null) {
+export async function getDeepseekUsage(apiKey = null, proxyOptions = null, signal = null) {
   if (!apiKey || typeof apiKey !== "string" || !apiKey.trim()) {
     return { message: "DeepSeek API key not available. Add a key to view usage." };
   }
@@ -40,14 +40,14 @@ export async function getDeepseekUsage(apiKey = null, proxyOptions = null) {
   try {
     const response = await proxyAwareFetch(
       BALANCE_URL,
-      {
+      withAbortSignal({
         method: "GET",
         headers: {
           Authorization: `Bearer ${apiKey.trim()}`,
           "Content-Type": "application/json",
           Accept: "application/json",
         },
-      },
+      }, signal),
       proxyOptions,
     );
 
@@ -99,6 +99,7 @@ export async function getDeepseekUsage(apiKey = null, proxyOptions = null) {
       quotas,
     };
   } catch (error) {
+    rethrowIfAborted(signal, error);
     return { message: `DeepSeek error: ${error.message}` };
   }
 }

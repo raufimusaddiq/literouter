@@ -1,6 +1,6 @@
-import { getProviderConnections, getProviderConnectionById, validateApiKey, updateProviderConnection, mutateProviderConnection, getSettings, getProxyPools } from "@/lib/db/index.js";
+import { getProviderConnections, getProviderConnectionById, validateApiKey, mutateProviderConnection, getSettings, getProxyPools } from "@/lib/db/index.js";
 import { resolveConnectionProxyConfig, pickProxyPoolId } from "@/lib/network/connectionProxy";
-import { formatRetryAfter, checkFallbackError, shouldRotateAccount, isModelLockActive, buildModelLockUpdate, getEarliestModelLockUntil } from "open-sse/services/accountFallback.js";
+import { formatRetryAfter, checkFallbackError, shouldRotateAccount, isModelLockActive, buildModelLockUpdate, getModelLockUntil } from "open-sse/services/accountFallback.js";
 import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
 import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
@@ -180,14 +180,14 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       const excluded = excludeSet.has(c.id);
       const locked = isModelLockActive(c, model);
       if (excluded || locked) {
-        const lockUntil = getEarliestModelLockUntil(c);
+        const lockUntil = getModelLockUntil(c, model);
         log.debug("AUTH", `  → ${c.id?.slice(0, 8)} | ${excluded ? "excluded" : ""} ${locked ? `modelLocked(${model}) until ${lockUntil}` : ""}`);
       }
     });
 
     if (availableConnections.length === 0) {
       const lockedConns = connections.filter(c => isModelLockActive(c, model));
-      const expiries = lockedConns.map(c => getEarliestModelLockUntil(c)).filter(Boolean);
+      const expiries = lockedConns.map(c => getModelLockUntil(c, model)).filter(Boolean);
       if (isAntigravity && model && antigravityQuotaCache) {
         connections.forEach((c) => {
           const resetAt = antigravityQuotaCache.get(c.id)?.[model]?.resetAt;
@@ -338,25 +338,30 @@ export async function clearAccountError(connectionId, currentConnection, model =
 
   if (keysToClear.length === 0 && conn.testStatus !== "unavailable" && !conn.lastError && !conn.planLimitHitAt) return;
 
-  const remainingActiveLocks = allLockKeys.filter(k => {
-    if (keysToClear.includes(k)) return false;
-    return new Date(conn[k]).getTime() > now;
-  });
-
-  const clearObj = Object.fromEntries(keysToClear.map(k => [k, null]));
-
-  if (remainingActiveLocks.length === 0) {
-    Object.assign(clearObj, {
-      testStatus: "active",
-      lastError: null,
-      errorCode: null,
-      lastErrorAt: null,
-      planLimitHitAt: null,
-      backoffLevel: 0
+  await mutateProviderConnection(connectionId, (existing) => {
+    const currentNow = Date.now();
+    const clearObj = {};
+    for (const key of keysToClear) {
+      if (Object.hasOwn(existing, key) && existing[key] === conn[key]) clearObj[key] = null;
+    }
+    const remainingActiveLocks = Object.keys(existing).filter(k => {
+      if (!k.startsWith("modelLock_") || !existing[k]) return false;
+      if (Object.hasOwn(clearObj, k)) return false;
+      return new Date(existing[k]).getTime() > currentNow;
     });
-  }
-
-  await updateProviderConnection(connectionId, clearObj);
+    if (remainingActiveLocks.length === 0) {
+      Object.assign(clearObj, {
+        testStatus: "active",
+        lastError: null,
+        errorCode: null,
+        lastErrorAt: null,
+        planLimitHitAt: null,
+        backoffLevel: 0
+      });
+    }
+    if (Object.keys(clearObj).length === 0) return null;
+    return clearObj;
+  });
 }
 
 export function extractApiKey(request) {

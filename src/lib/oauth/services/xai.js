@@ -1,13 +1,4 @@
-import { openBrowser } from "../../../shared/utils/openBrowser.js";
-import { OAuthService } from "./oauth.js";
-import crypto from "crypto";
-import { XAI_CONFIG, XAI_PKCE_VERIFIER_BYTES } from "../constants/xai.js";
-import { startLocalServer } from "../utils/server.js";
-import { generateCodeVerifier, generateCodeChallenge, generateState } from "../utils/pkce.js";
-import { spinner as createSpinner } from "../utils/ui.js";
-
-
-const BASE64_BLOCK_SIZE = 4;
+import { XAI_CONFIG } from "../constants/xai.js";
 
 let cachedDiscovery = null;
 
@@ -59,69 +50,7 @@ export async function discoverEndpoints() {
   return cachedDiscovery;
 }
 
-export function decodeIdTokenEmail(idToken) {
-  if (!idToken || typeof idToken !== "string") return undefined;
-  const parts = idToken.split(".");
-  if (parts.length !== 3) return undefined;
-  try {
-    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
-    const padding = (BASE64_BLOCK_SIZE - (base64.length % BASE64_BLOCK_SIZE)) % BASE64_BLOCK_SIZE;
-    const json = Buffer.from(base64 + "=".repeat(padding), "base64").toString("utf8");
-    const payload = JSON.parse(json);
-    return payload.email || payload.preferred_username || payload.sub || undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-export class XaiService extends OAuthService {
-  constructor() {
-    super(XAI_CONFIG);
-  }
-
-  buildXaiAuthUrl(redirectUri, state, codeChallenge, authorizeUrl) {
-    const nonce = crypto.randomBytes(16).toString("hex");
-    const params = {
-      response_type: "code",
-      client_id: XAI_CONFIG.clientId,
-      redirect_uri: redirectUri,
-      scope: XAI_CONFIG.scope,
-      code_challenge: codeChallenge,
-      code_challenge_method: XAI_CONFIG.codeChallengeMethod,
-      state,
-      nonce,
-      plan: "generic",
-      referrer: "cli-proxy-api",
-    };
-    const qs = Object.entries(params)
-      .map(([k, v]) => `${k}=${encodeURIComponent(v)}`)
-      .join("&");
-    return `${authorizeUrl}?${qs}`;
-  }
-
-  async exchangeXaiCode({ tokenUrl, code, redirectUri, codeVerifier }) {
-    const res = await fetch(tokenUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/x-www-form-urlencoded",
-        Accept: "application/json",
-      },
-      body: new URLSearchParams({
-        grant_type: "authorization_code",
-        client_id: XAI_CONFIG.clientId,
-        code,
-        redirect_uri: redirectUri,
-        code_verifier: codeVerifier,
-      }),
-    });
-
-    if (!res.ok) {
-      const err = await res.text();
-      throw new Error(`xAI token exchange failed: ${err}`);
-    }
-    return await res.json();
-  }
-
+export class XaiService {
   async refreshAccessToken(refreshToken) {
     const { tokenUrl } = await discoverEndpoints();
     const res = await fetch(tokenUrl, {
@@ -141,64 +70,5 @@ export class XaiService extends OAuthService {
       throw new Error(`xAI token refresh failed: ${err}`);
     }
     return await res.json();
-  }
-
-  async connect() {
-    const spinner = createSpinner("Starting xAI OAuth...").start();
-    try {
-      spinner.text = "Discovering xAI endpoints...";
-      const { authorizeUrl, tokenUrl } = await discoverEndpoints();
-
-      spinner.text = `Starting local server on port ${XAI_CONFIG.loopbackPort}...`;
-      let callbackParams = null;
-      const { port, close } = await startLocalServer((params) => {
-        callbackParams = params;
-      }, XAI_CONFIG.loopbackPort);
-      const redirectUri = `http://127.0.0.1:${port}${XAI_CONFIG.callbackPath}`;
-      spinner.succeed(`Local server started on port ${port}`);
-
-      const codeVerifier = generateCodeVerifier(XAI_PKCE_VERIFIER_BYTES);
-      const codeChallenge = generateCodeChallenge(codeVerifier);
-      const state = generateState();
-      const authUrl = this.buildXaiAuthUrl(redirectUri, state, codeChallenge, authorizeUrl);
-
-      console.log("\nOpening browser for xAI authentication...");
-      console.log(`If browser doesn't open, visit:\n${authUrl}\n`);
-      await openBrowser(authUrl);
-
-      spinner.start("Waiting for xAI authorization...");
-      await new Promise((resolve, reject) => {
-        const timeout = setTimeout(() => reject(new Error("Authentication timeout (5 minutes)")), 300000);
-        const iv = setInterval(() => {
-          if (callbackParams) {
-            clearInterval(iv);
-            clearTimeout(timeout);
-            resolve();
-          }
-        }, 100);
-      });
-      close();
-
-      if (callbackParams.error) {
-        throw new Error(callbackParams.error_description || callbackParams.error);
-      }
-      if (!callbackParams.code) throw new Error("No authorization code received");
-      if (callbackParams.state !== state) throw new Error("Invalid state parameter");
-
-      spinner.start("Exchanging code for tokens...");
-      const tokens = await this.exchangeXaiCode({
-        tokenUrl,
-        code: callbackParams.code,
-        redirectUri,
-        codeVerifier,
-      });
-
-      const email = decodeIdTokenEmail(tokens.id_token);
-      spinner.succeed("xAI connected successfully!");
-      return { tokens, email };
-    } catch (error) {
-      spinner.fail(`Failed: ${error.message}`);
-      throw error;
-    }
   }
 }

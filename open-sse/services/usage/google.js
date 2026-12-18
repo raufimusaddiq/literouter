@@ -1,7 +1,7 @@
 
 import { CLIENT_METADATA } from "../../config/appConstants.js";
 import { ANTIGRAVITY_IDE_USER_AGENT, ANTIGRAVITY_IDE_VERSION, ANTIGRAVITY_OAUTH_CLIENT } from "../../providers/shared.js";
-import { U, parseResetTime, normalizeCloudCodeProjectId, fetchWithTimeout } from "./shared.js";
+import { U, parseResetTime, normalizeCloudCodeProjectId, fetchWithTimeout, rethrowIfAborted } from "./shared.js";
 import { fetchAntigravityWeeklyQuota } from "./antigravity-weekly.js";
 
 const ANTIGRAVITY_CONFIG = {
@@ -10,7 +10,7 @@ const ANTIGRAVITY_CONFIG = {
   userAgent: ANTIGRAVITY_IDE_USER_AGENT,
 };
 
-export async function getGeminiUsage(accessToken, providerSpecificData, proxyOptions = null) {
+export async function getGeminiUsage(accessToken, providerSpecificData, proxyOptions = null, signal = null) {
   if (!accessToken) {
     return { plan: "Free", message: "Gemini CLI access token not available." };
   }
@@ -20,7 +20,7 @@ export async function getGeminiUsage(accessToken, providerSpecificData, proxyOpt
     let plan = "Free";
 
     if (!projectId) {
-      const subInfo = await getGeminiSubscriptionInfo(accessToken, proxyOptions);
+      const subInfo = await getGeminiSubscriptionInfo(accessToken, proxyOptions, signal);
       projectId = normalizeCloudCodeProjectId(subInfo?.cloudaicompanionProject);
       plan = subInfo?.currentTier?.name || plan;
     }
@@ -43,7 +43,8 @@ export async function getGeminiUsage(accessToken, providerSpecificData, proxyOpt
         body: JSON.stringify({ project: projectId }),
       },
       10000,
-      proxyOptions
+      proxyOptions,
+      signal,
     );
 
     if (!response.ok) {
@@ -74,11 +75,12 @@ export async function getGeminiUsage(accessToken, providerSpecificData, proxyOpt
 
     return { plan, quotas };
   } catch (error) {
+    rethrowIfAborted(signal, error);
     return { message: `Gemini CLI error: ${error.message}` };
   }
 }
 
-async function getGeminiSubscriptionInfo(accessToken, proxyOptions = null) {
+async function getGeminiSubscriptionInfo(accessToken, proxyOptions = null, signal = null) {
   try {
     const response = await fetchWithTimeout(
       U("gemini-cli").loadCodeAssistUrl,
@@ -91,18 +93,20 @@ async function getGeminiSubscriptionInfo(accessToken, proxyOptions = null) {
         body: JSON.stringify({ metadata: CLIENT_METADATA }),
       },
       10000,
-      proxyOptions
+      proxyOptions,
+      signal,
     );
     if (!response.ok) return null;
     return await response.json();
-  } catch {
+  } catch (error) {
+    rethrowIfAborted(signal, error);
     return null;
   }
 }
 
-export async function getAntigravityUsage(accessToken, providerSpecificData, proxyOptions = null) {
+export async function getAntigravityUsage(accessToken, providerSpecificData, proxyOptions = null, signal = null) {
   try {
-    const subscriptionInfo = await getAntigravitySubscriptionInfo(accessToken, proxyOptions);
+    const subscriptionInfo = await getAntigravitySubscriptionInfo(accessToken, proxyOptions, signal);
     const projectId = subscriptionInfo?.cloudaicompanionProject || null;
 
     const response = await fetchWithTimeout(ANTIGRAVITY_CONFIG.quotaApiUrl, {
@@ -117,7 +121,7 @@ export async function getAntigravityUsage(accessToken, providerSpecificData, pro
       body: JSON.stringify({
         ...(projectId ? { project: projectId } : {})
       }),
-    }, 10000, proxyOptions);
+    }, 10000, proxyOptions, signal);
 
     if (response.status === 403) {
       return {
@@ -219,7 +223,8 @@ export async function getAntigravityUsage(accessToken, providerSpecificData, pro
       const weeklyQuotas = await fetchAntigravityWeeklyQuota(
         accessToken,
         projectId,
-        proxyOptions
+        proxyOptions,
+        signal,
       );
 
       const entries = Object.entries(quotas);
@@ -256,6 +261,7 @@ export async function getAntigravityUsage(accessToken, providerSpecificData, pro
 
       Object.assign(quotas, weeklyQuotas);
     } catch (error) {
+      rethrowIfAborted(signal, error);
       console.error("[Antigravity Usage] weekly quota merge failed:", error.message);
     }
 
@@ -265,12 +271,13 @@ export async function getAntigravityUsage(accessToken, providerSpecificData, pro
       subscriptionInfo,
     };
   } catch (error) {
+    rethrowIfAborted(signal, error);
     console.error("[Antigravity Usage] Error:", error.message, error.cause);
     return { message: `Antigravity error: ${error.message}` };
   }
 }
 
-async function getAntigravitySubscriptionInfo(accessToken, proxyOptions = null) {
+async function getAntigravitySubscriptionInfo(accessToken, proxyOptions = null, signal = null) {
   try {
     const response = await fetchWithTimeout(ANTIGRAVITY_CONFIG.loadProjectApiUrl, {
       method: "POST",
@@ -280,11 +287,12 @@ async function getAntigravitySubscriptionInfo(accessToken, proxyOptions = null) 
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ metadata: CLIENT_METADATA, mode: 1 }),
-    }, 10000, proxyOptions);
+    }, 10000, proxyOptions, signal);
 
     if (!response.ok) return null;
     return await response.json();
   } catch (error) {
+    rethrowIfAborted(signal, error);
     console.error("[Antigravity Subscription] Error:", error.message);
     return null;
   }

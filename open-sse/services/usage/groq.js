@@ -1,6 +1,6 @@
 
 import { proxyAwareFetch } from "../../utils/proxyFetch.js";
-import { U } from "./shared.js";
+import { U, withAbortSignal, rethrowIfAborted } from "./shared.js";
 
 const MODELS_URL = U("groq").url;
 
@@ -43,7 +43,7 @@ function buildRateLimitQuota(headers, limitKey, remainingKey, resetKey) {
   };
 }
 
-export async function getGroqUsage(apiKey, proxyOptions = null) {
+export async function getGroqUsage(apiKey, proxyOptions = null, signal = null) {
   if (!apiKey || typeof apiKey !== "string" || !apiKey.trim()) {
     return { message: "Groq API key not available. Add a key to view usage." };
   }
@@ -51,13 +51,13 @@ export async function getGroqUsage(apiKey, proxyOptions = null) {
   try {
     const response = await proxyAwareFetch(
       MODELS_URL,
-      {
+      withAbortSignal({
         method: "GET",
         headers: {
           Authorization: `Bearer ${apiKey.trim()}`,
           Accept: "application/json",
         },
-      },
+      }, signal),
       proxyOptions,
     );
 
@@ -102,6 +102,7 @@ export async function getGroqUsage(apiKey, proxyOptions = null) {
 
     return { plan: "Groq", quotas };
   } catch (error) {
+    rethrowIfAborted(signal, error);
     return { message: `Groq error: ${error.message}` };
   }
 }

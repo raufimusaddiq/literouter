@@ -1,13 +1,13 @@
 
 import { proxyAwareFetch } from "../../utils/proxyFetch.js";
-import { U } from "./shared.js";
+import { U, withAbortSignal, rethrowIfAborted } from "./shared.js";
 
 const GLM_QUOTA_URLS = {
   international: U("glm").url,
   china: U("glm-cn").url,
 };
 
-export async function getGlmUsage(apiKey, provider, proxyOptions = null) {
+export async function getGlmUsage(apiKey, provider, proxyOptions = null, signal = null) {
   if (!apiKey) {
     return { message: "GLM API key not available." };
   }
@@ -18,12 +18,12 @@ export async function getGlmUsage(apiKey, provider, proxyOptions = null) {
   try {
     const response = await proxyAwareFetch(
       quotaUrl,
-      {
+      withAbortSignal({
         headers: {
           Authorization: `Bearer ${apiKey}`,
           Accept: "application/json",
         },
-      },
+      }, signal),
       proxyOptions,
     );
 
@@ -73,6 +73,7 @@ export async function getGlmUsage(apiKey, provider, proxyOptions = null) {
 
     return { plan, quotas };
   } catch (error) {
+    rethrowIfAborted(signal, error);
     return { message: `GLM error: ${error.message}` };
   }
 }
