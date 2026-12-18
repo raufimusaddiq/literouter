@@ -1,18 +1,29 @@
 import { getApiKeys } from "@/lib/localDb";
+import { isRestrictedKeyModelAllowed } from "@/sse/services/keyAccess.js";
 import { resolveProviderId } from "@/shared/constants/providers.js";
 import { unwrapClineEnvelope } from "open-sse/shared/clineEnvelope.js";
+import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
 import { UPDATER_CONFIG } from "@/shared/constants/config";
 import { getConsistentMachineId } from "@/shared/utils/machineId";
 import { HTTP_STATUS, MODEL_TEST_TIMEOUT_MS } from "open-sse/config/runtimeConfig.js";
 
 const CLI_TOKEN_SALT = "9r-cli-auth";
 
-async function getInternalHeaders() {
+async function getInternalHeaders(model) {
   let apiKey = null;
   try {
     const keys = await getApiKeys();
-    const activeKeys = keys.filter((k) => k.isActive !== false);
-    apiKey = (activeKeys.find((k) => !k.access?.restricted) || activeKeys[0])?.key || null;
+    const activeKeys = keys.filter((k) => k.isActive !== false && k.key);
+    const unrestricted = activeKeys.find((k) => !k.access?.restricted);
+    apiKey = (unrestricted || activeKeys[0])?.key || null;
+    if (!unrestricted) {
+      for (const key of activeKeys) {
+        if (await isRestrictedKeyModelAllowed({ allow: key.access?.allow || [] }, model)) {
+          apiKey = key.key;
+          break;
+        }
+      }
+    }
   } catch {}
 
   const headers = { "Content-Type": "application/json" };
@@ -100,7 +111,8 @@ function classifySSEPayload(payload) {
 }
 
 export async function pingModelByKind(model, kind, baseUrl = `http://127.0.0.1:${process.env.PORT || UPDATER_CONFIG.appPort}`) {
-  const headers = await getInternalHeaders();
+  const accessModel = kind === "llm" ? stripModelContextMarker(model).model : model;
+  const headers = await getInternalHeaders(accessModel);
   const start = Date.now();
 
   if (kind !== "llm") return { ok: false, status: 400, latencyMs: 0, error: "Unsupported model kind in LiteRouter" };

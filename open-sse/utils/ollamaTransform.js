@@ -3,10 +3,11 @@ import { dbg } from "./debugLog.js";
 export function transformToOllama(response, model) {
   let buffer = "";
   let pendingToolCalls = {};
+  const decoder = new TextDecoder();
   
   const transform = new TransformStream({
     transform(chunk, controller) {
-      const text = new TextDecoder().decode(chunk);
+      const text = decoder.decode(chunk, { stream: true });
       buffer += text;
       const lines = buffer.split("\n");
       buffer = lines.pop() || "";
@@ -71,6 +72,8 @@ export function transformToOllama(response, model) {
       }
     },
     flush(controller) {
+      buffer += decoder.decode();
+      if (buffer.trim()) this.transform(new Uint8Array([10]), controller);
       const ollamaEnd = JSON.stringify({ model, message: { role: "assistant", content: "" }, done: true }) + "\n";
       controller.enqueue(new TextEncoder().encode(ollamaEnd));
     }

@@ -23,6 +23,7 @@ export function resolveDefaultProfileArn(authMethod) {
 }
 
 export const KIRO_THINKING_BUDGET_DEFAULT = 16000;
+export const KIRO_THINKING_BUDGET_MAX = 32000;
 
 export function resolveKiroModelIntent(model) {
   const { cleanModel, override } = parseSuffix(model);
@@ -179,9 +180,18 @@ export function buildKiroAdditionalModelRequestFields(body, effortPath = "output
   if (effortPath === "reasoning") {
     return { reasoning: { effort } };
   }
+  if (body?.output_config?.effort != null) {
+    return {
+      thinking: { type: "adaptive", display: "summarized" },
+      output_config: { effort },
+    };
+  }
+  const budget = resolveKiroThinkingBudget(body);
   return {
-    thinking: { type: "adaptive", display: "summarized" },
-    output_config: { effort },
+    thinking: {
+      type: "enabled",
+      budget_tokens: clampKiroThinkingBudget(budget),
+    },
   };
 }
 
@@ -245,8 +255,12 @@ export function resolveKiroModel(model) {
   return { upstream, agentic, thinking };
 }
 
+function clampKiroThinkingBudget(budget) {
+  return Math.max(1, Math.min(KIRO_THINKING_BUDGET_MAX, Number(budget) || KIRO_THINKING_BUDGET_DEFAULT));
+}
+
 export function buildThinkingSystemPrefix(budget = KIRO_THINKING_BUDGET_DEFAULT) {
-  const safeBudget = Math.max(1, Math.min(32000, Number(budget) || KIRO_THINKING_BUDGET_DEFAULT));
+  const safeBudget = clampKiroThinkingBudget(budget);
   return `<thinking_mode>enabled</thinking_mode>\n<max_thinking_length>${safeBudget}</max_thinking_length>`;
 }
 

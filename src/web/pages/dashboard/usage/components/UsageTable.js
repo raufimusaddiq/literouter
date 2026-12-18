@@ -1,9 +1,10 @@
 "use client";
 
 import { formatDate } from "@/shared/utils/dateTime";
-import { useState, useEffect, useCallback, useMemo, Fragment } from "react";
+import { useState, useEffect, useCallback, Fragment } from "react";
 import PropTypes from "prop-types";
 import Card from "@/shared/components/Card";
+import { USAGE_VALUE_COLUMNS } from "@/shared/utils/usageGrouping";
 
 const fmt = (n) => new Intl.NumberFormat().format(n || 0);
 const fmtCost = (n) => `$${(n || 0).toFixed(2)}`;
@@ -111,22 +112,7 @@ export default function UsageTable({
     });
   }, []);
 
-  const valueColumns = useMemo(() => {
-    if (viewMode === "tokens") {
-      return [
-        { field: "promptTokens", label: "Input tokens" },
-        { field: "cachedTokens", label: "Cached" },
-        { field: "completionTokens", label: "Output tokens" },
-        { field: "totalTokens", label: "Total tokens" },
-      ];
-    }
-    return [
-      { field: "promptTokens", label: "Input cost" },
-      { field: "cachedCost", label: "Cached cost" },
-      { field: "completionTokens", label: "Output cost" },
-      { field: "cost", label: "Total cost" },
-    ];
-  }, [viewMode]);
+  const valueColumns = viewMode === "tokens" ? USAGE_VALUE_COLUMNS.tokens : USAGE_VALUE_COLUMNS.costs;
 
   const totalColSpan = columns.length + valueColumns.length;
 

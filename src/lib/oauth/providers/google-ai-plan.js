@@ -1,4 +1,4 @@
-import { createHash } from "crypto";
+import { randomBytes } from "crypto";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { GOOGLE_AI_PLAN_CONFIG } from "../constants/oauth.js";
 import { generateCodeChallenge } from "../utils/pkce.js";
@@ -18,10 +18,6 @@ function getJwks() {
   return googleJwks ??= createRemoteJWKSet(new URL(GOOGLE_JWKS_URL));
 }
 
-function nonceFromChallenge(codeChallenge) {
-  return createHash("sha256").update(`nonce:${codeChallenge}`).digest("base64url");
-}
-
 function pruneAttempts(nowMs = Date.now()) {
   for (const [state, attempt] of attempts) {
     if (!attempt || attempt.expiresAt <= nowMs) attempts.delete(state);
@@ -33,7 +29,9 @@ function rememberAttempt(state, redirectUri, codeChallenge) {
     throw new Error("Google sign-in did not start correctly. Reload and try again.");
   }
   pruneAttempts();
-  attempts.set(state, { redirectUri, codeChallenge, expiresAt: Date.now() + ATTEMPT_TTL_MS });
+  const nonce = randomBytes(32).toString("base64url");
+  attempts.set(state, { redirectUri, codeChallenge, nonce, expiresAt: Date.now() + ATTEMPT_TTL_MS });
+  return nonce;
 }
 
 function consumeAttempt(state, redirectUri, codeVerifier) {
@@ -87,7 +85,7 @@ const googleAiPlan = {
   flowType: "authorization_code_pkce",
   buildAuthUrl: (config, redirectUri, state, codeChallenge) => {
     requireConfig(config);
-    rememberAttempt(state, redirectUri, codeChallenge);
+    const nonce = rememberAttempt(state, redirectUri, codeChallenge);
     const params = new URLSearchParams({
       client_id: config.clientId,
       redirect_uri: redirectUri,
@@ -98,7 +96,7 @@ const googleAiPlan = {
       code_challenge: codeChallenge,
       code_challenge_method: "S256",
       state,
-      nonce: nonceFromChallenge(codeChallenge),
+      nonce,
     });
     return `${config.authorizeUrl}?${params.toString()}`;
   },
@@ -115,7 +113,7 @@ const googleAiPlan = {
     }
     const identity = await verifyGoogleIdToken(tokens.id_token, {
       clientId: config.clientId,
-      nonce: nonceFromChallenge(attempt.codeChallenge),
+      nonce: attempt.nonce,
     });
 
     const refreshed = await refreshGoogleAiPlanToken({

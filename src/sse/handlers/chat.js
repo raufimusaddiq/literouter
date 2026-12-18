@@ -294,7 +294,9 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     const refreshedCredentials = await checkAndRefreshToken(provider, credentials);
 
     if ((provider === "antigravity" || provider === "gemini-cli") && !refreshedCredentials.projectId) {
-      const pid = await getProjectIdForConnection(credentials.connectionId, refreshedCredentials.accessToken, provider, log);
+      const pid = await getProjectIdForConnection(credentials.connectionId, refreshedCredentials.accessToken, provider, log, {
+        proxyOptions: refreshedCredentials.providerSpecificData || credentials.providerSpecificData,
+      });
       if (pid) {
         refreshedCredentials.projectId = pid;
         updateProviderCredentials(credentials.connectionId, { projectId: pid }).catch(() => { });
