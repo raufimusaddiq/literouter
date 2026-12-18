@@ -40,13 +40,13 @@ function needsProjectId(provider) {
   return provider === "antigravity" || provider === "gemini-cli";
 }
 
-function _refreshProjectId(provider, connectionId, accessToken) {
+function _refreshProjectId(provider, connectionId, accessToken, providerSpecificData) {
   if (!needsProjectId(provider) || !connectionId || !accessToken) return;
 
   invalidateProjectId(connectionId);
 
   if (process.env.EAGER_PROJECT_ID_REFRESH === "true") {
-    getProjectIdForConnection(connectionId, accessToken, provider)
+    getProjectIdForConnection(connectionId, accessToken, provider, null, { proxyOptions: providerSpecificData })
       .then((projectId) => {
         if (!projectId) return;
         updateProviderCredentials(connectionId, { projectId }).catch((err) => {
@@ -175,7 +175,7 @@ export async function checkAndRefreshToken(provider, credentials, options = {}) 
           : creds.providerSpecificData,
       };
 
-      _refreshProjectId(provider, creds.connectionId, creds.accessToken);
+      _refreshProjectId(provider, creds.connectionId, creds.accessToken, creds.providerSpecificData);
     }
   }
 

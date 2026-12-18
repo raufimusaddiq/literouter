@@ -20,6 +20,7 @@ import { getClinepassUsage } from "./usage/clinepass.js";
 import { getSyntheticUsage } from "./usage/synthetic.js";
 import { getDeepRelayUsage } from "./usage/deeprelay.js";
 import { getOpenKodoUsage } from "./usage/openkodo.js";
+import { getGoogleAiPlanUsage } from "./usage/google-ai-plan.js";
 import { getOpenDesignUsage } from "./usage/opendesign.js";
 import {
   getIflowUsage,
@@ -35,6 +36,7 @@ export function resolveOpenCodeGoCredential(connection = {}) {
 const USAGE_HANDLERS = {
   github: (c) => getGitHubUsage(c.accessToken, c.providerSpecificData, c.proxyOptions),
   "gemini-cli": (c) => getGeminiUsage(c.accessToken, c.providerDataWithProjectId, c.proxyOptions),
+  "google-ai-plan": (c) => getGoogleAiPlanUsage(c.accessToken, c.proxyOptions),
   antigravity: (c) => getAntigravityUsage(c.accessToken, c.providerSpecificData, c.proxyOptions),
   claude: (c) => getClaudeUsage(c.accessToken, c.proxyOptions, { force: c.force, connectionId: c.includeLive === false ? null : c.connectionId }),
   kiro: (c) => getKiroUsage(c.accessToken, c.providerSpecificData, c.proxyOptions),

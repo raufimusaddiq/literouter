@@ -182,19 +182,22 @@ export function keyAccessDeniedResponse(ctx, requested) {
   return errorResponse(HTTP_STATUS.FORBIDDEN, keyAccessDeniedMessage(requested), null, undefined, "model_not_allowed");
 }
 
+export async function isRestrictedKeyModelAllowed(ctx, requested) {
+  if (typeof requested !== "string" || !requested) return false;
+  const sets = await getAllowSets(ctx);
+  const comboModels = await getComboModels(requested);
+  return comboModels ? sets.combos.has(lower(requested)) : isModelStringAllowed(ctx, requested);
+}
+
 export async function enforceKeyAccess(ctx, requested) {
   if (!ctx) return null;
   if (ctx.denied) return ctx.denied;
   const pricingDenied = await enforceKeyPricing(ctx, requested);
   if (pricingDenied) return pricingDenied;
   if (!ctx.restricted) return null;
-  if (typeof requested !== "string" || !requested) return keyAccessDeniedResponse(ctx, String(requested ?? ""));
-  const sets = await getAllowSets(ctx);
-  const comboModels = await getComboModels(requested);
-  const allowed = comboModels
-    ? sets.combos.has(lower(requested))
-    : await isModelStringAllowed(ctx, requested);
-  return allowed ? null : keyAccessDeniedResponse(ctx, requested);
+  return await isRestrictedKeyModelAllowed(ctx, requested)
+    ? null
+    : keyAccessDeniedResponse(ctx, String(requested ?? ""));
 }
 
 export async function enforceKeyAccessResolved(ctx, requested, provider, model) {

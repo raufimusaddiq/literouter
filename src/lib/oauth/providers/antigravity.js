@@ -1,4 +1,9 @@
 import { ANTIGRAVITY_CONFIG, getOAuthClientMetadata } from "../constants/oauth.js";
+import {
+  ANTIGRAVITY_ONBOARD_ATTEMPTS,
+  ANTIGRAVITY_ONBOARD_POLL_MS,
+  ANTIGRAVITY_ONBOARD_TIMEOUT_MS,
+} from "open-sse/config/appConstants.js";
 
 export function resolveAntigravityRedirectUri(fallback) {
   const configured = process.env.ANTIGRAVITY_REDIRECT_URI?.trim();
@@ -80,10 +85,12 @@ const antigravity = {
         method: "POST",
         headers: loadHeaders,
         body: JSON.stringify({ metadata }),
+        signal: AbortSignal.timeout(ANTIGRAVITY_ONBOARD_TIMEOUT_MS),
       });
       if (loadRes.ok) {
         const data = await loadRes.json();
-        projectId = data.cloudaicompanionProject?.id || data.cloudaicompanionProject || "";
+        const provisioned = data.cloudaicompanionProject;
+        projectId = String(typeof provisioned === "string" ? provisioned : provisioned?.id || "").trim();
         if (Array.isArray(data.allowedTiers)) {
           for (const tier of data.allowedTiers) {
             if (tier.isDefault && tier.id) {
@@ -97,26 +104,32 @@ const antigravity = {
       console.log("Failed to load code assist:", e);
     }
 
-    if (projectId) {
-      const doOnboard = async () => {
-        for (let i = 0; i < 10; i++) {
-          try {
-            const onboardRes = await fetch(ANTIGRAVITY_CONFIG.onboardUserEndpoint, {
-              method: "POST",
-              headers: loadHeaders,
-              body: JSON.stringify({ tierId, metadata }),
-            });
-            if (onboardRes.ok) {
-              const result = await onboardRes.json();
-              if (result.done === true) break;
+    if (!projectId) {
+      for (let attempt = 0; attempt < ANTIGRAVITY_ONBOARD_ATTEMPTS; attempt++) {
+        try {
+          const onboardRes = await fetch(ANTIGRAVITY_CONFIG.onboardUserEndpoint, {
+            method: "POST",
+            headers: loadHeaders,
+            body: JSON.stringify({ tier_id: tierId, metadata }),
+            signal: AbortSignal.timeout(ANTIGRAVITY_ONBOARD_TIMEOUT_MS),
+          });
+          if (onboardRes.ok) {
+            const result = await onboardRes.json();
+            if (result?.done === true) {
+              const provisioned = result.response?.cloudaicompanionProject;
+              projectId = String(typeof provisioned === "string" ? provisioned : provisioned?.id || "").trim();
+              break;
             }
-          } catch (e) {
+          } else if (onboardRes.status !== 429 && onboardRes.status < 500) {
             break;
           }
-          await new Promise(resolve => setTimeout(resolve, 5000));
+        } catch {
+          break;
         }
-      };
-      doOnboard().catch(() => {});
+        if (attempt + 1 < ANTIGRAVITY_ONBOARD_ATTEMPTS) {
+          await new Promise((resolve) => setTimeout(resolve, ANTIGRAVITY_ONBOARD_POLL_MS));
+        }
+      }
     }
 
     return { userInfo, projectId };

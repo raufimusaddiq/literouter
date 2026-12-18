@@ -35,6 +35,12 @@ function contentOf(ndjson) {
 }
 
 describe("transformToOllama: multi-byte characters split across chunks", () => {
+  it("emits the final data line without a trailing newline", async () => {
+    const bytes = encoder.encode('data: {"choices":[{"delta":{"content":"終"}}]}');
+    const out = await transformToOllama(chunkedResponse([bytes]), "llama3.2").text();
+    expect(contentOf(out)).toBe("終");
+  });
+
   it("keeps a CJK character that straddles the chunk boundary intact", async () => {
     const payload = `data: ${JSON.stringify({ choices: [{ delta: { content: "\u4f60\u597d\u4e16\u754c" } }] })}\n`
       + "data: [DONE]\n";
