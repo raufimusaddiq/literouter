@@ -12,36 +12,10 @@ import {
   redactUpstreamHeaders
 } from "../../open-sse/utils/keyFingerprint.js";
 
-const LOG_ENV_KEYS = [
-  "ENABLE_REQUEST_LOGS",
-  "REQUEST_LOG_PAYLOADS",
-  "REQUEST_LOG_DIR",
-  "REQUEST_LOG_MAX_SESSIONS",
-  "REQUEST_LOG_PRUNE_INTERVAL_MS",
-  "REQUEST_LOG_MAX_FILE_KB",
-  "REQUEST_LOG_MAX_SESSION_KB",
-  "REQUEST_LOG_MAX_QUEUE_KB",
-  "REQUEST_LOG_MAX_QUEUE_ENTRIES",
-  "REQUEST_LOG_MAX_SIZE_MB"
-];
-
-let moduleSeq = 0;
+import { createRequestLogStore } from "../../open-sse/utils/requestLogger.js";
 
 async function withLogModule(env, fn) {
-  const previous = Object.fromEntries(LOG_ENV_KEYS.map((key) => [key, process.env[key]]));
-  for (const key of LOG_ENV_KEYS) delete process.env[key];
-  Object.assign(process.env, { ENABLE_REQUEST_LOGS: "true", ...env });
-  const url = new URL("../../open-sse/utils/requestLogger.js", import.meta.url);
-  url.searchParams.set("audit", String(++moduleSeq));
-  try {
-    const mod = await import(url.href);
-    return await fn(mod);
-  } finally {
-    for (const key of LOG_ENV_KEYS) {
-      if (previous[key] === undefined) delete process.env[key];
-      else process.env[key] = previous[key];
-    }
-  }
+  return fn(createRequestLogStore({ ENABLE_REQUEST_LOGS: "true", ...env }));
 }
 
 function tempDir() {

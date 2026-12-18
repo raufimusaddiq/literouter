@@ -29,6 +29,8 @@ function validateItem(item) {
 
 function applyTerminal(state, eventType, parsed, limits) {
   const response = parsed.response;
+  state.responseId ||= response?.id;
+  if (response?.created_at) state.created = response.created_at;
   const explicit = response?.status;
   let status;
   if (explicit !== undefined && explicit !== null) {

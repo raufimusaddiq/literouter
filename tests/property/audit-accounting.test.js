@@ -17,6 +17,7 @@ function memoryAdapter() {
   const raw = new Database(":memory:");
   return {
     raw,
+    exec(sql) { raw.exec(sql); },
     run(sql, params = []) {
       const result = raw.prepare(sql).run(...params);
       return { changes: Number(result.changes ?? 0), lastInsertRowid: Number(result.lastInsertRowid ?? 0) };

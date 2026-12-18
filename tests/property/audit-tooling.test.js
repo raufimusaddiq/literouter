@@ -24,7 +24,7 @@ describe("audit tooling boundaries", () => {
         fs.writeFileSync(path.join(parent, "parent-sentinel"), "parent");
         fs.writeFileSync(path.join(child, "child-sentinel"), "child");
         const files = Object.fromEntries(fileSizes(child));
-        expect(files["child-sentinel"], side).toBe(6);
+        expect(files["child-sentinel"], side).toBe(5);
         expect(files["parent-sentinel"], side).toBeUndefined();
       } finally {
         fs.rmSync(root, { recursive: true, force: true });

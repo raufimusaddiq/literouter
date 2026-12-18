@@ -6,7 +6,7 @@ function logEndpoint(value) {
 }
 import { REDACTED, isKeyFingerprint, redactClientHeaders, redactUpstreamHeaders } from "./keyFingerprint.js";
 const isNode = typeof process !== "undefined" && process.versions?.node && typeof window === "undefined";
-const ENV = typeof process !== "undefined" && process.env ? process.env : {};
+export function createRequestLogStore(ENV) {
 const LOGGING_ENABLED = ENV.ENABLE_REQUEST_LOGS === "true";
 const PAYLOADS_ENABLED = ENV.REQUEST_LOG_PAYLOADS === "true";
 const intEnv = (name, fallback, min) => {
@@ -29,7 +29,7 @@ let fs = null, path = null, LOGS_DIR = null, lastPruneAt = 0, sessionCount = 0, 
 let queuedBytes = 0, queuedEntries = 0, pruneTimer = null, sessionSeq = 0, pruning = null;
 const activeSessions = new Set();
 const logStats = { droppedEntries: 0, droppedBytes: 0, truncatedEntries: 0, writeErrors: 0, bytesWritten: 0, prunedSessions: 0, pruneErrors: 0 };
-export function getRequestLogStats() {
+function getRequestLogStats() {
   return { ...logStats, loggingEnabled: LOGGING_ENABLED, payloadsEnabled: PAYLOADS_ENABLED, activeSessions: activeSessions.size, queuedBytes, queuedEntries, sessionCount, trackedBytes };
 }
 async function ensureNodeModules() {
@@ -321,7 +321,7 @@ function createNoOpLogger() {
     async flush() {}, async close() {}
   };
 }
-export async function createRequestLogger(sourceFormat, targetFormat, model) {
+async function createRequestLogger(sourceFormat, targetFormat, model) {
   if (!LOGGING_ENABLED) return createNoOpLogger();
   const sessionPath = await createLogSession(sourceFormat, targetFormat, model);
   const writer = createSessionWriter(sessionPath);
@@ -356,3 +356,7 @@ export async function createRequestLogger(sourceFormat, targetFormat, model) {
     }
   };
 }
+return { createRequestLogger, getRequestLogStats };
+}
+
+export const { createRequestLogger, getRequestLogStats } = createRequestLogStore(typeof process !== "undefined" ? process.env : {});
