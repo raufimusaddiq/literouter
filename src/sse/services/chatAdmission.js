@@ -39,7 +39,7 @@ export function createAccountingAttempt(keyId = null) {
       if (settled) return;
       settled = true;
       attempt.started = true;
-      if (result?.ok === false) flagUnrecordedUsage(keyId);
+      if (result?.ok === false) flagUnrecordedUsage(keyId, attempt.eventId);
       resolveAcknowledged(result);
     },
   };

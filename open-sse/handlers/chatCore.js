@@ -575,7 +575,7 @@ async function handleChatCoreInner({ body, modelInfo, credentials, log, onCreden
       }
     } catch (e) {
       if (isAbortError(e) || isGatewayTimeout(e) || clientSignal?.aborted) throw e;
-      log?.warn?.("CLAUDE", `${provider.toUpperCase()} | request adaptation retry failed`);
+      log?.warn?.("CLAUDE", `${provider.toUpperCase()} | request adaptation skipped`);
     }
   }
 

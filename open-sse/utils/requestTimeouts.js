@@ -18,6 +18,22 @@ export function isGatewayTimeout(error) {
   return error?.code === GATEWAY_TIMEOUT_CODE;
 }
 
+export const BODY_TOO_LARGE_CODE = "BODY_TOO_LARGE";
+
+export class BodyTooLargeError extends Error {
+  constructor(message, maxBytes = null) {
+    super(message);
+    this.name = "BodyTooLargeError";
+    this.code = BODY_TOO_LARGE_CODE;
+    this.status = 502;
+    this.maxBytes = maxBytes;
+  }
+}
+
+export function isBodyTooLarge(error) {
+  return error?.code === BODY_TOO_LARGE_CODE;
+}
+
 export function isAbortError(error) {
   return error?.name === "AbortError" && !isGatewayTimeout(error);
 }
@@ -183,7 +199,13 @@ export async function readWithIdleTimeout(reader, { signal, timeoutMs = STREAM_S
 
 export async function readBodyBounded(response, { signal, idleMs = STREAM_STALL_TIMEOUT_MS, totalMs = NON_STREAM_TOTAL_TIMEOUT_MS, message = "upstream stalled", maxBytes = Infinity } = {}) {
   const body = response?.body;
-  if (!body?.getReader) return response.text();
+  if (!body?.getReader) {
+    const text = await response.text();
+    if (Number.isFinite(maxBytes) && new TextEncoder().encode(text).byteLength > maxBytes) {
+      throw new BodyTooLargeError("Upstream response body limit exceeded", maxBytes);
+    }
+    return text;
+  }
   const reader = body.getReader();
   const decoder = new TextDecoder();
   const deadline = Date.now() + totalMs;
@@ -195,16 +217,13 @@ export async function readBodyBounded(response, { signal, idleMs = STREAM_STALL_
       if (remaining <= 0) throw new GatewayTimeoutError(`upstream body not finished within ${totalMs}ms`, "total");
       const { done, value } = await readWithIdleTimeout(reader, { signal, timeoutMs: Math.min(idleMs, remaining), message });
       if (done) break;
-      bytes += value.byteLength;
-      if (bytes > maxBytes) {
-        reader.cancel().catch(() => {});
-        return "";
-      }
+      bytes += value?.byteLength ?? 0;
+      if (bytes > maxBytes) throw new BodyTooLargeError(`Upstream response body limit exceeded (max ${maxBytes} bytes)`, maxBytes);
       text += decoder.decode(value, { stream: true });
     }
     return text + decoder.decode();
   } catch (error) {
-    reader.cancel(error).catch(() => {});
+    try { reader.cancel(error).catch(() => {}); } catch {}
     throw error;
   } finally {
     try { reader.releaseLock(); } catch {}

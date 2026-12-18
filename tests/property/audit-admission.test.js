@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, it } from "bun:test";
 import { randomUUID } from "node:crypto";
+import { getAdapter } from "../../src/lib/db/driver.js";
+import { flushUsageQueue, saveRequestUsage } from "../../src/lib/db/index.js";
+import { _resetLiveStatsCache, _resetUsageDailyCache, flagUnrecordedUsage, isUsageAccountingDegraded } from "../../src/lib/db/repos/usageRepo.js";
+import { getLocalDateKey } from "../../src/lib/db/repos/usageHelpers.js";
 import {
   acquireChatAdmission,
   createAccountingAttempt,
@@ -165,21 +169,69 @@ describe("chat admission", () => {
     await lease.released;
   });
 
-  it("denies metered traffic after failed registration", async () => {
+  it("keeps 503 until each unresolved event persists without clearing unrelated failures", async () => {
+    const adapter = await getAdapter();
     const access = meteredKey();
-    const buffer = globalThis._usageWriteBuffer;
-    const previousDegraded = buffer.degraded;
+    const model = `audit-admit-${randomUUID()}`;
+    const ts = "2099-09-10T05:06:07.000Z";
+    const dateKey = getLocalDateKey(ts);
+    const lifetime = adapter.get(`SELECT value FROM _meta WHERE key = 'totalRequestsLifetime'`);
+    const priorDay = adapter.get(`SELECT data FROM usageDaily WHERE dateKey = ?`, [dateKey]);
+    const { lease } = acquireChatAdmission(access, {});
+    const first = lease.createAttempt();
+    first.acknowledge({ ok: false });
+    await lease.finish();
+    const second = createAccountingAttempt(access.keyId);
+    second.start();
+    second.acknowledge({ ok: false });
+    flagUnrecordedUsage(access.keyId, first.eventId);
     try {
-      const { lease } = acquireChatAdmission(access, {});
-      lease.createAttempt().acknowledge({ ok: false });
-      await lease.finish();
       const denied = acquireChatAdmission(access, {});
       expect(denied.ok).toBe(false);
       expect(denied.response.status).toBe(503);
       expect((await denied.response.json()).error.code).toBe("usage_accounting_degraded");
+
+      await saveRequestUsage({
+        eventId: first.eventId,
+        keyId: access.keyId,
+        provider: "audit-provider",
+        model,
+        timestamp: ts,
+        tokens: { prompt_tokens: 1, completion_tokens: 1 },
+      });
+      await flushUsageQueue({ drainAll: true, force: true });
+      expect(adapter.all(`SELECT eventId FROM usageHistory WHERE eventId = ?`, [first.eventId])).toHaveLength(1);
+      const stillDenied = acquireChatAdmission(access, {});
+      expect(stillDenied.ok).toBe(false);
+      expect(stillDenied.response.status).toBe(503);
+
+      await saveRequestUsage({
+        eventId: second.eventId,
+        keyId: access.keyId,
+        provider: "audit-provider",
+        model,
+        timestamp: ts,
+        tokens: { prompt_tokens: 2, completion_tokens: 1 },
+      });
+      await flushUsageQueue({ drainAll: true, force: true });
+      expect(isUsageAccountingDegraded(access.keyId)).toBe(false);
+      const next = acquireChatAdmission(access, {});
+      expect(next.ok).toBe(true);
+      await next.lease.finish({ waitAccounting: false });
     } finally {
-      buffer.degraded = previousDegraded;
-      buffer.degradedCounts.delete(access.keyId);
+      const rk = adapter.get(`SELECT id FROM usageRollupKey WHERE model = ?`, [model]);
+      if (rk) {
+        adapter.run(`DELETE FROM usageRollup WHERE keyId = ?`, [rk.id]);
+        adapter.run(`DELETE FROM usageRollupKey WHERE id = ?`, [rk.id]);
+      }
+      adapter.run(`DELETE FROM usageHistory WHERE model = ?`, [model]);
+      adapter.run(`DELETE FROM apiKeyBudgetSpend WHERE keyId = ?`, [access.keyId]);
+      if (priorDay) adapter.run(`INSERT INTO usageDaily(dateKey, data) VALUES(?, ?) ON CONFLICT(dateKey) DO UPDATE SET data = excluded.data`, [dateKey, priorDay.data]);
+      else adapter.run(`DELETE FROM usageDaily WHERE dateKey = ?`, [dateKey]);
+      if (lifetime) adapter.run(`INSERT INTO _meta(key, value) VALUES('totalRequestsLifetime', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`, [lifetime.value]);
+      else adapter.run(`DELETE FROM _meta WHERE key = 'totalRequestsLifetime'`);
+      _resetUsageDailyCache();
+      _resetLiveStatsCache();
     }
   });
 

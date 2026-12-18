@@ -90,6 +90,12 @@ export async function getApiKeyByKey(key) {
   return rowToKey(row);
 }
 
+export async function getApiKeyIdentityByKey(key) {
+  if (!key) return null;
+  const row = findRowByKey(await allKeys(), digestSecret(key));
+  return row ? { id: row.id } : null;
+}
+
 export async function createApiKey(name, machineId, limits = {}) {
   if (!machineId) throw new Error("machineId is required");
   const db = await getAdapter();
@@ -157,10 +163,8 @@ export async function deleteApiKey(id) {
 }
 
 export async function validateApiKey(key) {
-  if (!key) return false;
-  const row = findRowByKey(await allKeys(), digestSecret(key));
-  if (!row || isKeyExpired(row)) return false;
-  return row.isActive === 1 || row.isActive === true;
+  const record = await getApiKeyByKey(key);
+  return Boolean(record?.isActive && !isKeyExpired(record));
 }
 
 export async function getApiKeyPeriodUsage(keyOrRecord, reset, now = new Date()) {

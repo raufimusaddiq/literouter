@@ -40,6 +40,7 @@ const USAGE_FLUSH_INTERVAL_MS = Math.max(10, Number.parseInt(process.env.USAGE_F
 const USAGE_MAX_BUFFERED = Math.max(USAGE_BATCH_SIZE, Number.parseInt(process.env.USAGE_MAX_BUFFERED || "5000", 10) || 5000);
 const USAGE_RETRY_BASE_MS = Math.max(10, Number.parseInt(process.env.USAGE_RETRY_BASE_MS || "500", 10) || 500);
 const USAGE_RETRY_MAX_MS = Math.max(USAGE_RETRY_BASE_MS, Number.parseInt(process.env.USAGE_RETRY_MAX_MS || "30000", 10) || 30000);
+const USAGE_MAX_ATTEMPTS = Math.max(5, Number.parseInt(process.env.USAGE_MAX_ATTEMPTS || "6", 10) || 6);
 const USAGE_TOMBSTONE_MAX_RAW = Number.parseInt(process.env.USAGE_TOMBSTONE_MAX ?? "", 10);
 const USAGE_TOMBSTONE_MAX = Number.isFinite(USAGE_TOMBSTONE_MAX_RAW) ? Math.max(0, USAGE_TOMBSTONE_MAX_RAW) : 10000;
 const USAGE_TOMBSTONE_RETENTION_RAW = Number.parseInt(process.env.USAGE_TOMBSTONE_RETENTION_MS ?? "", 10);
@@ -56,38 +57,51 @@ usageWriteBuffer.timer ??= null;
 usageWriteBuffer.timerDueAt ??= 0;
 usageWriteBuffer.flushing ??= false;
 usageWriteBuffer.flushPromise ??= null;
-usageWriteBuffer.degradedCounts ??= new Map();
-usageWriteBuffer.degraded = usageWriteBuffer.degradedCounts.size > 0;
+usageWriteBuffer.degradedEvents ??= new Map();
+usageWriteBuffer.degraded = usageWriteBuffer.degradedEvents.size > 0;
 
 export function isUsageAccountingDegraded(keyId = null) {
   if (usageWriteBuffer.recoveryBlocked) return true;
   if (usageWriteBuffer.items.length >= USAGE_MAX_BUFFERED) return true;
-  const counts = usageWriteBuffer.degradedCounts;
-  if (!counts || counts.size === 0) return false;
+  const events = usageWriteBuffer.degradedEvents;
+  if (!events || events.size === 0) return false;
   if (keyId == null) return true;
-  return (counts.get(keyId) || 0) > 0 || (counts.get("*") || 0) > 0;
+  for (const key of events.values()) {
+    if (key === keyId || key === "*") return true;
+  }
+  return false;
 }
 
 function markItemDegraded(item) {
-  if (item.degradedKey !== undefined) return;
+  if (item.degradedMarker !== undefined) return;
+  const marker = item.entry?.eventId || item;
+  item.degradedMarker = marker;
+  if (usageWriteBuffer.degradedEvents.has(marker)) {
+    usageWriteBuffer.degraded = true;
+    return;
+  }
   const key = item.entry?.budgetKeyId || item.entry?.limitKeyId || "*";
-  item.degradedKey = key;
-  usageWriteBuffer.degradedCounts.set(key, (usageWriteBuffer.degradedCounts.get(key) || 0) + 1);
+  usageWriteBuffer.degradedEvents.set(marker, key);
   usageWriteBuffer.degraded = true;
 }
 
-export function flagUnrecordedUsage(keyId) {
-  if (keyId) markItemDegraded({ entry: { budgetKeyId: keyId } });
+export function flagUnrecordedUsage(keyId, eventId) {
+  if (!keyId || !eventId) return;
+  if (usageWriteBuffer.degradedEvents.has(eventId)) return;
+  usageWriteBuffer.degradedEvents.set(eventId, keyId);
+  usageWriteBuffer.degraded = true;
+}
+
+function clearDegradedEvent(marker) {
+  if (marker === undefined || marker === null) return;
+  if (!usageWriteBuffer.degradedEvents.delete(marker)) return;
+  usageWriteBuffer.degraded = usageWriteBuffer.degradedEvents.size > 0;
 }
 
 function clearItemDegraded(item) {
-  if (item.degradedKey === undefined) return;
-  const key = item.degradedKey;
-  item.degradedKey = undefined;
-  const next = (usageWriteBuffer.degradedCounts.get(key) || 0) - 1;
-  if (next > 0) usageWriteBuffer.degradedCounts.set(key, next);
-  else usageWriteBuffer.degradedCounts.delete(key);
-  usageWriteBuffer.degraded = usageWriteBuffer.degradedCounts.size > 0;
+  const marker = item.degradedMarker;
+  item.degradedMarker = undefined;
+  if (marker !== undefined) clearDegradedEvent(marker);
 }
 
 export const __usageBuffer__ = {
@@ -369,6 +383,8 @@ function settlePersistedBatch(batch) {
         console.error("Failed to clear persisted usage retry:", error);
       }
     }
+    const eventId = item.entry?.eventId;
+    if (eventId) clearDegradedEvent(eventId);
     clearItemDegraded(item);
     item.resolve?.(true);
   }
@@ -391,44 +407,167 @@ function journalFailedCharge(item) {
 }
 
 export async function recoverUsageRetries() {
-  usageWriteBuffer.recoveryBlocked = true;
-  const db = await getAdapter();
-  const rows = db.all("SELECT eventId, data FROM usageRetry LIMIT ?", [USAGE_MAX_BUFFERED + 1]);
-  if (rows.length > USAGE_MAX_BUFFERED) throw new Error("Usage retry backlog exceeds buffer capacity");
-  const queued = new Set(usageWriteBuffer.items.map(({ entry }) => entry.eventId));
-  for (const row of rows) {
-    if (queued.has(row.eventId)) continue;
-    const { pricingPending, ...entry } = JSON.parse(row.data);
-    if (entry.eventId !== row.eventId || !entry.budgetKeyId) throw new Error("Invalid usage retry record");
-    entry.limitKeyId = entry.budgetKeyId;
-    const item = { entry, pricingPending, journaled: true };
-    markItemDegraded(item);
-    usageWriteBuffer.items.push(item);
+  if (usageWriteBuffer.recoveryPromise) return usageWriteBuffer.recoveryPromise;
+  const run = (async () => {
+    usageWriteBuffer.recoveryBlocked = true;
+    let hasRows = false;
+    let queryError = null;
+    let flushError = null;
+    try {
+      const db = await getAdapter();
+      if (usageWriteBuffer.flushPromise) await usageWriteBuffer.flushPromise.catch(() => {});
+      const queued = new Map();
+      for (const item of usageWriteBuffer.items) {
+        const eventId = item?.entry?.eventId;
+        if (eventId && !queued.has(eventId)) queued.set(eventId, item);
+      }
+      const pageSize = Math.max(1, Math.min(USAGE_BATCH_SIZE, USAGE_MAX_BUFFERED));
+      const snapshot = db.get("SELECT COUNT(*) AS n, MAX(rowid) AS lastId FROM usageRetry");
+      const maxPages = Math.max(1, Math.ceil(snapshot.n / pageSize));
+      let cursor = 0;
+      let pages = 0;
+      while (pages < maxPages) {
+        if (usageWriteBuffer.items.length + pageSize > USAGE_MAX_BUFFERED) {
+          try {
+            await flushUsageQueue();
+          } catch (error) {
+            flushError = error;
+          }
+          queued.clear();
+          for (const item of usageWriteBuffer.items) queued.set(item.entry.eventId, item);
+        }
+        const rows = db.all("SELECT rowid, eventId, data FROM usageRetry WHERE rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?", [cursor, snapshot.lastId, pageSize]);
+        if (!rows.length) break;
+        pages++;
+        hasRows = true;
+        const last = rows[rows.length - 1];
+        if (last.rowid == null) break;
+        cursor = last.rowid;
+        for (const row of rows) {
+          const existing = queued.get(row.eventId);
+          if (existing) {
+            existing.journaled = true;
+            continue;
+          }
+          let keyId = null;
+          const eventId = row.eventId || `usageRetry:${row.rowid}`;
+          try {
+            const parsed = JSON.parse(row.data);
+            if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid usage retry record");
+            keyId = typeof parsed.budgetKeyId === "string" && parsed.budgetKeyId
+              ? parsed.budgetKeyId
+              : typeof parsed.limitKeyId === "string" && parsed.limitKeyId ? parsed.limitKeyId : null;
+            if (
+              typeof parsed.eventId !== "string" ||
+              !parsed.eventId ||
+              parsed.eventId !== row.eventId ||
+              typeof parsed.budgetKeyId !== "string" ||
+              !parsed.budgetKeyId ||
+              parsed.budgetNoted !== undefined ||
+              !parsed.tokens || typeof parsed.tokens !== "object" || Array.isArray(parsed.tokens) ||
+              ["prompt_tokens", "completion_tokens", "input_tokens", "output_tokens"].some((name) =>
+                parsed.tokens[name] != null && (!Number.isFinite(parsed.tokens[name]) || parsed.tokens[name] < 0)) ||
+              (parsed.cost != null && (!Number.isFinite(parsed.cost) || parsed.cost < 0)) ||
+              (parsed.pricingPending !== undefined && typeof parsed.pricingPending !== "boolean") ||
+              typeof parsed.timestamp !== "string" ||
+              !parsed.timestamp ||
+              Number.isNaN(Date.parse(parsed.timestamp))
+            ) throw new Error("Invalid usage retry record");
+            const { pricingPending, ...entry } = parsed;
+            if (usageWriteBuffer.items.length >= USAGE_MAX_BUFFERED) {
+              flagUnrecordedUsage(parsed.budgetKeyId, parsed.eventId);
+              continue;
+            }
+            entry.limitKeyId = entry.budgetKeyId;
+            const item = { entry, pricingPending, journaled: true };
+            markItemDegraded(item);
+            usageWriteBuffer.items.push(item);
+            queued.set(entry.eventId, item);
+          } catch {
+            if (!keyId && typeof row.data === "string") {
+              const match = row.data.match(/"(?:budgetKeyId|limitKeyId)"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+              if (match) {
+                try { keyId = JSON.parse(`"${match[1]}"`); } catch { keyId = match[1]; }
+              }
+            }
+            if (keyId) flagUnrecordedUsage(keyId, eventId);
+            console.error(`Retaining invalid usage retry record at row ${row.rowid}`);
+          }
+        }
+        if (rows.length < pageSize) break;
+      }
+    } catch (error) {
+      queryError = error;
+    } finally {
+      usageWriteBuffer.recoveryBlocked = false;
+    }
+    if (hasRows && usageWriteBuffer.items.length > 0) {
+      try {
+        await flushUsageQueue({ force: true });
+      } catch (error) {
+        flushError = error;
+      }
+    }
+    if (flushError) throw flushError;
+    if (queryError) throw queryError;
+  })();
+  usageWriteBuffer.recoveryPromise = run.finally(() => {
+    usageWriteBuffer.recoveryPromise = null;
+  });
+  return usageWriteBuffer.recoveryPromise;
+}
+
+function isPermanentIdentityError(error) {
+  return error?.code === "USAGE_KEY_MISSING" || /API key (?:not found|identity missing)/i.test(String(error?.message || ""));
+}
+
+function itemIdentityKeyId(item) {
+  const keyId = item?.entry?.budgetKeyId || item?.entry?.limitKeyId || item?.entry?.keyId;
+  return typeof keyId === "string" && keyId ? keyId : null;
+}
+
+function discardUsageItem(item, error) {
+  clearItemDegraded(item);
+  settleBudgetSpend([item.entry]);
+  flagUnrecordedUsage(itemIdentityKeyId(item), item.entry.eventId);
+  item.reject?.(error);
+  console.error(`Abandoned usage event after ${item.attempts || 1} attempts:`, error);
+}
+
+function recordUsageFailure(item, error) {
+  const permanent = isPermanentIdentityError(error);
+  item.attempts = (item.attempts || 0) + 1;
+  journalFailedCharge(item);
+  const canDiscard = (permanent || item.attempts >= USAGE_MAX_ATTEMPTS) && (!item.entry.budgetKeyId || item.journaled);
+  if (canDiscard) {
+    discardUsageItem(item, error);
+    return false;
   }
-  usageWriteBuffer.recoveryBlocked = false;
-  if (rows.length) await flushUsageQueue({ force: true });
+  item.retryAfter = Date.now() + retryDelay(item.attempts);
+  markItemDegraded(item);
+  console.error(`Failed to persist usage event (${item.attempts} attempts):`, error);
+  return true;
 }
 
 function failUsageItem(item, error) {
-  journalFailedCharge(item);
-  item.attempts = (item.attempts || 0) + 1;
-  item.retryAfter = Date.now() + retryDelay(item.attempts);
-  markItemDegraded(item);
-  usageWriteBuffer.items.push(item);
-  console.error(`Failed to persist usage event (${item.attempts} attempts):`, error);
+  if (recordUsageFailure(item, error)) usageWriteBuffer.items.push(item);
 }
 
-async function resolveKeyIdentity(prepared, rawApiKey) {
+export async function resolveKeyIdentity(prepared, rawApiKey) {
   if (prepared.budgetKeyId || prepared.limitKeyId) return;
   if (!rawApiKey) {
     if (prepared.apiKey) throw new Error("API key identity missing for usage accounting");
     return;
   }
-  const { getApiKeyByKey } = await import("./apiKeysRepo.js");
-  const record = await getApiKeyByKey(rawApiKey);
-  if (!record) throw new Error("API key not found for usage accounting");
-  if (!prepared.budgetKeyId) prepared.budgetKeyId = record.id;
-  if (!prepared.limitKeyId) prepared.limitKeyId = record.id;
+  const { getApiKeyIdentityByKey } = await import("./apiKeysRepo.js");
+  const identity = await getApiKeyIdentityByKey(rawApiKey);
+  if (!identity) {
+    const error = new Error("API key not found for usage accounting");
+    error.code = "USAGE_KEY_MISSING";
+    throw error;
+  }
+  if (!prepared.budgetKeyId) prepared.budgetKeyId = identity.id;
+  if (!prepared.limitKeyId) prepared.limitKeyId = identity.id;
 }
 
 async function resolveKeyIdentityByFingerprint(prepared) {
@@ -438,7 +577,11 @@ async function resolveKeyIdentityByFingerprint(prepared) {
   const { getApiKeys } = await import("./apiKeysRepo.js");
   const keys = await getApiKeys();
   const record = keys.find((key) => key.key && fingerprintKey(key.key) === fingerprint);
-  if (!record) throw new Error("API key not found for usage accounting");
+  if (!record) {
+    const error = new Error("API key not found for usage accounting");
+    error.code = "USAGE_KEY_MISSING";
+    throw error;
+  }
   if (!prepared.budgetKeyId) prepared.budgetKeyId = record.id;
   if (!prepared.limitKeyId) prepared.limitKeyId = record.id;
 }
@@ -449,7 +592,11 @@ function resolveKeyIdentitySync(db, prepared) {
   if (!fingerprint) return;
   const rows = db.all(`SELECT id, key FROM apiKeys`);
   const record = rows.find((row) => row.key && fingerprintKey(row.key) === fingerprint);
-  if (!record) throw new Error("API key not found for usage accounting");
+  if (!record) {
+    const error = new Error("API key not found for usage accounting");
+    error.code = "USAGE_KEY_MISSING";
+    throw error;
+  }
   if (!prepared.budgetKeyId) prepared.budgetKeyId = record.id;
   if (!prepared.limitKeyId) prepared.limitKeyId = record.id;
 }
@@ -502,11 +649,8 @@ export async function flushUsageQueue({ drainAll = true, force = false } = {}) {
     try {
       db = await getAdapter();
     } catch (error) {
-      for (const item of usageWriteBuffer.items) {
-        journalFailedCharge(item);
-        item.attempts = (item.attempts || 0) + 1;
-        item.retryAfter = Date.now() + retryDelay(item.attempts);
-        markItemDegraded(item);
+      for (let i = usageWriteBuffer.items.length - 1; i >= 0; i--) {
+        if (!recordUsageFailure(usageWriteBuffer.items[i], error)) usageWriteBuffer.items.splice(i, 1);
       }
       throw error;
     }
@@ -533,8 +677,10 @@ export async function flushUsageQueue({ drainAll = true, force = false } = {}) {
           await resolveQueuedItem(item);
           ready.push(item);
         } catch (error) {
-          anyFailure = true;
-          lastError = error;
+          if (!isPermanentIdentityError(error)) {
+            anyFailure = true;
+            lastError = error;
+          }
           failUsageItem(item, error);
         }
       }
@@ -606,8 +752,8 @@ function drainUsageSync() {
           resolveKeyIdentitySync(db, item.entry);
           item.lookupPending = false;
         } catch (e) {
-          usageWriteBuffer.items.push(item);
           console.error("Failed to resolve usage key on drain:", e);
+          failUsageItem(item, e);
           continue;
         }
       }
@@ -615,8 +761,8 @@ function drainUsageSync() {
         notePreparedSpend(item.entry);
         ready.push(item);
       } catch (e) {
-        usageWriteBuffer.items.push(item);
         console.error("Failed to prepare usage event on drain:", e);
+        failUsageItem(item, e);
       }
     }
     if (!ready.length) continue;
@@ -626,10 +772,9 @@ function drainUsageSync() {
       settlePersistedBatch(ready);
     } catch (e) {
       for (const item of ready) {
-        markItemDegraded(item);
         item.reject?.(e);
+        failUsageItem(item, e);
       }
-      usageWriteBuffer.items.push(...ready);
       console.error("Failed to drain usage stats:", e);
     }
   }
@@ -662,6 +807,7 @@ export async function saveRequestUsage(entry) {
     await resolveKeyIdentity(prepared, entry.apiKey);
     if (!pricingPending) notePreparedSpend(prepared);
   } catch (e) {
+    if (isPermanentIdentityError(e)) throw e;
     lookupPending = true;
     console.error("Failed to note key budget spend:", e);
   }
@@ -684,6 +830,7 @@ export async function saveRequestUsage(entry) {
             try {
               const inserted = writeUsageBatch(getAdapterSync(), [prepared]);
               onUsageBatchPersisted(inserted);
+              settlePersistedBatch([{ entry: prepared }]);
               resolve(true);
               return;
             } catch (error) {
@@ -692,6 +839,7 @@ export async function saveRequestUsage(entry) {
           }
           journalFailedCharge(item);
           settleBudgetSpend([prepared]);
+          flagUnrecordedUsage(itemIdentityKeyId(item), prepared.eventId);
           throw new Error("Usage write queue is full");
         }
       }
