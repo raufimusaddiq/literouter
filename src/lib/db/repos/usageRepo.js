@@ -41,6 +41,7 @@ const USAGE_MAX_BUFFERED = Math.max(USAGE_BATCH_SIZE, Number.parseInt(process.en
 const USAGE_RETRY_BASE_MS = Math.max(10, Number.parseInt(process.env.USAGE_RETRY_BASE_MS || "500", 10) || 500);
 const USAGE_RETRY_MAX_MS = Math.max(USAGE_RETRY_BASE_MS, Number.parseInt(process.env.USAGE_RETRY_MAX_MS || "30000", 10) || 30000);
 const USAGE_MAX_ATTEMPTS = Math.max(5, Number.parseInt(process.env.USAGE_MAX_ATTEMPTS || "6", 10) || 6);
+const USAGE_RECOVERY_BASE_MS = Math.max(1000, USAGE_RETRY_BASE_MS);
 const USAGE_TOMBSTONE_MAX_RAW = Number.parseInt(process.env.USAGE_TOMBSTONE_MAX ?? "", 10);
 const USAGE_TOMBSTONE_MAX = Number.isFinite(USAGE_TOMBSTONE_MAX_RAW) ? Math.max(0, USAGE_TOMBSTONE_MAX_RAW) : 10000;
 const USAGE_TOMBSTONE_RETENTION_RAW = Number.parseInt(process.env.USAGE_TOMBSTONE_RETENTION_MS ?? "", 10);
@@ -59,6 +60,45 @@ usageWriteBuffer.flushing ??= false;
 usageWriteBuffer.flushPromise ??= null;
 usageWriteBuffer.degradedEvents ??= new Map();
 usageWriteBuffer.degraded = usageWriteBuffer.degradedEvents.size > 0;
+usageWriteBuffer.recoveryTimer ??= null;
+usageWriteBuffer.recoveryAttempts ??= 0;
+usageWriteBuffer.recoveryEvents ??= new Set();
+
+function cancelJournalRecovery() {
+  if (usageWriteBuffer.recoveryTimer) {
+    clearTimeout(usageWriteBuffer.recoveryTimer);
+    usageWriteBuffer.recoveryTimer = null;
+  }
+  usageWriteBuffer.recoveryAttempts = 0;
+}
+
+function scheduleJournalRecovery() {
+  if (usageWriteBuffer.recoveryEvents.size === 0 || usageWriteBuffer.recoveryTimer) return;
+  const override = Number(usageWriteBuffer.recoveryDelayMs);
+  const hasOverride = Number.isFinite(override) && override >= 0;
+  const base = hasOverride ? Math.max(1, override) : USAGE_RECOVERY_BASE_MS;
+  const cap = Math.max(USAGE_RETRY_MAX_MS, base);
+  const delay = Math.min(cap, base * (2 ** Math.min(usageWriteBuffer.recoveryAttempts, 10)));
+  usageWriteBuffer.recoveryTimer = setTimeout(() => {
+    usageWriteBuffer.recoveryTimer = null;
+    usageWriteBuffer.recoveryAttempts = Math.min(usageWriteBuffer.recoveryAttempts + 1, 10);
+    runJournalRecovery();
+  }, delay);
+  usageWriteBuffer.recoveryTimer?.unref?.();
+}
+
+async function runJournalRecovery() {
+  if (usageWriteBuffer.recoveryPromise) {
+    scheduleJournalRecovery();
+    return;
+  }
+  try {
+    await recoverUsageRetries({ background: true });
+  } catch (error) {
+    console.error("Failed to reconcile journaled usage retries:", error);
+  }
+  scheduleJournalRecovery();
+}
 
 export function isUsageAccountingDegraded(keyId = null) {
   if (usageWriteBuffer.recoveryBlocked) return true;
@@ -375,6 +415,7 @@ function maybeFlushUsageQueue() {
 }
 
 function settlePersistedBatch(batch) {
+  let journaledSettled = false;
   for (const item of batch) {
     if (item.journaled) {
       try {
@@ -382,11 +423,16 @@ function settlePersistedBatch(batch) {
       } catch (error) {
         console.error("Failed to clear persisted usage retry:", error);
       }
+      if (usageWriteBuffer.recoveryEvents.delete(item.entry.eventId)) journaledSettled = true;
     }
     const eventId = item.entry?.eventId;
     if (eventId) clearDegradedEvent(eventId);
     clearItemDegraded(item);
     item.resolve?.(true);
+  }
+  if (journaledSettled) {
+    if (usageWriteBuffer.recoveryEvents.size === 0) cancelJournalRecovery();
+    else scheduleJournalRecovery();
   }
 }
 
@@ -406,10 +452,10 @@ function journalFailedCharge(item) {
   }
 }
 
-export async function recoverUsageRetries() {
+export async function recoverUsageRetries({ background = false } = {}) {
   if (usageWriteBuffer.recoveryPromise) return usageWriteBuffer.recoveryPromise;
   const run = (async () => {
-    usageWriteBuffer.recoveryBlocked = true;
+    if (!background) usageWriteBuffer.recoveryBlocked = true;
     let hasRows = false;
     let queryError = null;
     let flushError = null;
@@ -422,8 +468,9 @@ export async function recoverUsageRetries() {
         if (eventId && !queued.has(eventId)) queued.set(eventId, item);
       }
       const pageSize = Math.max(1, Math.min(USAGE_BATCH_SIZE, USAGE_MAX_BUFFERED));
-      const snapshot = db.get("SELECT COUNT(*) AS n, MAX(rowid) AS lastId FROM usageRetry");
-      const maxPages = Math.max(1, Math.ceil(snapshot.n / pageSize));
+      const pending = background ? [...usageWriteBuffer.recoveryEvents].filter((id) => !queued.has(id)) : null;
+      const snapshot = background ? { n: pending.length } : db.get("SELECT COUNT(*) AS n, MAX(rowid) AS lastId FROM usageRetry");
+      const maxPages = Math.max(background ? 0 : 1, Math.ceil(snapshot.n / pageSize));
       let cursor = 0;
       let pages = 0;
       while (pages < maxPages) {
@@ -436,13 +483,25 @@ export async function recoverUsageRetries() {
           queued.clear();
           for (const item of usageWriteBuffer.items) queued.set(item.entry.eventId, item);
         }
-        const rows = db.all("SELECT rowid, eventId, data FROM usageRetry WHERE rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?", [cursor, snapshot.lastId, pageSize]);
-        if (!rows.length) break;
+        let rows;
+        if (background) {
+          const ids = pending.slice(pages * pageSize, (pages + 1) * pageSize);
+          if (!ids.length || usageWriteBuffer.items.length >= USAGE_MAX_BUFFERED) break;
+          rows = db.all(`SELECT rowid, eventId, data FROM usageRetry WHERE eventId IN (${ids.map(() => "?").join(",")})`, ids);
+          const found = new Set(rows.map((row) => row.eventId));
+          for (const id of ids) {
+            if (!found.has(id)) usageWriteBuffer.recoveryEvents.delete(id);
+          }
+        } else {
+          rows = db.all("SELECT rowid, eventId, data FROM usageRetry WHERE rowid > ? AND rowid <= ? ORDER BY rowid LIMIT ?", [cursor, snapshot.lastId, pageSize]);
+          if (!rows.length) break;
+          const last = rows[rows.length - 1];
+          if (last.rowid == null) break;
+          cursor = last.rowid;
+        }
         pages++;
+        if (!rows.length) continue;
         hasRows = true;
-        const last = rows[rows.length - 1];
-        if (last.rowid == null) break;
-        cursor = last.rowid;
         for (const row of rows) {
           const existing = queued.get(row.eventId);
           if (existing) {
@@ -476,10 +535,16 @@ export async function recoverUsageRetries() {
             const { pricingPending, ...entry } = parsed;
             if (usageWriteBuffer.items.length >= USAGE_MAX_BUFFERED) {
               flagUnrecordedUsage(parsed.budgetKeyId, parsed.eventId);
+              usageWriteBuffer.recoveryEvents.add(parsed.eventId);
+              scheduleJournalRecovery();
               continue;
             }
+            if (background) {
+              usageWriteBuffer.recoveryEvents.delete(entry.eventId);
+              usageWriteBuffer.recoveryEvents.add(entry.eventId);
+            }
             entry.limitKeyId = entry.budgetKeyId;
-            const item = { entry, pricingPending, journaled: true };
+            const item = { entry, pricingPending, journaled: true, attempts: background ? USAGE_MAX_ATTEMPTS - 1 : 0 };
             markItemDegraded(item);
             usageWriteBuffer.items.push(item);
             queued.set(entry.eventId, item);
@@ -494,16 +559,17 @@ export async function recoverUsageRetries() {
             console.error(`Retaining invalid usage retry record at row ${row.rowid}`);
           }
         }
-        if (rows.length < pageSize) break;
+        if (!background && rows.length < pageSize) break;
       }
+      if (background && usageWriteBuffer.recoveryEvents.size === 0) cancelJournalRecovery();
     } catch (error) {
       queryError = error;
     } finally {
-      usageWriteBuffer.recoveryBlocked = false;
+      if (!background) usageWriteBuffer.recoveryBlocked = false;
     }
     if (hasRows && usageWriteBuffer.items.length > 0) {
       try {
-        await flushUsageQueue({ force: true });
+        await flushUsageQueue({ force: !background });
       } catch (error) {
         flushError = error;
       }
@@ -526,12 +592,20 @@ function itemIdentityKeyId(item) {
   return typeof keyId === "string" && keyId ? keyId : null;
 }
 
+function noteJournaledRecovery(item) {
+  const eventId = item?.entry?.eventId;
+  if (!item?.journaled || !eventId || !itemIdentityKeyId(item)) return;
+  usageWriteBuffer.recoveryEvents.add(eventId);
+  scheduleJournalRecovery();
+}
+
 function discardUsageItem(item, error) {
   clearItemDegraded(item);
   settleBudgetSpend([item.entry]);
   flagUnrecordedUsage(itemIdentityKeyId(item), item.entry.eventId);
+  noteJournaledRecovery(item);
   item.reject?.(error);
-  console.error(`Abandoned usage event after ${item.attempts || 1} attempts:`, error);
+  console.error(`Usage event ${item.journaled ? "deferred to journal" : "rejected"} after ${item.attempts || 1} attempts:`, error);
 }
 
 function recordUsageFailure(item, error) {
@@ -649,7 +723,9 @@ export async function flushUsageQueue({ drainAll = true, force = false } = {}) {
     try {
       db = await getAdapter();
     } catch (error) {
+      const now = Date.now();
       for (let i = usageWriteBuffer.items.length - 1; i >= 0; i--) {
+        if (!force && usageWriteBuffer.items[i].retryAfter > now) continue;
         if (!recordUsageFailure(usageWriteBuffer.items[i], error)) usageWriteBuffer.items.splice(i, 1);
       }
       throw error;
@@ -840,6 +916,7 @@ export async function saveRequestUsage(entry) {
           journalFailedCharge(item);
           settleBudgetSpend([prepared]);
           flagUnrecordedUsage(itemIdentityKeyId(item), prepared.eventId);
+          noteJournaledRecovery(item);
           throw new Error("Usage write queue is full");
         }
       }
