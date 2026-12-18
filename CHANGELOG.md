@@ -1,4 +1,7 @@
 # Unreleased
+- **Diagnostics**: file logs default to metadata. Set `REQUEST_LOG_PAYLOADS=true` only for controlled debugging; bodies and raw chunks may contain sensitive data. File and queue sizes are bounded separately from dashboard details.
+- **Usage**: distinguish simultaneous completions by event ID, persist daily totals with spend and reuse rolling dashboard aggregates. Keys with usage limits or budgets allow one chat at a time; overlapping requests receive 429. A single admitted request can still cross its threshold.
+- **Reliability**: bound login and locale bodies, handle interrupted Responses streams, preserve streaming fields, coordinate provider retries and credential refreshes, and release idle dashboard and sign-in work.
 - **Providers**: Google AI Ultra shows per-model quota and binds a fresh nonce to each sign-in. Antigravity requests a missing Cloud Code project during sign-in and discovery. Kiro translates OpenAI reasoning effort into Claude thinking budgets. Command Code sends CLI version 1.96.1.
 - **Streaming**: Ollama preserves split UTF-8 characters and the final unterminated event.
 - **Dashboard**: Usage groups sort by displayed totals and costs, topology nodes retain their measurements, dual-auth provider cards include OAuth connections, and model tests prefer a key with access to the requested model.

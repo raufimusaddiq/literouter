@@ -74,11 +74,22 @@ export function getModelLockKey(model) {
   return model ? `${MODEL_LOCK_PREFIX}${model}` : MODEL_LOCK_ALL;
 }
 
+export function getModelLockUntil(connection, model) {
+  if (!connection) return null;
+  const now = Date.now();
+  const keys = model ? [getModelLockKey(model), MODEL_LOCK_ALL] : [MODEL_LOCK_ALL];
+  let latest = null;
+  for (const key of keys) {
+    const expiry = connection[key];
+    if (!expiry) continue;
+    const t = new Date(expiry).getTime();
+    if (Number.isFinite(t) && t > now && (!latest || t > latest)) latest = t;
+  }
+  return latest ? new Date(latest).toISOString() : null;
+}
+
 export function isModelLockActive(connection, model) {
-  const key = getModelLockKey(model);
-  const expiry = connection[key] || connection[MODEL_LOCK_ALL];
-  if (!expiry) return false;
-  return new Date(expiry).getTime() > Date.now();
+  return getModelLockUntil(connection, model) !== null;
 }
 
 export function getEarliestModelLockUntil(connection) {

@@ -90,28 +90,44 @@ export function emptyDay() {
   };
 }
 
+function isPlainObject(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+export function isValidUsageDay(day) {
+  if (!isPlainObject(day)) return false;
+  for (const field of ["requests", "promptTokens", "completionTokens", "cachedTokens", "cacheCreationTokens", "cost"]) {
+    if (day[field] !== undefined && (typeof day[field] !== "number" || !Number.isFinite(day[field]))) return false;
+  }
+  for (const field of ["byProvider", "byModel", "byAccount", "byApiKey", "byEndpoint"]) {
+    if (day[field] === undefined) continue;
+    if (!isPlainObject(day[field])) return false;
+    for (const bucket of Object.values(day[field])) {
+      if (!isPlainObject(bucket)) return false;
+    }
+  }
+  return true;
+}
+
 export function formatLogDate(date = new Date()) {
   const pad = (n) => String(n).padStart(2, "0");
   return `${pad(date.getDate())}-${pad(date.getMonth() + 1)}-${date.getFullYear()} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
-export async function calculateCost(provider, model, tokens) {
+export async function calculateCost(provider, model, tokens, requirePricing = false) {
   if (!tokens || !provider || !model) return 0;
-  try {
-    const { getPricingForModel } = await import("./pricingRepo.js");
-    const pricing = await getPricingForModel(provider, model);
-    if (!pricing) {
-      const { noteUntrackedModel } = await import("open-sse/providers/trackingGaps.js");
-      noteUntrackedModel(provider, model, "cost");
-      return 0;
-    }
-
-    const { calculateCostFromTokens } = await import("open-sse/providers/pricing.js");
-    return calculateCostFromTokens(tokens, pricing);
-  } catch (e) {
-    console.error("Error calculating cost:", e);
+  const { getPricingForModel } = await import("./pricingRepo.js");
+  const pricing = await getPricingForModel(provider, model);
+  if (!pricing) {
+    if (requirePricing) throw new Error("Missing pricing for cost-metered usage");
+    const { noteUntrackedModel } = await import("open-sse/providers/trackingGaps.js");
+    noteUntrackedModel(provider, model, "cost");
     return 0;
   }
+  const { calculateCostFromTokens } = await import("open-sse/providers/pricing.js");
+  const cost = calculateCostFromTokens(tokens, pricing);
+  if (typeof cost !== "number" || !Number.isFinite(cost)) throw new Error("Invalid calculated usage cost");
+  return cost;
 }
 
 export function inputCacheShare(cachedTokens, inputTokens) {

@@ -1,63 +1,169 @@
 import { GatewayTimeoutError, readWithIdleTimeout } from "../utils/requestTimeouts.js";
 import { NON_STREAM_TOTAL_TIMEOUT_MS, RESPONSES_JSON_IDLE_TIMEOUT_MS } from "../config/runtimeConfig.js";
 
-function processSSEMessage(msg, state) {
-  if (!msg.trim()) return;
+const EMPTY_RESPONSE = { input_tokens: 0, output_tokens: 0, total_tokens: 0 };
+const DEFAULT_MAX_BYTES = 32 * 1024 * 1024;
+const DEFAULT_MAX_EVENT_BYTES = 1024 * 1024;
+const DEFAULT_MAX_EVENTS = 100000;
+const DEFAULT_MAX_ITEMS = 10000;
 
-  const eventMatch = msg.match(/^event:\s*(.+)$/m);
-  const dataMatch = msg.match(/^data:\s*(.+)$/m);
-  if (!eventMatch || !dataMatch) return;
-
-  const eventType = eventMatch[1].trim();
-  const dataStr = dataMatch[1].trim();
-  if (dataStr === "[DONE]") return;
-
-  let parsed;
-  try { parsed = JSON.parse(dataStr); }
-  catch { return; }
-
-  if (eventType === "response.created") {
-    state.responseId = parsed.response?.id || state.responseId;
-    state.created = parsed.response?.created_at || state.created;
-  } else if (eventType === "response.output_item.done") {
-    state.items.set(parsed.output_index ?? 0, parsed.item);
-  } else if (eventType === "response.completed" || eventType === "response.done") {
-    state.status = "completed";
-    if (parsed.response?.usage) {
-      state.usage.input_tokens = parsed.response.usage.input_tokens || 0;
-      state.usage.output_tokens = parsed.response.usage.output_tokens || 0;
-      state.usage.total_tokens = parsed.response.usage.total_tokens || 0;
-      for (const key of ["input_tokens_details", "output_tokens_details"]) {
-        const details = parsed.response.usage[key];
-        if (details && typeof details === "object" && !Array.isArray(details)) state.usage[key] = { ...details };
-      }
-    }
-  } else if (eventType === "response.failed") {
-    state.status = "failed";
-    state.error = parsed.response?.error || parsed.error || state.error;
-  } else if (eventType === "error") {
-    state.status = "failed";
-    state.error = parsed.error || parsed || state.error;
+function applyUsage(state, usage) {
+  if (!usage || typeof usage !== "object" || Array.isArray(usage)) return;
+  state.usage.input_tokens = usage.input_tokens || 0;
+  state.usage.output_tokens = usage.output_tokens || 0;
+  state.usage.total_tokens = usage.total_tokens || 0;
+  for (const key of ["input_tokens_details", "output_tokens_details"]) {
+    const details = usage[key];
+    if (details && typeof details === "object" && !Array.isArray(details)) state.usage[key] = { ...details };
   }
 }
 
-const EMPTY_RESPONSE = { input_tokens: 0, output_tokens: 0, total_tokens: 0 };
+const VALID_STATUSES = new Set(["completed", "incomplete", "failed", "cancelled", "in_progress"]);
+const utf8 = new TextEncoder();
+const utf8Bytes = (text) => utf8.encode(text).byteLength;
 
-export async function convertResponsesStreamToJson(stream, { signal, idleMs, totalMs } = {}) {
+function validateItem(item) {
+  if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("Invalid Responses output item");
+  return item;
+}
+
+function applyTerminal(state, eventType, parsed, limits) {
+  const response = parsed.response;
+  const explicit = response?.status;
+  let status;
+  if (explicit !== undefined && explicit !== null) {
+    if (typeof explicit !== "string" || !VALID_STATUSES.has(explicit)) throw new Error("Invalid Responses status");
+    if (eventType === "response.incomplete" && explicit !== "incomplete") throw new Error("Contradictory Responses status");
+    if (eventType === "response.failed" && explicit !== "failed") throw new Error("Contradictory Responses status");
+    if (eventType === "error" && explicit !== "failed") throw new Error("Contradictory Responses status");
+    status = explicit;
+  } else if (eventType === "response.incomplete") status = "incomplete";
+  else if (eventType === "response.failed" || eventType === "error") status = "failed";
+  else status = "completed";
+  if (state.terminal && state.status !== status) throw new Error("Contradictory Responses terminal status");
+  state.terminal = true;
+  state.status = status;
+  if (status === "failed" || eventType === "response.failed" || eventType === "error") {
+    state.error = response?.error || parsed.error || (eventType === "error" ? parsed : state.error);
+  }
+  applyUsage(state, response?.usage);
+  if (Array.isArray(response?.output)) {
+    if (response.output.length > limits.maxItems) throw new Error("Responses output item limit exceeded");
+    state.terminalOutput = response.output.map(validateItem);
+  }
+}
+
+function processSSEEvent(eventType, dataStr, state, limits) {
+  if (!dataStr || dataStr === "[DONE]") return;
+  let parsed;
+  try { parsed = JSON.parse(dataStr); }
+  catch { throw new Error("Invalid Responses event JSON"); }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid Responses event JSON");
+  const type = eventType || (typeof parsed.type === "string" ? parsed.type : null);
+  if (!type) return;
+
+  if (type === "response.created") {
+    state.responseId = parsed.response?.id || state.responseId;
+    state.created = parsed.response?.created_at || state.created;
+  } else if (type === "response.output_item.done") {
+    const index = parsed.output_index ?? 0;
+    if (!Number.isInteger(index) || index < 0 || index > limits.maxItems) {
+      throw new Error("Invalid Responses output_index");
+    }
+    if (!state.items.has(index) && state.items.size >= limits.maxItems) {
+      throw new Error("Responses output item limit exceeded");
+    }
+    state.items.set(index, validateItem(parsed.item));
+  } else if (
+    type === "response.completed" ||
+    type === "response.done" ||
+    type === "response.incomplete" ||
+    type === "response.failed" ||
+    type === "error"
+  ) {
+    applyTerminal(state, type, parsed, limits);
+  }
+}
+
+export async function convertResponsesStreamToJson(stream, { signal, idleMs, totalMs, maxBytes = DEFAULT_MAX_BYTES, maxEventBytes = DEFAULT_MAX_EVENT_BYTES, maxEvents = DEFAULT_MAX_EVENTS, maxItems = DEFAULT_MAX_ITEMS } = {}) {
   if (!stream || typeof stream.getReader !== "function") {
     return { id: `resp_${Date.now()}`, object: "response", created_at: Math.floor(Date.now() / 1000), status: "failed", output: [], usage: { ...EMPTY_RESPONSE } };
   }
 
   const reader = stream.getReader();
   const decoder = new TextDecoder();
-  let buffer = "";
+  const limits = { maxBytes, maxEventBytes, maxEvents, maxItems };
 
   const state = {
     responseId: "",
     created: Math.floor(Date.now() / 1000),
     status: "in_progress",
+    terminal: false,
+    terminalOutput: null,
     usage: { ...EMPTY_RESPONSE },
     items: new Map()
+  };
+
+  let lineBuffer = "";
+  let scanFrom = 0;
+  let eventType = null;
+  let dataLines = [];
+  let eventBytes = 0;
+  let eventCount = 0;
+  let totalBytes = 0;
+
+  const dispatch = () => {
+    if (eventType !== null || dataLines.length > 0) {
+      eventCount += 1;
+      if (eventCount > limits.maxEvents) throw new Error("Responses event limit exceeded");
+      processSSEEvent(eventType, dataLines.join("\n").trim(), state, limits);
+    }
+    eventType = null;
+    dataLines = [];
+    eventBytes = 0;
+  };
+
+  const handleLine = (line) => {
+    const lineBytes = utf8Bytes(line);
+    if (lineBytes > limits.maxEventBytes) throw new Error("Responses event line limit exceeded");
+    eventBytes += lineBytes + 1;
+    if (eventBytes > limits.maxEventBytes) throw new Error("Responses event limit exceeded");
+    if (line === "") { dispatch(); return; }
+    if (line.startsWith(":")) return;
+    const colon = line.indexOf(":");
+    const field = colon === -1 ? line : line.slice(0, colon);
+    let value = colon === -1 ? "" : line.slice(colon + 1);
+    if (value.startsWith(" ")) value = value.slice(1);
+    if (field === "event") eventType = value.trim();
+    else if (field === "data") dataLines.push(value);
+  };
+
+  const feed = (text, final = false) => {
+    lineBuffer += text;
+    while (true) {
+      let index = -1;
+      for (let i = scanFrom; i < lineBuffer.length; i++) {
+        const code = lineBuffer.charCodeAt(i);
+        if (code === 10 || code === 13) { index = i; break; }
+      }
+      if (index === -1) { scanFrom = lineBuffer.length; break; }
+      const code = lineBuffer.charCodeAt(index);
+      if (code === 13 && index === lineBuffer.length - 1 && !final) { scanFrom = index; break; }
+      const line = lineBuffer.slice(0, index);
+      const consume = code === 13 && lineBuffer.charCodeAt(index + 1) === 10 ? 2 : 1;
+      lineBuffer = lineBuffer.slice(index + consume);
+      scanFrom = 0;
+      handleLine(line);
+    }
+    if (utf8Bytes(lineBuffer) > limits.maxEventBytes) throw new Error("Responses event line limit exceeded");
+    if (final) {
+      if (lineBuffer.length > 0) {
+        const line = lineBuffer;
+        lineBuffer = "";
+        handleLine(line);
+      }
+      dispatch();
+    }
   };
 
   const deadline = Date.now() + (totalMs ?? NON_STREAM_TOTAL_TIMEOUT_MS);
@@ -70,22 +176,17 @@ export async function convertResponsesStreamToJson(stream, { signal, idleMs, tot
         timeoutMs: Math.min(idleMs ?? RESPONSES_JSON_IDLE_TIMEOUT_MS, remaining),
         message: "upstream Responses stream stalled while preparing JSON",
       });
-      if (done) break;
-
-      const text = decoder.decode(value, { stream: true });
-      const straddles = text.charCodeAt(0) === 10 && buffer.charCodeAt(buffer.length - 1) === 10;
-      buffer += text;
-      if (!straddles && !text.includes("\n\n")) continue;
-      const messages = buffer.split("\n\n");
-      buffer = messages.pop() || "";
-
-      for (const msg of messages) {
-        processSSEMessage(msg, state);
+      if (done) {
+        feed(decoder.decode(), true);
+        break;
       }
+      totalBytes += value?.byteLength ?? 0;
+      if (totalBytes > limits.maxBytes) throw new Error("Responses stream byte limit exceeded");
+      feed(decoder.decode(value, { stream: true }));
     }
-
-    if (buffer.trim()) {
-      processSSEMessage(buffer, state);
+    if (!state.terminal) {
+      state.status = "failed";
+      if (!state.error) state.error = { message: "Upstream Responses stream ended without a terminal event", type: "upstream_error" };
     }
   } catch (error) {
     reader.cancel(error).catch(() => {});
@@ -94,17 +195,24 @@ export async function convertResponsesStreamToJson(stream, { signal, idleMs, tot
     try { reader.releaseLock(); } catch {}
   }
 
-  const output = [];
-  const maxIndex = state.items.size > 0 ? Math.max(...state.items.keys()) : -1;
-  for (let i = 0; i <= maxIndex; i++) {
-    output.push(state.items.get(i) || { type: "message", content: [], role: "assistant" });
+  if (Array.isArray(state.terminalOutput)) {
+    for (const [index, item] of state.terminalOutput.entries()) {
+      if (!state.items.has(index)) {
+        if (state.items.size >= limits.maxItems) throw new Error("Responses output item limit exceeded");
+        state.items.set(index, item);
+      }
+    }
   }
+
+  const output = [...state.items.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([, item]) => item ?? { type: "message", content: [], role: "assistant" });
 
   const result = {
     id: state.responseId || `resp_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     object: "response",
     created_at: state.created,
-    status: state.status || "completed",
+    status: state.status,
     output,
     usage: state.usage
   };

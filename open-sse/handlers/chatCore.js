@@ -5,7 +5,8 @@ import { extractThinking, stripThinkingSuffix } from "../translator/concerns/thi
 import { FORMATS } from "../translator/formats.js";
 import { normalizeClaudePassthrough, anchorClaudeCache } from "../translator/formats/claude.js";
 import { createStreamController } from "../utils/streamHandler.js";
-import { refreshWithRetry } from "../services/tokenRefresh.js";
+import { refreshWithRetry, isUnrecoverableRefreshError } from "../services/tokenRefresh.js";
+import { withCredentialRefreshLock, mergeRefreshedCredentials, markRefreshPersisted } from "../services/oauthCredentialManager.js";
 import { createRequestLogger } from "../utils/requestLogger.js";
 import { getModelTargetFormat, getModelSupportedFormats, getModelForceStream, getModelStrip, getModelUpstreamId, getModelType, getModelSamplingQuirk, PROVIDER_ID_TO_ALIAS } from "../config/providerModels.js";
 import { PROVIDERS } from "../config/providers.js";
@@ -14,8 +15,9 @@ import { createErrorResult, parseUpstreamError, formatProviderError } from "../u
 import { RequestParamError } from "../translator/concerns/requestParams.js";
 import { HTTP_STATUS, isTokenSaverEnabled } from "../config/runtimeConfig.js";
 import { handleBypassRequest } from "../utils/bypassHandler.js";
-import { isAbortError, isGatewayTimeout, throwIfAborted } from "../utils/requestTimeouts.js";
+import { isAbortError, isGatewayTimeout, readBodyBounded, throwIfAborted } from "../utils/requestTimeouts.js";
 import { trackPendingRequest, saveRequestDetail } from "@/lib/usageDb.js";
+import { getProviderConnectionById } from "@/lib/localDb";
 import { getExecutor } from "../executors/index.js";
 import { discardResponse } from "../executors/base.js";
 import { takeRenamedToolNames } from "../utils/opencodeFingerprint.js";
@@ -51,6 +53,16 @@ export function stripContinuityFields(body) {
   return body;
 }
 
+function redactUrl(value) {
+  if (!value) return "";
+  try {
+    const url = new URL(value);
+    return `${url.protocol}//${url.host}${url.pathname}`;
+  } catch {
+    return String(value).split(/[?#]/)[0].replace(/\/\/[^/@]*@/, "//");
+  }
+}
+
 export async function handleChatCore(opts) {
   const state = { release: null };
   try {
@@ -66,10 +78,12 @@ export async function handleChatCore(opts) {
       return createErrorResult(HTTP_STATUS.GATEWAY_TIMEOUT, `Upstream timeout: ${error.message}`);
     }
     throw error;
+  } finally {
+    if (!state.streamOwnsLogger) void state.logger?.close?.();
   }
 }
 
-async function handleChatCoreInner({ body, modelInfo, credentials, log, onCredentialsRefreshed, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, reaAllowEnabled, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, allowPreContentFailover = false }, state) {
+async function handleChatCoreInner({ body, modelInfo, credentials, log, onCredentialsRefreshed, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, accountingAttempt = null, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, reaAllowEnabled, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, allowPreContentFailover = false }, state) {
   const { provider, model } = modelInfo;
   const clientSignal = clientRawRequest?.signal || null;
   const requestStartTime = Date.now();
@@ -142,6 +156,7 @@ async function handleChatCoreInner({ body, modelInfo, credentials, log, onCreden
   }
 
   const reqLogger = await createRequestLogger(sourceFormat, targetFormat, model);
+  state.logger = reqLogger;
   if (clientRawRequest) reqLogger.logClientRawRequest(clientRawRequest.endpoint, clientRawRequest.body, clientRawRequest.headers);
   reqLogger.logRawRequest(body);
   log?.debug?.("FORMAT", `${sourceFormat} → ${targetFormat} | stream=${stream}`);
@@ -300,7 +315,14 @@ async function handleChatCoreInner({ body, modelInfo, credentials, log, onCreden
   };
   state.release = releasePending;
   const disposers = [];
-  const trackResult = (r) => { if (typeof r?.dispose === "function") disposers.push(r.dispose); return r; };
+  let retryBudget = null;
+  let retryDeadline = null;
+  const trackResult = (r) => {
+    if (r?.budget) retryBudget = r.budget;
+    if (r?.deadline != null) retryDeadline = r.deadline;
+    if (typeof r?.dispose === "function") disposers.push(r.dispose);
+    return r;
+  };
   const disposeUpstreamSignals = () => { for (const d of disposers.splice(0)) { try { d(); } catch {} } };
 
   const msgCount = translatedBody.messages?.length || translatedBody.input?.length || translatedBody.contents?.length || translatedBody.request?.contents?.length || 0;
@@ -380,6 +402,8 @@ async function handleChatCoreInner({ body, modelInfo, credentials, log, onCreden
       signal: upstreamSignal,
       log,
       proxyOptions,
+      budget: retryBudget,
+      deadline: retryDeadline,
     }));
     providerResponse = result.response;
     providerUrl = result.url;
@@ -426,20 +450,66 @@ async function handleChatCoreInner({ body, modelInfo, credentials, log, onCreden
 
   if (!executor.noAuth && (providerResponse.status === HTTP_STATUS.UNAUTHORIZED || providerResponse.status === HTTP_STATUS.FORBIDDEN)) {
     try {
-      const newCredentials = await refreshWithRetry(async () => {
-        const result = await executor.refreshCredentials(credentials, log, proxyOptions);
-        if (result?.refreshToken && result.refreshToken !== credentials.refreshToken) {
-          if (result.accessToken) credentials.accessToken = result.accessToken;
-          credentials.refreshToken = result.refreshToken;
+      const newCredentials = await withCredentialRefreshLock(executor.provider || provider, credentials, async () => {
+        const connectionKey = connectionId || credentials.connectionId;
+        let refreshInput = credentials;
+        if (connectionKey) {
+          const latest = await getProviderConnectionById(connectionKey);
+          if (!latest) {
+            log?.warn?.("TOKEN", `${provider.toUpperCase()} | connection not found`);
+            return null;
+          }
+          refreshInput = {
+            ...credentials,
+            accessToken: latest.accessToken,
+            refreshToken: latest.refreshToken,
+            idToken: latest.idToken,
+            apiKey: latest.apiKey,
+            expiresAt: latest.expiresAt || latest.tokenExpiresAt,
+            lastRefreshAt: latest.lastRefreshAt,
+            providerSpecificData: { ...(credentials.providerSpecificData || {}), ...(latest.providerSpecificData || {}) },
+            copilotToken: latest.providerSpecificData?.copilotToken ?? latest.copilotToken,
+            copilotTokenExpiresAt: latest.providerSpecificData?.copilotTokenExpiresAt ?? latest.copilotTokenExpiresAt,
+          };
+          const latestGeneration = [latest.accessToken, latest.refreshToken, latest.idToken, latest.apiKey, latest.providerSpecificData?.copilotToken ?? latest.copilotToken];
+          const currentGeneration = [credentials.accessToken, credentials.refreshToken, credentials.idToken, credentials.apiKey, credentials.copilotToken ?? credentials.providerSpecificData?.copilotToken];
+          const rotatedInDb = latestGeneration.some((value, index) => (value ?? null) !== (currentGeneration[index] ?? null));
+          if (rotatedInDb) return markRefreshPersisted(refreshInput);
         }
-        return result;
-      }, 3, log);
+        const refreshExpected = {
+          accessToken: refreshInput.accessToken,
+          refreshToken: refreshInput.refreshToken,
+          idToken: refreshInput.idToken,
+          apiKey: refreshInput.apiKey,
+          copilotToken: refreshInput.copilotToken ?? refreshInput.providerSpecificData?.copilotToken,
+          providerSpecificData: refreshInput.providerSpecificData ? { ...refreshInput.providerSpecificData } : undefined,
+        };
+        const result = await refreshWithRetry(async () => {
+          const refreshed = await executor.refreshCredentials(refreshInput, log, proxyOptions);
+          if (refreshed?.refreshToken && refreshed.refreshToken !== refreshInput.refreshToken) {
+            if (refreshed.accessToken) refreshInput.accessToken = refreshed.accessToken;
+            refreshInput.refreshToken = refreshed.refreshToken;
+          }
+          return refreshed;
+        }, 3, log);
+        if (!result || isUnrecoverableRefreshError(result) || result.error) return result;
+        const merged = mergeRefreshedCredentials(provider, refreshInput, result) || result;
+        if (onCredentialsRefreshed) {
+          try {
+            const persisted = await onCredentialsRefreshed(merged, refreshExpected);
+            if (persisted === true) markRefreshPersisted(merged);
+            else if (persisted && typeof persisted === "object") return markRefreshPersisted(persisted);
+            else if (persisted === false) return null;
+          } catch (e) {
+            log?.warn?.("TOKEN", `onCredentialsRefreshed failed: ${e.message}`);
+            return null;
+          }
+        }
+        return merged;
+      }, { signal: clientSignal, cache: !onCredentialsRefreshed });
       if (newCredentials?.accessToken || newCredentials?.copilotToken) {
         if (log?.line) log.line(reqTag, "🔑", `TOKEN REFRESHED · ${provider}/${model}`);
         Object.assign(credentials, newCredentials);
-        if (onCredentialsRefreshed) {
-          try { await onCredentialsRefreshed(newCredentials); } catch (e) { log?.warn?.("TOKEN", `onCredentialsRefreshed failed: ${e.message}`); }
-        }
         try {
           const retryResult = trackResult(await executor.execute({
             model,
@@ -451,6 +521,8 @@ async function handleChatCoreInner({ body, modelInfo, credentials, log, onCreden
             signal: upstreamSignal,
             log,
             proxyOptions,
+            budget: retryBudget,
+            deadline: retryDeadline,
           }));
           discardResponse(providerResponse);
           providerResponse = retryResult.response;
@@ -473,7 +545,8 @@ async function handleChatCoreInner({ body, modelInfo, credentials, log, onCreden
 
   if (!providerResponse.ok && providerResponse.status === HTTP_STATUS.BAD_REQUEST && targetFormat === FORMATS.CLAUDE) {
     try {
-      const adapted = adaptClaudeRequestAfterRejection(translatedBody, await providerResponse.clone().text());
+      const rejection = await readBodyBounded(providerResponse.clone(), { signal: upstreamSignal, maxBytes: 65536, totalMs: 10000 });
+      const adapted = adaptClaudeRequestAfterRejection(translatedBody, rejection);
       if (adapted) {
         const retryResult = trackResult(await executor.execute({
           model,
@@ -485,6 +558,8 @@ async function handleChatCoreInner({ body, modelInfo, credentials, log, onCreden
           signal: upstreamSignal,
           log,
           proxyOptions,
+          budget: retryBudget,
+          deadline: retryDeadline,
         }));
         if (retryResult.response.ok) {
           discardResponse(providerResponse);
@@ -524,14 +599,14 @@ async function handleChatCoreInner({ body, modelInfo, credentials, log, onCreden
 
     const errMsg = formatProviderError(new Error(message), provider, model, statusCode);
     if (log?.errorLine) {
-      const urlStr = providerUrl ? `\n    URL: ${providerUrl}` : "";
+      const urlStr = providerUrl ? `\n    URL: ${redactUrl(providerUrl)}` : "";
       log.errorLine(reqTag, "✗", `ERROR ${statusCode} · ${provider}/${model} · ${Date.now() - requestStartTime}ms${urlStr}\n    ${errMsg}`);
     }
     reqLogger.logError(new Error(message), finalBody || translatedBody);
     return createErrorResult(statusCode, errMsg, resetsAtMs, upstreamResponseHeaders(providerResponse.headers));
   }
 
-  const sharedCtx = { provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, pxpipe: pxpipeSummary, reqTag, log };
+  const sharedCtx = { provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, accountingAttempt, clientRawRequest, onRequestSuccess, pxpipe: pxpipeSummary, reqTag, log };
   const trackDone = () => releasePending();
 
   if (!clientRequestedStreaming && (providerRequiresStreaming || providerResponseFormat === FORMATS.OPENAI_RESPONSES)) {
@@ -549,7 +624,9 @@ async function handleChatCoreInner({ body, modelInfo, credentials, log, onCreden
 
   pendingOpen = false;
   const { onStreamComplete, onStreamAbort, streamDetailId } = buildOnStreamComplete({ ...sharedCtx });
-  return handleStreamingResponse({ ...sharedCtx, providerResponse, sourceFormat, targetFormat: providerResponseFormat, userAgent, reqLogger, toolNameMap, customToolNames, streamController, onStreamComplete, onStreamAbort, streamDetailId, credentials, allowPreContentFailover, clientSignal, disposeUpstreamSignals });
+  const result = await handleStreamingResponse({ ...sharedCtx, providerResponse, sourceFormat, targetFormat: providerResponseFormat, userAgent, reqLogger, toolNameMap, customToolNames, streamController, onStreamComplete, onStreamAbort, streamDetailId, credentials, allowPreContentFailover, clientSignal, disposeUpstreamSignals });
+  state.streamOwnsLogger = result.success;
+  return result;
 }
 
 export function isTokenExpiringSoon(expiresAt, bufferMs = 5 * 60 * 1000) {

@@ -1,11 +1,12 @@
 
 import { proxyAwareFetch } from "../../utils/proxyFetch.js";
 import { getMimoAccountUsage } from "../../shared/mimoAccount.js";
+import { rethrowIfAborted } from "./shared.js";
 
 const USAGE_URL = "https://aistudio.xiaomimimo.com/open-apis/v1/user/usage";
 
-export async function getXiaomiMimoUsage(accessToken = null, providerSpecificData = null, proxyOptions = null) {
-  const account = await getMimoAccountUsage(providerSpecificData, proxyOptions);
+export async function getXiaomiMimoUsage(accessToken = null, providerSpecificData = null, proxyOptions = null, signal = null) {
+  const account = await getMimoAccountUsage(providerSpecificData, proxyOptions, signal);
   if (typeof account.percent === "number" && Number.isFinite(account.percent)) {
     const remaining = Math.max(0, Math.min(100, Math.round(account.percent)));
     const used = 100 - remaining;
@@ -39,7 +40,7 @@ export async function getXiaomiMimoUsage(accessToken = null, providerSpecificDat
           "X-Mimo-Source": "mimocode-cli",
           Accept: "application/json",
         },
-        signal: AbortSignal.timeout(10000),
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000),
       },
       proxyOptions,
     );
@@ -98,6 +99,7 @@ export async function getXiaomiMimoUsage(accessToken = null, providerSpecificDat
       },
     };
   } catch (error) {
+    rethrowIfAborted(signal, error);
     return { message: `Xiaomi MiMo Desktop usage error: ${error.message}` };
   }
 }

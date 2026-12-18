@@ -1,8 +1,8 @@
 
 import { proxyAwareFetch } from "../../utils/proxyFetch.js";
-import { toFiniteNumber } from "./shared.js";
+import { toFiniteNumber, withAbortSignal, rethrowIfAborted } from "./shared.js";
 
-export async function getKenariUsage(apiKey = null, proxyOptions = null) {
+export async function getKenariUsage(apiKey = null, proxyOptions = null, signal = null) {
   if (!apiKey || typeof apiKey !== "string" || !apiKey.trim()) {
     return { message: "Kenari API key not available. Add a key to view usage." };
   }
@@ -10,12 +10,12 @@ export async function getKenariUsage(apiKey = null, proxyOptions = null) {
   try {
     const response = await proxyAwareFetch(
       "https://kenari.id/v1/account/quota",
-      {
+      withAbortSignal({
         headers: {
           Authorization: `Bearer ${apiKey.trim()}`,
           Accept: "application/json",
         },
-      },
+      }, signal),
       proxyOptions,
     );
 
@@ -47,6 +47,7 @@ export async function getKenariUsage(apiKey = null, proxyOptions = null) {
       quotas,
     };
   } catch (error) {
+    rethrowIfAborted(signal, error);
     return { message: `Kenari error: ${error.message}` };
   }
 }

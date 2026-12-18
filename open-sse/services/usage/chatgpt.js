@@ -1,7 +1,7 @@
 import { CHATGPT_USAGE_LINK_OAUTH } from "../../config/chatgptUsageLink.js";
 import { proxyAwareFetch } from "../../utils/proxyFetch.js";
 import { dedupRefresh } from "../tokenRefresh/dedup.js";
-import { parseResetTime, toFiniteNumber } from "./shared.js";
+import { parseResetTime, toFiniteNumber, withAbortSignal, rethrowIfAborted } from "./shared.js";
 
 const USAGE_SETTINGS_URL = "https://chatgpt.com/settings/usage";
 const USAGE_LINK_FAILED_SUFFIX = "Usage link expired or rejected; relink.";
@@ -199,7 +199,7 @@ async function refreshUsageLink(connection, usageLink, deps) {
   return dedupRefresh("chatgpt-usage", usageLink.refreshToken, async () => {
     let response;
     try {
-      response = await deps.fetch(USAGE_LINK_CONFIG.tokenUrl, {
+      response = await deps.fetch(USAGE_LINK_CONFIG.tokenUrl, withAbortSignal({
         method: "POST",
         headers: {
           "Content-Type": "application/x-www-form-urlencoded",
@@ -211,8 +211,9 @@ async function refreshUsageLink(connection, usageLink, deps) {
           refresh_token: usageLink.refreshToken,
           scope: USAGE_LINK_CONFIG.scope,
         }),
-      });
-    } catch {
+      }, deps.signal));
+    } catch (error) {
+      rethrowIfAborted(deps.signal, error);
       return null;
     }
 
@@ -260,18 +261,23 @@ function linkHeaders(usageLink, extra = {}) {
 }
 
 function fetchWhamUsage(usageLink, proxyOptions, deps) {
-  return deps.request(USAGE_LINK_CONFIG.usageUrl, { method: "GET", headers: linkHeaders(usageLink) }, proxyOptions);
+  return deps.request(USAGE_LINK_CONFIG.usageUrl, withAbortSignal({ method: "GET", headers: linkHeaders(usageLink) }, deps.signal), proxyOptions);
 }
 
 async function markExpired(connection, usageLink, deps) {
   await deps.persist(linkOwnerId(connection), expiredLink(usageLink), usageLink.refreshToken);
 }
 
-function usageLinkDeps(overrides = {}) {
+function resultSignal(overrides = {}, connection = {}) {
+  return overrides.signal || connection.signal || null;
+}
+
+function usageLinkDeps(overrides = {}, signal = null) {
   return {
     fetch: overrides.fetch || fetch,
     request: overrides.fetch ? (url, init) => overrides.fetch(url, init) : proxyAwareFetch,
     persist: overrides.persist || persistUsageLink,
+    signal,
   };
 }
 
@@ -295,7 +301,7 @@ export async function withUsageLink(connection = {}, overrides = {}, run, { repl
   if (!usageLink) return { error: "missing" };
   if (usageLink.status === "expired" || !usageLink.accessToken) return { error: "expired" };
 
-  const deps = usageLinkDeps(overrides);
+  const deps = usageLinkDeps(overrides, resultSignal(overrides, connection));
 
   try {
     const prepared = await prepareUsageLink(connection, usageLink, deps);
@@ -314,7 +320,8 @@ export async function withUsageLink(connection = {}, overrides = {}, run, { repl
       response = await run(active, deps);
     }
     return { usageLink: active, response };
-  } catch {
+  } catch (error) {
+    rethrowIfAborted(deps.signal, error);
     return { error: "unavailable", status: 503 };
   }
 }
@@ -346,7 +353,7 @@ export async function listChatgptResetCredits(connection = {}, overrides = {}) {
   const result = await withUsageLink(connection, overrides, (usageLink, deps) =>
     deps.request(
       USAGE_LINK_CONFIG.resetCreditsUrl,
-      { method: "GET", headers: linkHeaders(usageLink, RESET_CREDIT_HEADERS) },
+      withAbortSignal({ method: "GET", headers: linkHeaders(usageLink, RESET_CREDIT_HEADERS) }, resultSignal(overrides, connection)),
       connection.proxyOptions,
     ));
   if (result.error) return result;
@@ -368,11 +375,11 @@ export async function consumeChatgptResetCredit(connection = {}, redeemRequestId
   const result = await withUsageLink(connection, overrides, (usageLink, deps) =>
     deps.request(
       USAGE_LINK_CONFIG.resetCreditsConsumeUrl,
-      {
+      withAbortSignal({
         method: "POST",
         headers: linkHeaders(usageLink, { ...RESET_CREDIT_HEADERS, "Content-Type": "application/json" }),
         body: JSON.stringify({ redeem_request_id: redeemRequestId }),
-      },
+      }, resultSignal(overrides, connection)),
       connection.proxyOptions,
     ), { replayAfterRefresh: false });
   if (result.error) return result;

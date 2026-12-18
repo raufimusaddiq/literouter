@@ -1,7 +1,7 @@
 
 import { proxyAwareFetch } from "../../utils/proxyFetch.js";
 import { resolveDefaultProfileArn } from "../../config/kiroConstants.js";
-import { U, parseResetTime } from "./shared.js";
+import { U, parseResetTime, withAbortSignal, rethrowIfAborted } from "./shared.js";
 import { buildKiroIdentityHeaders } from "../../shared/kiroIdentity.js";
 
 function parseKiroQuotaData(data) {
@@ -42,7 +42,7 @@ function parseKiroQuotaData(data) {
   };
 }
 
-export async function getKiroUsage(accessToken, providerSpecificData, proxyOptions = null) {
+export async function getKiroUsage(accessToken, providerSpecificData, proxyOptions = null, signal = null) {
   const authMethod = providerSpecificData?.authMethod || "builder-id";
   const isApiKey = authMethod === "api_key";
   const isExternalIdp = authMethod === "external_idp";
@@ -65,7 +65,7 @@ export async function getKiroUsage(accessToken, providerSpecificData, proxyOptio
       name: "codewhisperer-get",
       run: async () => proxyAwareFetch(
         `${U("kiro").cwHost}${U("kiro").limitsPath}?${getUsageParams.toString()}`,
-        {
+        withAbortSignal({
           method: "GET",
           headers: {
             "Authorization": `Bearer ${accessToken}`,
@@ -74,13 +74,13 @@ export async function getKiroUsage(accessToken, providerSpecificData, proxyOptio
             ...apiKeyHeaders,
             ...externalIdpHeaders,
           },
-        },
+        }, signal),
         proxyOptions
       ),
     },
     {
       name: "codewhisperer-post",
-      run: async () => proxyAwareFetch(U("kiro").cwHost, {
+      run: async () => proxyAwareFetch(U("kiro").cwHost, withAbortSignal({
         method: "POST",
         headers: {
           "Authorization": `Bearer ${accessToken}`,
@@ -96,7 +96,7 @@ export async function getKiroUsage(accessToken, providerSpecificData, proxyOptio
           ...(profileArn ? { profileArn } : {}),
           resourceType: "AGENTIC_REQUEST",
         }),
-      }, proxyOptions),
+      }, signal), proxyOptions),
     },
     {
       name: "q-get",
@@ -106,7 +106,7 @@ export async function getKiroUsage(accessToken, providerSpecificData, proxyOptio
           ...(profileArn ? { profileArn } : {}),
           resourceType: "AGENTIC_REQUEST",
         });
-        return proxyAwareFetch(`${U("kiro").qHost}${U("kiro").limitsPath}?${params}`, {
+        return proxyAwareFetch(`${U("kiro").qHost}${U("kiro").limitsPath}?${params}`, withAbortSignal({
           method: "GET",
           headers: {
             "Authorization": `Bearer ${accessToken}`,
@@ -115,7 +115,7 @@ export async function getKiroUsage(accessToken, providerSpecificData, proxyOptio
             ...apiKeyHeaders,
             ...externalIdpHeaders,
           },
-        }, proxyOptions);
+        }, signal), proxyOptions);
       },
     },
   ];
@@ -138,6 +138,7 @@ export async function getKiroUsage(accessToken, providerSpecificData, proxyOptio
       const data = await response.json();
       return parseKiroQuotaData(data);
     } catch (error) {
+      rethrowIfAborted(signal, error);
       errors.push(`${attempt.name}:${error.message}`);
     }
   }

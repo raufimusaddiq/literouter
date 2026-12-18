@@ -1,9 +1,23 @@
 import { dbg } from "./debugLog.js";
 
 export function transformToOllama(response, model) {
+  if (!response.ok) return response;
+  const contentType = response.headers.get("content-type") || "";
+  if (!contentType.toLowerCase().includes("text/event-stream")) return response;
   let buffer = "";
   let pendingToolCalls = {};
+  let doneEmitted = false;
   const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+
+  const emitDone = (controller, toolCalls) => {
+    if (doneEmitted) return;
+    doneEmitted = true;
+    const message = toolCalls && toolCalls.length > 0
+      ? { role: "assistant", content: "", tool_calls: toolCalls }
+      : { role: "assistant", content: "" };
+    controller.enqueue(encoder.encode(JSON.stringify({ model, message, done: true }) + "\n"));
+  };
   
   const transform = new TransformStream({
     transform(chunk, controller) {
@@ -13,17 +27,24 @@ export function transformToOllama(response, model) {
       buffer = lines.pop() || "";
 
       for (const line of lines) {
+        if (doneEmitted) break;
         if (!line.startsWith("data:")) continue;
         const data = line.slice(5).trim();
         
         if (data === "[DONE]") {
-          const ollamaEnd = JSON.stringify({ model, message: { role: "assistant", content: "" }, done: true }) + "\n";
-          controller.enqueue(new TextEncoder().encode(ollamaEnd));
-          return;
+          emitDone(controller);
+          break;
         }
 
         try {
           const parsed = JSON.parse(data);
+          if (parsed?.type === "error" || (parsed?.error !== undefined && parsed?.error !== null)) {
+            const err = parsed.error ?? parsed;
+            const message = typeof err === "string" ? err : (err?.message || JSON.stringify(err));
+            controller.enqueue(encoder.encode(JSON.stringify({ error: message }) + "\n"));
+            doneEmitted = true;
+            break;
+          }
           const delta = parsed.choices?.[0]?.delta || {};
           const content = delta.content || "";
           const toolCalls = delta.tool_calls;
@@ -41,30 +62,19 @@ export function transformToOllama(response, model) {
 
           if (content) {
             const ollama = JSON.stringify({ model, message: { role: "assistant", content }, done: false }) + "\n";
-            controller.enqueue(new TextEncoder().encode(ollama));
+            controller.enqueue(encoder.encode(ollama));
           }
 
           const finishReason = parsed.choices?.[0]?.finish_reason;
           if (finishReason === "tool_calls" || finishReason === "stop") {
-            const toolCallsArr = Object.values(pendingToolCalls);
-            if (toolCallsArr.length > 0) {
-              const formattedCalls = toolCallsArr.map(tc => ({
-                function: {
-                  name: tc.function.name,
-                  arguments: (() => { try { return JSON.parse(tc.function.arguments || "{}"); } catch (e) { if (!(e instanceof SyntaxError)) throw e; return {}; } })()
-                }
-              }));
-              const ollama = JSON.stringify({ 
-                model, 
-                message: { role: "assistant", content: "", tool_calls: formattedCalls }, 
-                done: true
-              }) + "\n";
-              controller.enqueue(new TextEncoder().encode(ollama));
-              pendingToolCalls = {};
-            } else if (finishReason === "stop") {
-              const ollamaEnd = JSON.stringify({ model, message: { role: "assistant", content: "" }, done: true }) + "\n";
-              controller.enqueue(new TextEncoder().encode(ollamaEnd));
-            }
+            const formattedCalls = Object.values(pendingToolCalls).map(tc => ({
+              function: {
+                name: tc.function.name,
+                arguments: (() => { try { return JSON.parse(tc.function.arguments || "{}"); } catch (e) { if (!(e instanceof SyntaxError)) throw e; return {}; } })()
+              }
+            }));
+            pendingToolCalls = {};
+            emitDone(controller, formattedCalls);
           }
         } catch (e) {
           dbg("OLLAMA", `chunk transform failed: ${e?.message}`);
@@ -73,9 +83,8 @@ export function transformToOllama(response, model) {
     },
     flush(controller) {
       buffer += decoder.decode();
-      if (buffer.trim()) this.transform(new Uint8Array([10]), controller);
-      const ollamaEnd = JSON.stringify({ model, message: { role: "assistant", content: "" }, done: true }) + "\n";
-      controller.enqueue(new TextEncoder().encode(ollamaEnd));
+      if (buffer.trim()) this.transform(encoder.encode("\n"), controller);
+      emitDone(controller);
     }
   });
 

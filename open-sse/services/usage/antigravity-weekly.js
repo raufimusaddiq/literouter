@@ -1,5 +1,5 @@
 
-import { U, parseResetTime, fetchWithTimeout } from "./shared.js";
+import { U, parseResetTime, fetchWithTimeout, rethrowIfAborted } from "./shared.js";
 import { ANTIGRAVITY_IDE_USER_AGENT, ANTIGRAVITY_IDE_VERSION } from "../../providers/shared.js";
 
 const WEEKLY_CONFIG = {
@@ -90,7 +90,7 @@ export function parseWeeklyQuotaSummary(data) {
   return result;
 }
 
-export async function fetchAntigravityWeeklyQuota(accessToken, projectId, proxyOptions = null) {
+export async function fetchAntigravityWeeklyQuota(accessToken, projectId, proxyOptions = null, signal = null) {
   const key = cacheKey(accessToken, projectId);
 
   const hit = weeklyCache.get(key);
@@ -114,13 +114,14 @@ export async function fetchAntigravityWeeklyQuota(accessToken, projectId, proxyO
         body: JSON.stringify({
           ...(projectId ? { project: projectId } : {}),
         }),
-      }, 10000, proxyOptions);
+      }, 10000, proxyOptions, signal);
 
       if (!response.ok) return {};
 
       const data = await response.json();
       return parseWeeklyQuotaSummary(data);
-    } catch {
+    } catch (error) {
+      rethrowIfAborted(signal, error);
       return {};
     }
   })();
@@ -135,8 +136,9 @@ export async function fetchAntigravityWeeklyQuota(accessToken, projectId, proxyO
       weeklyCache.delete(key);
     }
     return result;
-  } catch {
+  } catch (error) {
     weeklyCache.delete(key);
+    rethrowIfAborted(signal, error);
     return {};
   }
 }

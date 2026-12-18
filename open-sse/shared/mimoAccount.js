@@ -186,7 +186,7 @@ export async function getMimoAccountCookie(providerSpecificData = null, proxyOpt
   }
 }
 
-export async function getMimoAccountUsage(providerSpecificData = null, proxyOptions = null) {
+export async function getMimoAccountUsage(providerSpecificData = null, proxyOptions = null, signal = null) {
   const { cookie, reason } = await getServiceCookie(providerSpecificData, proxyOptions);
   if (!cookie) {
     return { error: reason === "no-pass-token" ? "no-session" : "session-failed" };
@@ -194,7 +194,7 @@ export async function getMimoAccountUsage(providerSpecificData = null, proxyOpti
   try {
     const res = await proxyAwareFetch(
       `${API_BASE}/api/user/usage`,
-      { headers: { "User-Agent": API_UA, Cookie: cookie, Accept: "application/json" }, signal: AbortSignal.timeout(10000) },
+      { headers: { "User-Agent": API_UA, Cookie: cookie, Accept: "application/json" }, signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10000)]) : AbortSignal.timeout(10000) },
       proxyOptions,
     );
     if (!res.ok) return { error: `http-${res.status}` };

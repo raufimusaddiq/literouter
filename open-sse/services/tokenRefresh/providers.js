@@ -1,7 +1,8 @@
 import { PROVIDERS, PROVIDER_OAUTH } from "../../config/providers.js";
 import { OAUTH_ENDPOINTS, GITHUB_COPILOT, buildKimiHeaders } from "../../config/appConstants.js";
 import { proxyAwareFetch } from "../../utils/proxyFetch.js";
-import { refreshSignal } from "../../utils/requestTimeouts.js";
+import { refreshSignal, createRequestSignal, throwIfAborted } from "../../utils/requestTimeouts.js";
+import { REFRESH_TIMEOUT_MS } from "../../config/runtimeConfig.js";
 import { dedupRefresh } from "./dedup.js";
 import { buildExternalIdpRefreshParams } from "../../../src/lib/oauth/kiroExternalIdp.js";
 import { buildKiroIdentityHeaders } from "../../shared/kiroIdentity.js";
@@ -197,12 +198,16 @@ export async function refreshClaudeOAuthToken(refreshToken, log) {
   return refreshAccessToken("claude", refreshToken, {}, log);
 }
 
-export async function refreshGoogleToken(refreshToken, clientId, clientSecret, log) {
+export async function refreshGoogleToken(refreshToken, clientId, clientSecret, log, options = {}) {
   if (!refreshToken) return null;
   return dedupRefresh(`google:${clientId}`, refreshToken, async () => {
+  const { signal = null, deadline = null } = options || {};
+  const bounded = Boolean(signal || deadline != null);
+  const req = createRequestSignal(signal, { stream: false, totalTimeoutMs: REFRESH_TIMEOUT_MS, deadline });
   try {
+    throwIfAborted(req.signal);
     const response = await fetch(OAUTH_ENDPOINTS.google.token, {
-      signal: refreshSignal(),
+      signal: req.signal,
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
@@ -226,8 +231,13 @@ export async function refreshGoogleToken(refreshToken, clientId, clientSecret, l
     log?.info?.("TOKEN_REFRESH", "Successfully refreshed Google token", { hasNewAccessToken: !!tokens.access_token, expiresIn: tokens.expires_in });
     return { accessToken: tokens.access_token, refreshToken: tokens.refresh_token || refreshToken, expiresIn: tokens.expires_in };
   } catch (error) {
+    const timeout = req.timeoutError();
+    if (timeout && bounded) throw timeout;
+    if (bounded && signal?.aborted) throwIfAborted(signal);
     log?.error?.("TOKEN_REFRESH", `Network error refreshing Google token: ${error.message}`);
     return null;
+  } finally {
+    req.dispose();
   }
   }, log);
 }

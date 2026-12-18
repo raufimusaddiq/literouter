@@ -69,9 +69,11 @@ async function invalidateConnectionCacheEverywhere({ localDone = false } = {}) {
   }
 }
 
-function pruneClearedLocks(conn) {
+function pruneClearedLocks(conn, now = Date.now()) {
   for (const key of Object.keys(conn)) {
-    if (key.startsWith(MODEL_LOCK_PREFIX) && (conn[key] === null || conn[key] === undefined)) delete conn[key];
+    if (!key.startsWith(MODEL_LOCK_PREFIX)) continue;
+    const value = conn[key];
+    if (value === null || value === undefined || !(new Date(value).getTime() > now)) delete conn[key];
   }
   return conn;
 }
@@ -359,6 +361,62 @@ export async function createProviderConnection(data) {
       .catch(() => {});
   }
   return result;
+}
+
+function credentialGeneration(conn) {
+  if (!conn || typeof conn !== "object") return null;
+  return {
+    accessToken: conn.accessToken ?? null,
+    refreshToken: conn.refreshToken ?? null,
+    idToken: conn.idToken ?? null,
+    apiKey: conn.apiKey ?? null,
+    copilotToken: conn.copilotToken ?? conn.providerSpecificData?.copilotToken ?? null,
+  };
+}
+
+export function sameCredentialGeneration(a, b) {
+  const left = credentialGeneration(a);
+  const right = credentialGeneration(b);
+  if (!left || !right) return false;
+  return Object.keys(left).every((key) => left[key] === right[key]);
+}
+
+export async function persistProviderCredentials(id, expected, data) {
+  const db = await getAdapter();
+  let outcome = { status: "deleted", connection: null };
+  let previous;
+  try {
+    db.transaction(() => {
+      const row = db.get(`SELECT * FROM providerConnections WHERE id = ?`, [id]);
+      if (!row) {
+        outcome = { status: "deleted", connection: null };
+        return;
+      }
+      const existing = rowToConn(row);
+      if (expected && !sameCredentialGeneration(existing, expected)) {
+        outcome = { status: "conflict", connection: existing };
+        patchCachedConnection(existing);
+        return;
+      }
+      previous = { accessToken: existing.accessToken, authType: existing.authType };
+      const normalized = resetHealthStateOnActivation(existing, data);
+      const merged = pruneClearedLocks({ ...existing, ...normalized, updatedAt: new Date().toISOString() });
+      upsert(db, merged);
+      outcome = { status: "saved", connection: merged };
+      patchCachedConnection(rowToConn(db.get(`SELECT * FROM providerConnections WHERE id = ?`, [id])));
+    });
+  } catch (e) {
+    invalidateConnectionCache();
+    throw e;
+  }
+  if (outcome.status === "saved") {
+    await invalidateConnectionCacheEverywhere({ localDone: true });
+    const authChanged = (data.accessToken !== undefined && data.accessToken !== previous?.accessToken) || (data.authType !== undefined && data.authType !== previous?.authType);
+    if (authChanged && isClaudeOAuthConnection(outcome.connection)) ensureClaudeAgentInstalled();
+  } else if (outcome.status === "deleted") {
+    invalidateConnectionCache();
+  }
+  return outcome;
 }
 
 export async function updateProviderConnection(id, data) {

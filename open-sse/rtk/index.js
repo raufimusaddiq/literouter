@@ -5,14 +5,23 @@ import { createHash } from "node:crypto";
 
 const MEMO_MAX_ENTRIES = 2000;
 const MEMO_MAX_BYTES = 32 * 1024 * 1024;
+const REQUEST_KEY_CACHE_MAX = 256;
 const memo = new Map();
 let memoBytes = 0;
 export const rtkMemoStats = { hits: 0, misses: 0 };
 
 export function clearRtkMemo() { memo.clear(); memoBytes = 0; rtkMemoStats.hits = 0; rtkMemoStats.misses = 0; }
 
-function memoKey(text, toolName) {
-  return text.length + ":" + (toolName ? "1" : "0") + ":" + createHash("sha1").update(text).digest("base64");
+function memoKey(text, toolName, keyCache) {
+  const bucket = toolName ? 1 : 0;
+  const cache = keyCache?.[bucket];
+  if (cache) {
+    const cached = cache.get(text);
+    if (cached !== undefined) return cached;
+  }
+  const key = text.length + ":" + bucket + ":" + createHash("sha1").update(text).digest("base64");
+  if (cache && cache.size < REQUEST_KEY_CACHE_MAX) cache.set(text, key);
+  return key;
 }
 
 function memoGet(key) {
@@ -39,6 +48,7 @@ function memoSet(key, entry) {
 
 const RE_ANSI_CSI = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 const RE_ANSI_OSC = /\x1b\][\s\S]*?(?:\x07|\x1b\\)/g;
+const RE_LINE_END_WS = /[^\S\n](?=\n|$)/;
 
 const READ_TOOL_NAMES = new Set(["read", "read_file", "readfile", "read_file_v2", "view", "view_file"]);
 
@@ -48,6 +58,7 @@ function isReadTool(name) {
 
 export function normalizeToolResult(text) {
   if (typeof text !== "string" || text.length < NORMALIZE_MIN_CHARS) return text;
+  if (!text.includes("\x1b") && !text.includes("\r") && !RE_LINE_END_WS.test(text)) return text;
 
   let out = text;
   if (out.includes("\x1b")) {
@@ -98,6 +109,7 @@ export function compressMessages(body, enabled) {
   if (!items) return null;
 
   const toolNames = buildToolNameMap(items);
+  const keyCache = [new Map(), new Map()];
   const stats = { bytesBefore: 0, bytesAfter: 0, hits: [] };
   try {
     for (let i = 0; i < items.length; i++) {
@@ -107,12 +119,12 @@ export function compressMessages(body, enabled) {
       if (msg.type === "function_call_output") {
         const toolName = toolNames.get(msg.call_id);
         if (typeof msg.output === "string") {
-          msg.output = compressText(msg.output, stats, "openai-responses-string", toolName);
+          msg.output = compressText(msg.output, stats, "openai-responses-string", toolName, keyCache);
         } else if (Array.isArray(msg.output)) {
           for (let k = 0; k < msg.output.length; k++) {
             const part = msg.output[k];
             if (part && part.type === "input_text" && typeof part.text === "string") {
-              part.text = compressText(part.text, stats, "openai-responses-array", toolName);
+              part.text = compressText(part.text, stats, "openai-responses-array", toolName, keyCache);
             }
           }
         }
@@ -120,7 +132,7 @@ export function compressMessages(body, enabled) {
       }
 
       if (msg.role === "tool" && typeof msg.content === "string") {
-        msg.content = compressText(msg.content, stats, "openai-tool", toolNames.get(msg.tool_call_id));
+        msg.content = compressText(msg.content, stats, "openai-tool", toolNames.get(msg.tool_call_id), keyCache);
         continue;
       }
 
@@ -131,7 +143,7 @@ export function compressMessages(body, enabled) {
         for (let k = 0; k < msg.content.length; k++) {
           const part = msg.content[k];
           if (part && part.type === "text" && typeof part.text === "string") {
-            part.text = compressText(part.text, stats, "openai-tool-array", toolName);
+            part.text = compressText(part.text, stats, "openai-tool-array", toolName, keyCache);
           }
         }
         continue;
@@ -144,12 +156,12 @@ export function compressMessages(body, enabled) {
 
         const toolName = toolNames.get(block.tool_use_id);
         if (typeof block.content === "string") {
-          block.content = compressText(block.content, stats, "claude-string", toolName);
+          block.content = compressText(block.content, stats, "claude-string", toolName, keyCache);
         } else if (Array.isArray(block.content)) {
           for (let k = 0; k < block.content.length; k++) {
             const part = block.content[k];
             if (part && part.type === "text" && typeof part.text === "string") {
-              part.text = compressText(part.text, stats, "claude-array", toolName);
+              part.text = compressText(part.text, stats, "claude-array", toolName, keyCache);
             }
           }
         }
@@ -163,6 +175,7 @@ export function compressMessages(body, enabled) {
 }
 
 function compressKiroFormat(body, enabled) {
+  const keyCache = [new Map(), new Map()];
   const stats = { bytesBefore: 0, bytesAfter: 0, hits: [] };
   try {
     const state = body.conversationState;
@@ -181,7 +194,7 @@ function compressKiroFormat(body, enabled) {
         const toolName = toolNames.get(tr.toolUseId);
         for (const part of tr.content) {
           if (part && typeof part.text === "string") {
-            part.text = compressText(part.text, stats, "kiro-tool-result", toolName);
+            part.text = compressText(part.text, stats, "kiro-tool-result", toolName, keyCache);
           }
         }
       }
@@ -205,7 +218,7 @@ function buildKiroToolNameMap(messages) {
   return map;
 }
 
-function compressText(text, stats, shape, toolName) {
+function compressText(text, stats, shape, toolName, keyCache) {
   const bytesIn = text.length;
   stats.bytesBefore += bytesIn;
 
@@ -222,7 +235,7 @@ function compressText(text, stats, shape, toolName) {
   let key = null;
   let entry;
   try {
-    key = memoKey(text, toolName);
+    key = memoKey(text, toolName, keyCache);
     entry = memoGet(key);
   } catch {}
 

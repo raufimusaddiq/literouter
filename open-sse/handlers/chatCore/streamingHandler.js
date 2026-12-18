@@ -116,6 +116,8 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
       recordUpstreamSuccess(provider, model, Math.max(measuredTtft, firstContentElapsedMs));
     }
     try { onStreamComplete?.(...args); } finally {
+      void reqLogger?.close?.();
+      disposeUpstreamSignals?.();
       if (onRequestSuccess && !streamAborted && !successReported && extra?.cancelled !== true) {
         successReported = true;
         Promise.resolve()
@@ -125,6 +127,8 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
     }
   };
   const onStreamAbortWrapped = (info) => {
+    void reqLogger?.close?.();
+    disposeUpstreamSignals?.();
     streamAborted = true;
     const reason = info?.reason;
     if (
@@ -151,7 +155,12 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
   const transformedBody = pipeWithDisconnect(providerResponse, transformStream, streamController, onAbortTerminal, stallTimeoutMs, {
     identity: { requestId: streamDetailId, provider, model, streamKind: `${sourceFormat}->${targetFormat}` },
     onAbort: onStreamAbortWrapped,
-    onCancel: () => transformStream.finalizeOnCancel?.(),
+    onCancel: () => {
+      try { return transformStream.finalizeOnCancel?.(); } finally {
+        void reqLogger?.close?.();
+        disposeUpstreamSignals?.();
+      }
+    },
   });
 
   let responseBody = transformedBody;
@@ -164,13 +173,6 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
         maxWaitMs: Math.min(stallTimeoutMs, Math.max(gateTimeoutMs * 3, gateTimeoutMs)),
         signal: clientSignal,
         isAborted: () => streamAborted,
-        onDrain: () => {
-          if (deferredCompleteArgs) {
-            const args = deferredCompleteArgs;
-            deferredCompleteArgs = null;
-            onStreamCompleteWrapped(...args);
-          }
-        },
       });
       if (gated.status === "client_aborted") {
         deferredCompleteArgs = null;
@@ -214,6 +216,10 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
       }
       gateResolved = true;
       firstContentElapsedMs = Math.max(gated.elapsedMs || 0, Date.now() - requestStartTime);
+      if (deferredCompleteArgs) {
+        onStreamCompleteWrapped(...deferredCompleteArgs);
+        deferredCompleteArgs = null;
+      }
       responseBody = gated.stream;
     } else {
       gateResolved = true;
@@ -226,7 +232,7 @@ export async function handleStreamingResponse({ providerResponse, provider, mode
   };
 }
 
-export function buildOnStreamComplete({ provider, model, connectionId, apiKey, requestStartTime, body, stream, finalBody, translatedBody, clientRawRequest, pxpipe, reqTag, log }) {
+export function buildOnStreamComplete({ provider, model, connectionId, apiKey, requestStartTime, body, stream, finalBody, translatedBody, clientRawRequest, pxpipe, reqTag, log, accountingAttempt }) {
   const streamDetailId = randomUUID();
   let settled = false;
 
@@ -248,7 +254,7 @@ export function buildOnStreamComplete({ provider, model, connectionId, apiKey, r
     }, { id: streamDetailId })).catch(err => {
       console.error("[RequestDetail] Failed to save aborted stream:", err.message);
     });
-    saveUsageStats({ provider, model, tokens: null, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, silent: true, status: "error", error: errorText, latencyMs: total });
+    saveUsageStats({ provider, model, tokens: null, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, silent: true, status: "error", error: errorText, latencyMs: total, accountingAttempt });
   };
 
   const onStreamComplete = (contentObj, usage, ttftAt, extra) => {
@@ -276,7 +282,7 @@ export function buildOnStreamComplete({ provider, model, connectionId, apiKey, r
       console.error("[RequestDetail] Failed to save streaming request:", err.message);
     });
 
-    saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, label: "STREAM USAGE", silent: true, latencyMs: latency.total, ttftMs: ttftAt ? latency.ttft : null });
+    saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, label: "STREAM USAGE", silent: true, latencyMs: latency.total, ttftMs: ttftAt ? latency.ttft : null, accountingAttempt });
     if (log?.line) log.line(reqTag, "📊", formatDoneLine({ usage, latency }) + (cancelled ? " · CLIENT CANCELLED" : ""));
   };
 

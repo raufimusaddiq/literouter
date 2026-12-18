@@ -1,6 +1,6 @@
 
 import { proxyAwareFetch } from "../../utils/proxyFetch.js";
-import { U } from "./shared.js";
+import { U, withAbortSignal, rethrowIfAborted } from "./shared.js";
 
 export { getGlmUsage } from "./glm.js";
 
@@ -40,18 +40,18 @@ function nextMonthlyResetFromSignup(createdAt, now = new Date()) {
   return null;
 }
 
-export async function getOllamaUsage(apiKey, providerSpecificData, proxyOptions = null) {
+export async function getOllamaUsage(apiKey, providerSpecificData, proxyOptions = null, signal = null) {
   if (!apiKey) {
     return { message: "Ollama Cloud API key not available." };
   }
 
   try {
-    const response = await proxyAwareFetch("https://ollama.com/api/usage", {
+    const response = await proxyAwareFetch("https://ollama.com/api/usage", withAbortSignal({
       headers: {
         Authorization: `Bearer ${apiKey}`,
         Accept: "application/json",
       },
-    }, proxyOptions);
+    }, signal), proxyOptions);
 
     if (response.status === 401 || response.status === 403) {
       return { message: "Ollama Cloud API key invalid or expired." };
@@ -68,14 +68,17 @@ export async function getOllamaUsage(apiKey, providerSpecificData, proxyOptions 
       return { message: "Ollama Cloud usage response was not JSON." };
     }
 
-    const me = await proxyAwareFetch("https://ollama.com/api/me", {
+    const me = await proxyAwareFetch("https://ollama.com/api/me", withAbortSignal({
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,
         Accept: "application/json",
         "Content-Length": "0",
       },
-    }, proxyOptions).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+    }, signal), proxyOptions).then((r) => (r.ok ? r.json() : null)).catch((error) => {
+      rethrowIfAborted(signal, error);
+      return null;
+    });
 
     const planRaw = typeof me?.Plan === "string" ? me.Plan : "";
     const plan = planRaw
@@ -113,25 +116,26 @@ export async function getOllamaUsage(apiKey, providerSpecificData, proxyOptions 
 
     return { plan, quotas };
   } catch (error) {
+    rethrowIfAborted(signal, error);
     return { message: `Ollama Cloud error: ${error.message}` };
   }
 }
 
 
 
-export async function getVercelAiGatewayUsage(apiKey, proxyOptions = null) {
+export async function getVercelAiGatewayUsage(apiKey, proxyOptions = null, signal = null) {
   if (!apiKey) {
     return { message: "Vercel AI Gateway API key not available." };
   }
 
   try {
-    const response = await proxyAwareFetch(VERCEL_AI_GATEWAY_CREDITS_URL, {
+    const response = await proxyAwareFetch(VERCEL_AI_GATEWAY_CREDITS_URL, withAbortSignal({
       method: "GET",
       headers: {
         Authorization: `Bearer ${apiKey}`,
         Accept: "application/json",
       },
-    }, proxyOptions);
+    }, signal), proxyOptions);
 
     if (response.status === 401 || response.status === 403) {
       return { message: "Vercel AI Gateway API key invalid or expired." };
@@ -179,24 +183,25 @@ export async function getVercelAiGatewayUsage(apiKey, proxyOptions = null) {
       },
     };
   } catch (error) {
+    rethrowIfAborted(signal, error);
     return { message: `Vercel AI Gateway error: ${error.message}` };
   }
 }
 
-export async function getQoderUsage(accessToken, proxyOptions = null) {
+export async function getQoderUsage(accessToken, proxyOptions = null, signal = null) {
   if (!accessToken) {
     return { message: "Qoder usage unavailable: no access token" };
   }
   try {
     const response = await proxyAwareFetch(
       U("qoder").url,
-      {
+      withAbortSignal({
         method: "GET",
         headers: {
           Authorization: `Bearer ${accessToken}`,
           Accept: "application/json",
         },
-      },
+      }, signal),
       proxyOptions,
     );
     if (!response.ok) {
@@ -235,6 +240,7 @@ export async function getQoderUsage(accessToken, proxyOptions = null) {
       expiresAt: expiresAtMs,
     };
   } catch (error) {
+    rethrowIfAborted(signal, error);
     return { message: `Qoder connected. Unable to fetch usage: ${error.message}` };
   }
 }

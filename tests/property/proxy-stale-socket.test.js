@@ -83,7 +83,7 @@ describe("proxy stale-socket replay stays guarded", () => {
     property(REPLAY_SAFE_BODIES, STALE, async (shape, failure) => {
       queue(staleError(failure.tagged), { status: 200 });
 
-      const response = await proxyAwareFetch(TARGET, { method: "POST", body: body(shape.kind) }, PROXY);
+      const response = await proxyAwareFetch(TARGET, { method: "POST", body: body(shape.kind), headers: { "Idempotency-Key": "replay-key" } }, PROXY);
 
       expect(response.status, "status").toBe(200);
       expect(calls.length, "attempts").toBe(2);
@@ -100,7 +100,7 @@ describe("proxy stale-socket replay stays guarded", () => {
       queue(staleError(failure.tagged), { status: 200 });
       const controller = new AbortController();
       if (guard === "aborted") controller.abort();
-      const options = { method: "POST", body: body(shape.kind), signal: controller.signal };
+      const options = { method: "POST", body: body(shape.kind), headers: { "Idempotency-Key": "replay-key" }, signal: controller.signal };
       const policy = { ...PROXY, strictProxy: true, forceFreshSocket: guard === "forceFreshSocket" };
 
       const error = await proxyAwareFetch(TARGET, options, policy).then(() => null, (reason) => reason);
@@ -110,6 +110,20 @@ describe("proxy stale-socket replay stays guarded", () => {
       expect(calls.length, "single-attempt").toBe(1);
       expect(calls[0].init.proxy, "through-proxy").toBe(PROXY_URL);
       expect(calls[0].init.keepalive, "fresh-when-forced").toBe(guard === "forceFreshSocket" ? false : undefined);
+    }),
+  );
+
+  propTest(
+    "a bare non-idempotent POST never replays or falls back direct on a stale proxy failure",
+    property(BODIES, STALE, async (shape, failure) => {
+      queue(staleError(failure.tagged), { status: 200 });
+
+      const error = await proxyAwareFetch(TARGET, { method: "POST", body: body(shape.kind) }, PROXY)
+        .then(() => null, (reason) => reason);
+
+      expect(error, "error").toBeInstanceOf(Error);
+      expect(calls.length, "single-attempt").toBe(1);
+      expect(calls[0].init.proxy, "through-proxy").toBe(PROXY_URL);
     }),
   );
 

@@ -1,4 +1,5 @@
 import { json, cookies } from "@/server/http.js";
+import { LOGIN_BODY_LIMIT, readJsonBody } from "@/server/boundedJson.js";
 import { getSettings } from "@/lib/localDb";
 import { verifyPassword } from "@/lib/auth/password.js";
 import { setDashboardAuthCookie } from "@/lib/auth/dashboardSession";
@@ -19,7 +20,14 @@ export async function POST(request) {
       );
     }
 
-    const { password } = await request.json();
+    const body = await readJsonBody(request, LOGIN_BODY_LIMIT);
+    if (!body.ok) {
+      return json(
+        { error: body.status === 413 ? "Payload too large" : "Invalid login request" },
+        { status: body.status, headers: NO_STORE_HEADERS }
+      );
+    }
+    const password = body.data && typeof body.data === "object" ? body.data.password : undefined;
     const settings = await getSettings();
 
     const storedHash = settings.password;

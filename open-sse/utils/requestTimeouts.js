@@ -26,21 +26,42 @@ export function rethrowIfGatewayAbort(error) {
   if (isGatewayTimeout(error) || isAbortError(error)) throw error;
 }
 
-export function createRequestSignal(parentSignal, { stream, headersTimeoutMs = FETCH_CONNECT_TIMEOUT_MS, totalTimeoutMs = NON_STREAM_TOTAL_TIMEOUT_MS } = {}) {
+export function createRequestSignal(parentSignal, { stream, headersTimeoutMs = FETCH_CONNECT_TIMEOUT_MS, totalTimeoutMs = NON_STREAM_TOTAL_TIMEOUT_MS, deadline = null } = {}) {
   const ctrl = new AbortController();
   const phase = stream ? "headers" : "total";
   const ms = stream ? headersTimeoutMs : totalTimeoutMs;
+  const message = stream ? `upstream sent no response headers within ${ms}ms` : `upstream did not finish within ${ms}ms`;
   let timer = null;
-  const clear = () => { if (timer) { clearTimeout(timer); timer = null; } };
-  if (ms > 0) {
-    timer = setTimeout(() => {
-      timer = null;
-      ctrl.abort(new GatewayTimeoutError(stream ? `upstream sent no response headers within ${ms}ms` : `upstream did not finish within ${ms}ms`, phase));
-    }, ms);
-    timer.unref?.();
+  let onParentAbort = null;
+  const clear = () => {
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (onParentAbort) {
+      parentSignal?.removeEventListener?.("abort", onParentAbort);
+      onParentAbort = null;
+    }
+  };
+  if (!parentSignal?.aborted) {
+    const remainingMs = deadline == null ? null : deadline - Date.now();
+    if (remainingMs != null && remainingMs <= 0) {
+      ctrl.abort(new GatewayTimeoutError(message, phase));
+    } else {
+      const delayMs = ms > 0 ? (remainingMs == null ? ms : Math.min(ms, remainingMs)) : remainingMs;
+      if (delayMs > 0) {
+        timer = setTimeout(() => {
+          timer = null;
+          if (onParentAbort) {
+            parentSignal?.removeEventListener?.("abort", onParentAbort);
+            onParentAbort = null;
+          }
+          ctrl.abort(new GatewayTimeoutError(message, phase));
+        }, delayMs);
+        timer.unref?.();
+        onParentAbort = clear;
+        parentSignal?.addEventListener?.("abort", onParentAbort, { once: true });
+      }
+    }
   }
   const signal = parentSignal ? AbortSignal.any([parentSignal, ctrl.signal]) : ctrl.signal;
-  parentSignal?.addEventListener?.("abort", clear, { once: true });
   return {
     signal,
     headersArrived: () => { if (stream) clear(); },
@@ -52,12 +73,70 @@ export function createRequestSignal(parentSignal, { stream, headersTimeoutMs = F
   };
 }
 
-export async function fetchWithTimeouts(url, init, proxyOptions, { signal, stream, headersTimeoutMs, totalTimeoutMs } = {}) {
-  const req = createRequestSignal(signal, { stream, headersTimeoutMs, totalTimeoutMs });
-  try {
-    const response = await proxyAwareFetch(url, { ...init, signal: req.signal }, proxyOptions);
-    req.headersArrived();
+export function createRequestBudget({ maxSends = Infinity } = {}) {
+  let sends = 0;
+  return {
+    maxSends,
+    get sends() { return sends; },
+    remaining: () => Math.max(0, maxSends - sends),
+    canSend: () => sends < maxSends,
+    claim: () => {
+      if (sends >= maxSends) return false;
+      sends++;
+      return true;
+    },
+  };
+}
+
+function disposeOnBodyEnd(response, dispose) {
+  if (!(response instanceof Response) || !response.body) {
+    dispose();
     return response;
+  }
+  const reader = response.body.getReader();
+  let disposed = false;
+  const finish = () => {
+    if (!disposed) {
+      disposed = true;
+      dispose();
+    }
+  };
+  const body = new ReadableStream({
+    async pull(controller) {
+      try {
+        const { done, value } = await reader.read();
+        if (done) {
+          finish();
+          controller.close();
+        } else {
+          controller.enqueue(value);
+        }
+      } catch (error) {
+        finish();
+        try { controller.error(error); } catch {}
+      }
+    },
+    async cancel(reason) {
+      finish();
+      try { await reader.cancel(reason); } catch {}
+    },
+  }, { highWaterMark: 0 });
+  const wrapped = new Response(body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
+  try { Object.defineProperty(wrapped, "url", { value: response.url }); } catch {}
+  return wrapped;
+}
+
+export async function fetchWithTimeouts(url, init, proxyOptions, { signal, stream, headersTimeoutMs, totalTimeoutMs, deadline = null, budget = null } = {}) {
+  const req = createRequestSignal(signal, { stream, headersTimeoutMs, totalTimeoutMs, deadline });
+  try {
+    throwIfAborted(req.signal);
+    const response = await proxyAwareFetch(url, { ...init, signal: req.signal }, proxyOptions, budget);
+    req.headersArrived();
+    return disposeOnBodyEnd(response, req.dispose);
   } catch (error) {
     req.dispose();
     const timeout = req.timeoutError();
@@ -102,24 +181,30 @@ export async function readWithIdleTimeout(reader, { signal, timeoutMs = STREAM_S
   }
 }
 
-export async function readBodyBounded(response, { signal, idleMs = STREAM_STALL_TIMEOUT_MS, totalMs = NON_STREAM_TOTAL_TIMEOUT_MS, message = "upstream stalled" } = {}) {
+export async function readBodyBounded(response, { signal, idleMs = STREAM_STALL_TIMEOUT_MS, totalMs = NON_STREAM_TOTAL_TIMEOUT_MS, message = "upstream stalled", maxBytes = Infinity } = {}) {
   const body = response?.body;
   if (!body?.getReader) return response.text();
   const reader = body.getReader();
   const decoder = new TextDecoder();
   const deadline = Date.now() + totalMs;
   let text = "";
+  let bytes = 0;
   try {
     while (true) {
       const remaining = deadline - Date.now();
       if (remaining <= 0) throw new GatewayTimeoutError(`upstream body not finished within ${totalMs}ms`, "total");
       const { done, value } = await readWithIdleTimeout(reader, { signal, timeoutMs: Math.min(idleMs, remaining), message });
       if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxBytes) {
+        reader.cancel().catch(() => {});
+        return "";
+      }
       text += decoder.decode(value, { stream: true });
     }
     return text + decoder.decode();
   } catch (error) {
-    try { await reader.cancel(error); } catch {}
+    reader.cancel(error).catch(() => {});
     throw error;
   } finally {
     try { reader.releaseLock(); } catch {}

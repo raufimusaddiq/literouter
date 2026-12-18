@@ -1,6 +1,6 @@
 import { getModelsByProviderId } from "../../config/providerModels.js";
 import { GOOGLE_AI_PLAN_USER_AGENT } from "../../providers/registry/google-ai-plan.js";
-import { fetchWithTimeout, parseResetTime, toFiniteNumber, U } from "./shared.js";
+import { fetchWithTimeout, parseResetTime, toFiniteNumber, U, rethrowIfAborted } from "./shared.js";
 
 const PROVIDER = "google-ai-plan";
 const PLAN = "Google AI Ultra";
@@ -35,7 +35,7 @@ function quotaRows(model, body) {
     });
 }
 
-export async function getGoogleAiPlanUsage(accessToken, proxyOptions = null) {
+export async function getGoogleAiPlanUsage(accessToken, proxyOptions = null, signal = null) {
   if (!accessToken) {
     return { plan: PLAN, message: "Google AI Ultra access token not available." };
   }
@@ -61,11 +61,13 @@ export async function getGoogleAiPlanUsage(accessToken, proxyOptions = null) {
           },
           REQUEST_TIMEOUT_MS,
           proxyOptions,
+          signal,
         );
         if (!response.ok) return { status: response.status, rows: [] };
         const body = await response.json().catch(() => null);
         return { status: 0, rows: quotaRows(model, body) };
-      } catch {
+      } catch (error) {
+        rethrowIfAborted(signal, error);
         return { status: null, rows: [] };
       }
     }),

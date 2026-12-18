@@ -1,6 +1,6 @@
 
 import { proxyAwareFetch } from "../../utils/proxyFetch.js";
-import { U, parseResetTime } from "./shared.js";
+import { U, parseResetTime, withAbortSignal, rethrowIfAborted } from "./shared.js";
 
 const MINIMAX_USAGE_URLS = {
   minimax: U("minimax").urls,
@@ -108,7 +108,7 @@ function addMiniMaxQuota(quotas, key, model, getTotal, countSnake, countCamel, p
   );
 }
 
-export async function getMiniMaxUsage(apiKey, provider, proxyOptions = null) {
+export async function getMiniMaxUsage(apiKey, provider, proxyOptions = null, signal = null) {
   if (!apiKey) {
     return { message: "MiniMax API key not available." };
   }
@@ -121,14 +121,14 @@ export async function getMiniMaxUsage(apiKey, provider, proxyOptions = null) {
     const canFallback = index < usageUrls.length - 1;
 
     try {
-      const response = await proxyAwareFetch(usageUrl, {
+      const response = await proxyAwareFetch(usageUrl, withAbortSignal({
         method: "GET",
         headers: {
           Authorization: `Bearer ${apiKey}`,
           Accept: "application/json",
           "Content-Type": "application/json",
         },
-      }, proxyOptions);
+      }, signal), proxyOptions);
 
       const rawText = await response.text();
       let payload = {};
@@ -203,6 +203,7 @@ export async function getMiniMaxUsage(apiKey, provider, proxyOptions = null) {
 
       return { quotas };
     } catch (error) {
+      rethrowIfAborted(signal, error);
       lastErrorMessage = error.message;
       if (!canFallback) break;
     }

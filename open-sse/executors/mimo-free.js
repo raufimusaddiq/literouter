@@ -1,6 +1,8 @@
-import { BaseExecutor } from "./base.js";
+import { BaseExecutor, discardResponse } from "./base.js";
 import { PROVIDERS } from "../config/providers.js";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
+import { createRequestSignal, createRequestBudget, throwIfAborted } from "../utils/requestTimeouts.js";
+import { FETCH_CONNECT_TIMEOUT_MS, NON_STREAM_TOTAL_TIMEOUT_MS } from "../config/runtimeConfig.js";
 import { createHash } from "crypto";
 import os from "os";
 
@@ -67,32 +69,44 @@ function resetJwtCache() {
   jwtExpiresAt = 0;
 }
 
-async function bootstrapJwt(proxyOptions = null) {
+async function bootstrapJwt(proxyOptions = null, signal = null, deadline = null, budget = null) {
   if (cachedJwt && Date.now() < jwtExpiresAt - JWT_EXPIRY_BUFFER_MS) {
     return cachedJwt;
   }
 
-  const response = await proxyAwareFetch(BOOTSTRAP_URL, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "User-Agent": USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)],
-    },
-    body: JSON.stringify({ client: generateFingerprint() }),
-  }, proxyOptions);
+  const reqSignal = createRequestSignal(signal, { stream: false, deadline });
+  try {
+    throwIfAborted(reqSignal.signal);
+    const response = await proxyAwareFetch(BOOTSTRAP_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "User-Agent": USER_AGENTS[Math.floor(Math.random() * USER_AGENTS.length)],
+      },
+      body: JSON.stringify({ client: generateFingerprint() }),
+      signal: reqSignal.signal,
+    }, proxyOptions, budget);
 
-  if (!response.ok) {
-    throw new Error(`MiMo bootstrap failed: ${response.status}`);
+    if (!response.ok) {
+      discardResponse(response);
+      throw new Error(`MiMo bootstrap failed: ${response.status}`);
+    }
+
+    const data = await response.json();
+    if (!data.jwt) {
+      throw new Error("MiMo bootstrap returned no JWT");
+    }
+
+    cachedJwt = data.jwt;
+    jwtExpiresAt = parseJwtExp(data.jwt);
+    return cachedJwt;
+  } catch (error) {
+    const timeout = reqSignal.timeoutError();
+    if (timeout) throw timeout;
+    throw error;
+  } finally {
+    reqSignal.dispose();
   }
-
-  const data = await response.json();
-  if (!data.jwt) {
-    throw new Error("MiMo bootstrap returned no JWT");
-  }
-
-  cachedJwt = data.jwt;
-  jwtExpiresAt = parseJwtExp(data.jwt);
-  return cachedJwt;
 }
 
 export class MimoFreeExecutor extends BaseExecutor {
@@ -119,10 +133,16 @@ export class MimoFreeExecutor extends BaseExecutor {
     return injectSystemMarker(body);
   }
 
-  async execute({ model, body, stream, credentials, signal, log, proxyOptions = null }) {
+  async execute(args) {
+    const { model, body, stream, credentials, signal, log, proxyOptions = null } = args;
+    const providerTimeoutMs = this.config?.timeoutMs;
+    const timeoutMs = providerTimeoutMs || FETCH_CONNECT_TIMEOUT_MS;
+    const totalTimeoutMs = providerTimeoutMs || NON_STREAM_TOTAL_TIMEOUT_MS;
+    const deadline = args.deadline ?? Date.now() + (stream ? timeoutMs : totalTimeoutMs);
+    const budget = args.budget || createRequestBudget({ maxSends: 4 });
     let jwt;
     try {
-      jwt = await bootstrapJwt(proxyOptions);
+      jwt = await bootstrapJwt(proxyOptions, signal, deadline, budget);
     } catch (error) {
       log?.error?.("AUTH", `MiMo bootstrap failed: ${error.message}`);
       throw error;
@@ -132,20 +152,30 @@ export class MimoFreeExecutor extends BaseExecutor {
     const transformedBody = this.transformRequest(model, body);
     const headers = { ...this.buildHeaders(credentials, stream), "Authorization": `Bearer ${jwt}` };
     const bodyStr = JSON.stringify(transformedBody);
+    const reqSignal = createRequestSignal(signal, { stream, headersTimeoutMs: timeoutMs, totalTimeoutMs, deadline });
     log?.debug?.("FETCH", `MIMO-FREE → ${url} | body=${bodyStr.length}B`);
 
-    const response = await proxyAwareFetch(url, { method: "POST", headers, body: bodyStr, signal }, proxyOptions);
+    try {
+      throwIfAborted(reqSignal.signal);
+      let response = await proxyAwareFetch(url, { method: "POST", headers, body: bodyStr, signal: reqSignal.signal }, proxyOptions, budget);
 
-    if (response.status === 401 || response.status === 403) {
-      log?.debug?.("AUTH", `MiMo auth failed (${response.status}), re-bootstrapping...`);
-      resetJwtCache();
-      jwt = await bootstrapJwt(proxyOptions);
-      headers["Authorization"] = `Bearer ${jwt}`;
-      const retryResponse = await proxyAwareFetch(url, { method: "POST", headers, body: bodyStr, signal }, proxyOptions);
-      return { response: retryResponse, url, headers, transformedBody };
+      if ((response.status === 401 || response.status === 403) && !reqSignal.signal.aborted) {
+        log?.debug?.("AUTH", `MiMo auth failed (${response.status}), re-bootstrapping...`);
+        discardResponse(response);
+        resetJwtCache();
+        jwt = await bootstrapJwt(proxyOptions, reqSignal.signal, deadline, budget);
+        headers["Authorization"] = `Bearer ${jwt}`;
+        response = await proxyAwareFetch(url, { method: "POST", headers, body: bodyStr, signal: reqSignal.signal }, proxyOptions, budget);
+      }
+
+      reqSignal.headersArrived();
+      return { response, url, headers, transformedBody, dispose: reqSignal.dispose, budget, deadline };
+    } catch (error) {
+      reqSignal.dispose();
+      const timeout = reqSignal.timeoutError();
+      if (timeout) throw timeout;
+      throw error;
     }
-
-    return { response, url, headers, transformedBody };
   }
 }
 

@@ -1,7 +1,7 @@
 
 import { proxyAwareFetch } from "../../utils/proxyFetch.js";
 import { ANTHROPIC_API_VERSION } from "../../providers/shared.js";
-import { U, parseResetTime } from "./shared.js";
+import { U, parseResetTime, withAbortSignal, rethrowIfAborted } from "./shared.js";
 import { applyClaudeLiveUsage } from "./claudeLive.js";
 
 const CLAUDE_CONFIG = {
@@ -48,6 +48,7 @@ export async function getClaudeUsage(accessToken, proxyOptions = null, options =
 
 async function fetchClaudeUsageCached(accessToken, proxyOptions = null, options = {}) {
   const force = options?.force === true;
+  const signal = options?.signal || null;
 
   if (!force && accessToken) {
     const hit = usageCache.get(accessToken);
@@ -71,7 +72,7 @@ async function fetchClaudeUsageCached(accessToken, proxyOptions = null, options 
 
   const promise = (async () => {
     try {
-      const result = await fetchClaudeUsageRaw(accessToken, proxyOptions);
+      const result = await fetchClaudeUsageRaw(accessToken, proxyOptions, signal);
       if (accessToken && result?.quotas) {
         finish(result);
         return result;
@@ -91,21 +92,21 @@ async function fetchClaudeUsageCached(accessToken, proxyOptions = null, options 
   return promise;
 }
 
-async function fetchClaudeUsageRaw(accessToken, proxyOptions = null) {
+async function fetchClaudeUsageRaw(accessToken, proxyOptions = null, signal = null) {
   try {
     const cooldownUntil = oauthCooldown.get(accessToken);
     if (cooldownUntil && Date.now() < cooldownUntil) {
-      return await getClaudeUsageLegacy(accessToken, proxyOptions);
+      return await getClaudeUsageLegacy(accessToken, proxyOptions, signal);
     }
 
-    const oauthResponse = await proxyAwareFetch(CLAUDE_CONFIG.oauthUsageUrl, {
+    const oauthResponse = await proxyAwareFetch(CLAUDE_CONFIG.oauthUsageUrl, withAbortSignal({
       method: "GET",
       headers: {
         "Authorization": `Bearer ${accessToken}`,
         "anthropic-beta": "oauth-2025-04-20",
         "anthropic-version": CLAUDE_CONFIG.apiVersion,
       },
-    }, proxyOptions);
+    }, signal), proxyOptions);
 
     if (oauthResponse.ok) {
       const data = await oauthResponse.json();
@@ -172,21 +173,22 @@ async function fetchClaudeUsageRaw(accessToken, proxyOptions = null) {
     }
 
     console.warn(`[Claude Usage] OAuth endpoint returned ${oauthResponse.status}, falling back to legacy`);
-    return await getClaudeUsageLegacy(accessToken, proxyOptions);
+    return await getClaudeUsageLegacy(accessToken, proxyOptions, signal);
   } catch (error) {
+    rethrowIfAborted(signal, error);
     return { message: `Claude connected. Unable to fetch usage: ${error.message}` };
   }
 }
 
-async function getClaudeUsageLegacy(accessToken, proxyOptions = null) {
+async function getClaudeUsageLegacy(accessToken, proxyOptions = null, signal = null) {
   try {
-    const settingsResponse = await proxyAwareFetch(CLAUDE_CONFIG.settingsUrl, {
+    const settingsResponse = await proxyAwareFetch(CLAUDE_CONFIG.settingsUrl, withAbortSignal({
       method: "GET",
       headers: {
         "Authorization": `Bearer ${accessToken}`,
         "anthropic-version": CLAUDE_CONFIG.apiVersion,
       },
-    }, proxyOptions);
+    }, signal), proxyOptions);
 
     if (settingsResponse.ok) {
       const settings = await settingsResponse.json();
@@ -194,13 +196,13 @@ async function getClaudeUsageLegacy(accessToken, proxyOptions = null) {
       if (settings.organization_id) {
         const usageResponse = await proxyAwareFetch(
           CLAUDE_CONFIG.usageUrl.replace("{org_id}", settings.organization_id),
-          {
+          withAbortSignal({
             method: "GET",
             headers: {
               "Authorization": `Bearer ${accessToken}`,
               "anthropic-version": CLAUDE_CONFIG.apiVersion,
             },
-          },
+          }, signal),
           proxyOptions
         );
 
@@ -223,6 +225,7 @@ async function getClaudeUsageLegacy(accessToken, proxyOptions = null) {
 
     return { message: "Claude connected. Usage API requires admin permissions." };
   } catch (error) {
+    rethrowIfAborted(signal, error);
     return { message: `Claude connected. Unable to fetch usage: ${error.message}` };
   }
 }

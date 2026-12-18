@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { getAdapter, getAdapterSync } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 import { fingerprintKey } from "open-sse/utils/keyFingerprint.js";
@@ -20,6 +21,7 @@ import {
   noteDayFallback,
   aggregateEntryToDay,
   emptyDay,
+  isValidUsageDay,
   formatLogDate,
   calculateCost,
   inputCacheShare,
@@ -36,34 +38,112 @@ const PERIOD_MS = { "24h": 86400000, "7d": 604800000, "30d": 2592000000, "60d": 
 const USAGE_BATCH_SIZE = Math.max(1, Number.parseInt(process.env.USAGE_BATCH_SIZE || "50", 10) || 50);
 const USAGE_FLUSH_INTERVAL_MS = Math.max(10, Number.parseInt(process.env.USAGE_FLUSH_INTERVAL_MS || "100", 10) || 100);
 const USAGE_MAX_BUFFERED = Math.max(USAGE_BATCH_SIZE, Number.parseInt(process.env.USAGE_MAX_BUFFERED || "5000", 10) || 5000);
+const USAGE_RETRY_BASE_MS = Math.max(10, Number.parseInt(process.env.USAGE_RETRY_BASE_MS || "500", 10) || 500);
+const USAGE_RETRY_MAX_MS = Math.max(USAGE_RETRY_BASE_MS, Number.parseInt(process.env.USAGE_RETRY_MAX_MS || "30000", 10) || 30000);
+const USAGE_TOMBSTONE_MAX_RAW = Number.parseInt(process.env.USAGE_TOMBSTONE_MAX ?? "", 10);
+const USAGE_TOMBSTONE_MAX = Number.isFinite(USAGE_TOMBSTONE_MAX_RAW) ? Math.max(0, USAGE_TOMBSTONE_MAX_RAW) : 10000;
+const USAGE_TOMBSTONE_RETENTION_RAW = Number.parseInt(process.env.USAGE_TOMBSTONE_RETENTION_MS ?? "", 10);
+const USAGE_TOMBSTONE_RETENTION_MS = Number.isFinite(USAGE_TOMBSTONE_RETENTION_RAW) ? Math.max(0, USAGE_TOMBSTONE_RETENTION_RAW) : 30 * 86400000;
 
-if (!global._usageWriteBuffer) {
-  global._usageWriteBuffer = {
-    items: [],
-    timer: null,
-    flushing: false,
-    flushPromise: null,
-  };
+function retryDelay(attempt) {
+  return Math.min(USAGE_RETRY_MAX_MS, USAGE_RETRY_BASE_MS * (2 ** Math.min(Math.max(0, attempt - 1), 10)));
 }
 
+if (!global._usageWriteBuffer) global._usageWriteBuffer = {};
 const usageWriteBuffer = global._usageWriteBuffer;
+usageWriteBuffer.items ??= [];
+usageWriteBuffer.timer ??= null;
+usageWriteBuffer.timerDueAt ??= 0;
+usageWriteBuffer.flushing ??= false;
+usageWriteBuffer.flushPromise ??= null;
+usageWriteBuffer.degradedCounts ??= new Map();
+usageWriteBuffer.degraded = usageWriteBuffer.degradedCounts.size > 0;
+
+export function isUsageAccountingDegraded(keyId = null) {
+  if (usageWriteBuffer.items.length >= USAGE_MAX_BUFFERED) return true;
+  const counts = usageWriteBuffer.degradedCounts;
+  if (!counts || counts.size === 0) return false;
+  if (keyId == null) return true;
+  return (counts.get(keyId) || 0) > 0 || (counts.get("*") || 0) > 0;
+}
+
+function markItemDegraded(item) {
+  if (item.degradedKey !== undefined) return;
+  const key = item.entry?.budgetKeyId || item.entry?.limitKeyId || "*";
+  item.degradedKey = key;
+  usageWriteBuffer.degradedCounts.set(key, (usageWriteBuffer.degradedCounts.get(key) || 0) + 1);
+  usageWriteBuffer.degraded = true;
+}
+
+export function flagUnrecordedUsage(keyId) {
+  if (keyId) markItemDegraded({ entry: { budgetKeyId: keyId } });
+}
+
+function clearItemDegraded(item) {
+  if (item.degradedKey === undefined) return;
+  const key = item.degradedKey;
+  item.degradedKey = undefined;
+  const next = (usageWriteBuffer.degradedCounts.get(key) || 0) - 1;
+  if (next > 0) usageWriteBuffer.degradedCounts.set(key, next);
+  else usageWriteBuffer.degradedCounts.delete(key);
+  usageWriteBuffer.degraded = usageWriteBuffer.degradedCounts.size > 0;
+}
 
 export const __usageBuffer__ = {
   size: () => usageWriteBuffer.items.length,
   batchSize: USAGE_BATCH_SIZE,
   maxBuffered: USAGE_MAX_BUFFERED,
+  isDegraded: () => usageWriteBuffer.degraded,
 };
 
 const DAILY_FLUSH_INTERVAL_MS = Math.max(250, Number(process.env.USAGE_DAILY_FLUSH_MS || 5000));
 const MAX_CACHED_DAYS = 4;
 const dailyState = globalThis.__liteRouterUsageDailyState ??= { days: new Map(), timer: null };
 
+const quarantineReadyDBs = new WeakSet();
+
+function ensureUsageQuarantine(db) {
+  if (quarantineReadyDBs.has(db)) return true;
+  try {
+    db.run(`CREATE TABLE IF NOT EXISTS usageDailyQuarantine (dateKey TEXT PRIMARY KEY, data TEXT NOT NULL, quarantinedAt TEXT NOT NULL)`);
+    quarantineReadyDBs.add(db);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function quarantineDay(db, dateKey, data) {
+  if (!ensureUsageQuarantine(db)) return;
+  try {
+    db.run(
+      `INSERT INTO usageDailyQuarantine(dateKey, data, quarantinedAt) VALUES(?, ?, ?)
+       ON CONFLICT(dateKey) DO UPDATE SET data = excluded.data, quarantinedAt = excluded.quarantinedAt`,
+      [dateKey, String(data), new Date().toISOString()]
+    );
+  } catch {}
+}
+
+function parseValidDay(data) {
+  const day = parseJson(data, null);
+  return isValidUsageDay(day) ? day : null;
+}
+
 function getCachedDay(db, dateKey) {
   let slot = dailyState.days.get(dateKey);
   if (!slot) {
     const row = db.get(`SELECT data FROM usageDaily WHERE dateKey = ?`, [dateKey]);
-    slot = { day: row ? parseJson(row.data, {}) : emptyDay(), dirty: false };
+    let day = row ? parseValidDay(row.data) : emptyDay();
+    if (row && !day) {
+      quarantineDay(db, dateKey, row.data);
+      day = emptyDay();
+    }
+    slot = { day, dirty: false };
     dailyState.days.set(dateKey, slot);
+  } else if (!isValidUsageDay(slot.day)) {
+    quarantineDay(db, dateKey, stringifyJson(slot.day));
+    slot.day = emptyDay();
+    slot.dirty = true;
   }
   return slot;
 }
@@ -108,49 +188,68 @@ function scheduleDailyFlush() {
   dailyState.timer.unref?.();
 }
 
+const tombstoneReadyDBs = new WeakSet();
+
+function ensureEventTombstones(db) {
+  if (tombstoneReadyDBs.has(db)) return true;
+  try {
+    db.run(`CREATE TABLE IF NOT EXISTS usageEventTombstones (eventId TEXT PRIMARY KEY, prunedAt TEXT NOT NULL)`);
+    tombstoneReadyDBs.add(db);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function writeUsageBatch(db, entries) {
   if (!entries.length) return [];
 
+  const hasTombstones = ensureEventTombstones(db);
+  const normalized = entries.map((rawEntry) => sanitizeUsageEntry(rawEntry));
+  const eventIds = [...new Set(normalized.map((entry) => (typeof entry.eventId === "string" && entry.eventId ? entry.eventId : null)).filter(Boolean))];
+  const existingEvents = new Map();
+  const tombstoned = new Set();
+  if (eventIds.length) {
+    const placeholders = eventIds.map(() => "?").join(",");
+    for (const row of db.all(`SELECT id, eventId, endpoint FROM usageHistory WHERE eventId IN (${placeholders})`, eventIds)) {
+      existingEvents.set(row.eventId, { id: row.id, endpoint: row.endpoint });
+    }
+    if (hasTombstones) {
+      for (const row of db.all(`SELECT eventId FROM usageEventTombstones WHERE eventId IN (${placeholders})`, eventIds)) {
+        tombstoned.add(row.eventId);
+      }
+    }
+  }
+
   const insertedEntries = [];
   const rollup = new Map();
+  const daily = new Map();
   let insertedCount = 0;
 
   try {
   db.transaction(() => {
-    for (const rawEntry of entries) {
-      const entry = sanitizeUsageEntry(rawEntry);
+    for (const entry of normalized) {
+      const eventId = typeof entry.eventId === "string" && entry.eventId ? entry.eventId : null;
       const tokens = entry.tokens || {};
       const promptTokens = tokens.prompt_tokens || tokens.input_tokens || 0;
       const completionTokens = tokens.completion_tokens || tokens.output_tokens || 0;
 
-      const existing = db.get(
-        `SELECT id, endpoint FROM usageHistory
-         WHERE timestamp = ?
-           AND COALESCE(provider, '') = COALESCE(?, '')
-           AND COALESCE(model, '') = COALESCE(?, '')
-           AND COALESCE(connectionId, '') = COALESCE(?, '')
-           AND COALESCE(apiKey, '') = COALESCE(?, '')
-           AND promptTokens = ?
-           AND completionTokens = ?
-         ORDER BY id DESC LIMIT 1`,
-        [
-          entry.timestamp, entry.provider || null, entry.model || null,
-          entry.connectionId || null, entry.apiKey || null,
-          promptTokens, completionTokens,
-        ]
-      );
-
-      if (existing) {
-        if (!existing.endpoint && entry.endpoint) {
-          db.run(`UPDATE usageHistory SET endpoint = ? WHERE id = ?`, [entry.endpoint, existing.id]);
+      if (eventId) {
+        const existing = existingEvents.get(eventId);
+        if (existing) {
+          if (!existing.endpoint && entry.endpoint) {
+            db.run(`UPDATE usageHistory SET endpoint = ? WHERE eventId = ?`, [entry.endpoint, eventId]);
+            existing.endpoint = entry.endpoint;
+          }
+          continue;
         }
-        continue;
+        if (tombstoned.has(eventId)) continue;
       }
 
-      db.run(
-        `INSERT INTO usageHistory(timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta, latencyMs, ttftMs, errorText) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      const insertResult = db.run(
+        `INSERT INTO usageHistory(eventId, timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta, latencyMs, ttftMs, errorText) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
-          entry.timestamp, entry.provider || null, entry.model || null,
+          eventId, entry.timestamp, entry.provider || null, entry.model || null,
           entry.connectionId || null, entry.apiKey || null, entry.endpoint || null,
           promptTokens, completionTokens, entry.cost || 0, entry.status || "ok",
           stringifyJson(tokens), stringifyJson({}),
@@ -159,6 +258,7 @@ function writeUsageBatch(db, entries) {
           entry.errorText ? String(entry.errorText).slice(0, 500) : null,
         ]
       );
+      if (eventId) existingEvents.set(eventId, { id: insertResult?.lastInsertRowid ?? null, endpoint: entry.endpoint || null });
 
       insertedCount++;
       insertedEntries.push(entry);
@@ -200,17 +300,37 @@ function writeUsageBatch(db, entries) {
         [String(next)]
       );
     }
+
+    for (const entry of insertedEntries) {
+      const dateKey = getLocalDateKey(entry.timestamp);
+      let day = daily.get(dateKey);
+      if (!day) {
+        day = structuredClone(getCachedDay(db, dateKey).day);
+        daily.set(dateKey, day);
+      }
+      aggregateEntryToDay(day, entry);
+    }
+    for (const [dateKey, day] of daily) {
+      db.run(
+        `INSERT INTO usageDaily(dateKey, data) VALUES(?, ?) ON CONFLICT(dateKey) DO UPDATE SET data = excluded.data`,
+        [dateKey, stringifyJson(day)]
+      );
+    }
   });
+  for (const [dateKey, day] of daily) {
+    const slot = dailyState.days.get(dateKey);
+    if (slot) {
+      slot.day = day;
+      slot.dirty = false;
+    } else {
+      dailyState.days.set(dateKey, { day, dirty: false });
+    }
+  }
   } catch (err) {
     clearRollupKeyCache(db);
     throw err;
   }
 
-  for (const entry of insertedEntries) {
-    const slot = getCachedDay(db, getLocalDateKey(entry.timestamp));
-    aggregateEntryToDay(slot.day, entry);
-    slot.dirty = true;
-  }
   settleBudgetSpend(entries);
   if (insertedEntries.length) scheduleDailyFlush();
 
@@ -242,6 +362,22 @@ export async function pruneUsageHistory({ force = false, now = Date.now() } = {}
     if (!Number.isFinite(days) || days <= 0) return 0;
     const db = await getAdapter();
     const cutoff = new Date(now - days * 86400000).toISOString();
+    if (ensureEventTombstones(db)) {
+      db.run(
+        `INSERT OR IGNORE INTO usageEventTombstones(eventId, prunedAt)
+         SELECT eventId, ? FROM usageHistory WHERE eventId IS NOT NULL AND timestamp < ?`,
+        [new Date(now).toISOString(), cutoff]
+      );
+      if (USAGE_TOMBSTONE_RETENTION_MS > 0) {
+        db.run(`DELETE FROM usageEventTombstones WHERE prunedAt < ?`, [new Date(now - USAGE_TOMBSTONE_RETENTION_MS).toISOString()]);
+      }
+      db.run(
+        `DELETE FROM usageEventTombstones WHERE eventId NOT IN (
+           SELECT eventId FROM usageEventTombstones ORDER BY prunedAt DESC, eventId DESC LIMIT ?
+         )`,
+        [USAGE_TOMBSTONE_MAX]
+      );
+    }
     const res = db.run(`DELETE FROM usageHistory WHERE timestamp < ?`, [cutoff]);
     return res?.changes || 0;
   } catch (e) {
@@ -250,40 +386,127 @@ export async function pruneUsageHistory({ force = false, now = Date.now() } = {}
   }
 }
 
-function scheduleUsageFlush(delay = USAGE_FLUSH_INTERVAL_MS) {
-  if (usageWriteBuffer.timer || usageWriteBuffer.flushing) return;
+function scheduleUsageFlush(delay = USAGE_FLUSH_INTERVAL_MS, hasReadyHint = false) {
+  if (usageWriteBuffer.flushing) return;
+  const now = Date.now();
+  let wait = delay;
+  if (!hasReadyHint) {
+    let hasReady = false;
+    let earliest = Infinity;
+    for (const item of usageWriteBuffer.items) {
+      if (!item.retryAfter || item.retryAfter <= now) {
+        hasReady = true;
+        break;
+      }
+      if (item.retryAfter < earliest) earliest = item.retryAfter;
+    }
+    wait = hasReady || earliest === Infinity ? delay : Math.max(10, earliest - now);
+  }
+  const dueAt = now + wait;
+  if (usageWriteBuffer.timer) {
+    if (usageWriteBuffer.timerDueAt > 0 && usageWriteBuffer.timerDueAt <= dueAt) return;
+    clearTimeout(usageWriteBuffer.timer);
+    usageWriteBuffer.timer = null;
+  }
+  usageWriteBuffer.timerDueAt = dueAt;
   usageWriteBuffer.timer = setTimeout(() => {
     usageWriteBuffer.timer = null;
+    usageWriteBuffer.timerDueAt = 0;
     flushUsageQueue({ drainAll: false }).catch((e) => {
       console.error("Failed to flush usage stats:", e);
     });
-  }, delay);
+  }, wait);
   usageWriteBuffer.timer?.unref?.();
 }
 
+function maybeFlushUsageQueue() {
+  flushUsageQueue({ drainAll: false }).catch((e) => {
+    console.error("Failed to flush usage stats:", e);
+  });
+}
+
 function settlePersistedBatch(batch) {
-  for (const item of batch) item.resolve?.(true);
-}
-
-function handleUsageBatchFailure(batch, error) {
-  const retry = [];
-  const dropped = [];
   for (const item of batch) {
-    item.attempts = (item.attempts || 0) + 1;
-    if (item.attempts < 3) retry.push(item);
-    else dropped.push(item);
+    clearItemDegraded(item);
+    item.resolve?.(true);
   }
-  for (const item of dropped) item.reject?.(error);
-  settleBudgetSpend(dropped.map((item) => item.entry));
-  if (retry.length) usageWriteBuffer.items.unshift(...retry);
-  console.error(`Failed to persist usage batch (${batch.length} events):`, error);
 }
 
-export async function flushUsageQueue({ drainAll = true } = {}) {
+function failUsageItem(item, error) {
+  item.attempts = (item.attempts || 0) + 1;
+  item.retryAfter = Date.now() + retryDelay(item.attempts);
+  markItemDegraded(item);
+  usageWriteBuffer.items.push(item);
+  console.error(`Failed to persist usage event (${item.attempts} attempts):`, error);
+}
+
+async function resolveKeyIdentity(prepared, rawApiKey) {
+  if (prepared.budgetKeyId || prepared.limitKeyId) return;
+  if (!rawApiKey) {
+    if (prepared.apiKey) throw new Error("API key identity missing for usage accounting");
+    return;
+  }
+  const { getApiKeyByKey } = await import("./apiKeysRepo.js");
+  const record = await getApiKeyByKey(rawApiKey);
+  if (!record) throw new Error("API key not found for usage accounting");
+  if (!prepared.budgetKeyId) prepared.budgetKeyId = record.id;
+  if (!prepared.limitKeyId) prepared.limitKeyId = record.id;
+}
+
+async function resolveKeyIdentityByFingerprint(prepared) {
+  if (prepared.budgetKeyId || prepared.limitKeyId) return;
+  const fingerprint = prepared.apiKey;
+  if (!fingerprint) return;
+  const { getApiKeys } = await import("./apiKeysRepo.js");
+  const keys = await getApiKeys();
+  const record = keys.find((key) => key.key && fingerprintKey(key.key) === fingerprint);
+  if (!record) throw new Error("API key not found for usage accounting");
+  if (!prepared.budgetKeyId) prepared.budgetKeyId = record.id;
+  if (!prepared.limitKeyId) prepared.limitKeyId = record.id;
+}
+
+function resolveKeyIdentitySync(db, prepared) {
+  if (prepared.budgetKeyId || prepared.limitKeyId) return;
+  const fingerprint = prepared.apiKey;
+  if (!fingerprint) return;
+  const rows = db.all(`SELECT id, key FROM apiKeys`);
+  const record = rows.find((row) => row.key && fingerprintKey(row.key) === fingerprint);
+  if (!record) throw new Error("API key not found for usage accounting");
+  if (!prepared.budgetKeyId) prepared.budgetKeyId = record.id;
+  if (!prepared.limitKeyId) prepared.limitKeyId = record.id;
+}
+
+function notePreparedSpend(prepared) {
+  if (prepared.budgetNoted) return;
+  const keyId = prepared.budgetKeyId || prepared.limitKeyId;
+  if (!keyId) return;
+  const tokens = prepared.tokens || {};
+  prepared.budgetTokens = (tokens.prompt_tokens || tokens.input_tokens || 0) + (tokens.completion_tokens || tokens.output_tokens || 0);
+  prepared.budgetCost = Number(prepared.cost) || 0;
+  const ts = Date.parse(prepared.timestamp);
+  if (prepared.budgetKeyId) noteBudgetSpend({ keyId: prepared.budgetKeyId, tokens: prepared.budgetTokens, cost: prepared.budgetCost, ts });
+  if (prepared.limitKeyId) noteLimitSpend({ keyId: prepared.limitKeyId, tokens: prepared.budgetTokens, cost: prepared.budgetCost, ts });
+  prepared.budgetNoted = true;
+}
+
+async function resolveQueuedItem(item) {
+  const prepared = item.entry;
+  if (item.pricingPending) {
+    prepared.cost = await calculateCost(prepared.provider, prepared.model, prepared.tokens, prepared.requirePricing);
+    item.pricingPending = false;
+  }
+  if (item.lookupPending) {
+    await resolveKeyIdentityByFingerprint(prepared);
+    item.lookupPending = false;
+  }
+  notePreparedSpend(prepared);
+}
+
+export async function flushUsageQueue({ drainAll = true, force = false } = {}) {
   if (usageWriteBuffer.flushPromise) {
     await usageWriteBuffer.flushPromise;
     if (drainAll && usageWriteBuffer.items.length > 0) {
-      return flushUsageQueue({ drainAll: true });
+      return flushUsageQueue({ drainAll: true, force });
     }
     return usageWriteBuffer.items.length === 0;
   }
@@ -292,25 +515,84 @@ export async function flushUsageQueue({ drainAll = true } = {}) {
     clearTimeout(usageWriteBuffer.timer);
     usageWriteBuffer.timer = null;
   }
+  usageWriteBuffer.timerDueAt = 0;
   if (usageWriteBuffer.items.length === 0) return true;
 
   usageWriteBuffer.flushing = true;
   usageWriteBuffer.flushPromise = (async () => {
-    const db = await getAdapter();
-    do {
-      const batch = usageWriteBuffer.items.splice(0, Math.min(USAGE_BATCH_SIZE, usageWriteBuffer.items.length));
+    let db;
+    try {
+      db = await getAdapter();
+    } catch (error) {
+      for (const item of usageWriteBuffer.items) {
+        item.attempts = (item.attempts || 0) + 1;
+        item.retryAfter = Date.now() + retryDelay(item.attempts);
+        markItemDegraded(item);
+      }
+      throw error;
+    }
+    let anyFailure = false;
+    let lastError = null;
+    const attempted = new Set();
+    while (true) {
+      const now = Date.now();
+      const batch = [];
+      for (let i = 0; i < usageWriteBuffer.items.length && batch.length < USAGE_BATCH_SIZE;) {
+        const item = usageWriteBuffer.items[i];
+        if (!attempted.has(item) && (force || !item.retryAfter || item.retryAfter <= now)) {
+          batch.push(usageWriteBuffer.items.splice(i, 1)[0]);
+          attempted.add(item);
+        } else {
+          i++;
+        }
+      }
+      if (!batch.length) break;
+
+      const ready = [];
+      for (const item of batch) {
+        try {
+          await resolveQueuedItem(item);
+          ready.push(item);
+        } catch (error) {
+          anyFailure = true;
+          lastError = error;
+          failUsageItem(item, error);
+        }
+      }
+      if (!ready.length) {
+        if (!drainAll) break;
+        continue;
+      }
+
       try {
-        const entries = batch.map((item) => item.entry);
-        const inserted = writeUsageBatch(db, entries);
+        const inserted = writeUsageBatch(db, ready.map((item) => item.entry));
         onUsageBatchPersisted(inserted);
-        settlePersistedBatch(batch);
+        settlePersistedBatch(ready);
         pruneUsageHistory();
       } catch (error) {
-        handleUsageBatchFailure(batch, error);
-        throw error;
+        if (ready.length > 1) {
+          for (const item of ready) {
+            try {
+              const inserted = writeUsageBatch(db, [item.entry]);
+              onUsageBatchPersisted(inserted);
+              settlePersistedBatch([item]);
+              pruneUsageHistory();
+            } catch (itemError) {
+              anyFailure = true;
+              lastError = itemError;
+              failUsageItem(item, itemError);
+            }
+          }
+        } else {
+          anyFailure = true;
+          lastError = error;
+          failUsageItem(ready[0], error);
+        }
       }
       if (!drainAll) break;
-    } while (usageWriteBuffer.items.length > 0);
+    }
+
+    if (anyFailure && lastError) throw lastError;
     return usageWriteBuffer.items.length === 0;
   })();
 
@@ -330,18 +612,47 @@ function drainUsageSync() {
     clearTimeout(usageWriteBuffer.timer);
     usageWriteBuffer.timer = null;
   }
+  usageWriteBuffer.timerDueAt = 0;
   const db = getAdapterSync();
-  while (usageWriteBuffer.items.length > 0) {
-    const batch = usageWriteBuffer.items.splice(0, USAGE_BATCH_SIZE);
+  const queue = usageWriteBuffer.items.splice(0);
+  while (queue.length > 0) {
+    const batch = queue.splice(0, USAGE_BATCH_SIZE);
+    const ready = [];
+    for (const item of batch) {
+      if (item.pricingPending) {
+        usageWriteBuffer.items.push(item);
+        continue;
+      }
+      if (item.lookupPending) {
+        try {
+          resolveKeyIdentitySync(db, item.entry);
+          item.lookupPending = false;
+        } catch (e) {
+          usageWriteBuffer.items.push(item);
+          console.error("Failed to resolve usage key on drain:", e);
+          continue;
+        }
+      }
+      try {
+        notePreparedSpend(item.entry);
+        ready.push(item);
+      } catch (e) {
+        usageWriteBuffer.items.push(item);
+        console.error("Failed to prepare usage event on drain:", e);
+      }
+    }
+    if (!ready.length) continue;
     try {
-      const inserted = writeUsageBatch(db, batch.map((item) => item.entry));
+      const inserted = writeUsageBatch(db, ready.map((item) => item.entry));
       onUsageBatchPersisted(inserted);
-      settlePersistedBatch(batch);
+      settlePersistedBatch(ready);
     } catch (e) {
-      usageWriteBuffer.items.unshift(...batch);
-      for (const item of batch) item.reject?.(e);
+      for (const item of ready) {
+        markItemDegraded(item);
+        item.reject?.(e);
+      }
+      usageWriteBuffer.items.push(...ready);
       console.error("Failed to drain usage stats:", e);
-      break;
     }
   }
   try { flushUsageDailySync(); } catch (e) { console.error("Failed to flush usageDaily on drain:", e); }
@@ -349,71 +660,65 @@ function drainUsageSync() {
 
 globalThis.__liteRouterUsageDrainSync = drainUsageSync;
 
-async function noteKeyBudgetSpend(prepared, rawApiKey) {
-  if (!rawApiKey) return;
-  try {
-    const { getApiKeyByKey } = await import("./apiKeysRepo.js");
-    const record = await getApiKeyByKey(rawApiKey);
-    if (!record) return;
-    const tokens = prepared.tokens || {};
-    prepared.budgetKeyId = record.id;
-    prepared.budgetTokens = (tokens.prompt_tokens || tokens.input_tokens || 0) + (tokens.completion_tokens || tokens.output_tokens || 0);
-    prepared.budgetCost = Number(prepared.cost) || 0;
-    noteBudgetSpend({
-      keyId: record.id,
-      tokens: prepared.budgetTokens,
-      cost: prepared.budgetCost,
-      ts: Date.parse(prepared.timestamp),
-    });
-    prepared.limitKeyId = record.id;
-    noteLimitSpend({
-      keyId: record.id,
-      tokens: prepared.budgetTokens,
-      cost: prepared.budgetCost,
-      ts: Date.parse(prepared.timestamp),
-    });
-  } catch (e) {
-    console.error("Failed to note key budget spend:", e);
-  }
-}
-
 export async function saveRequestUsage(entry) {
   const prepared = {
     ...sanitizeUsageEntry(entry),
+    eventId: typeof entry.eventId === "string" && entry.eventId ? entry.eventId : randomUUID(),
     timestamp: entry.timestamp || new Date().toISOString(),
   };
-
-  try {
-    prepared.cost = await calculateCost(prepared.provider, prepared.model, prepared.tokens);
-  } catch (e) {
-    console.error("Failed to calculate usage cost:", e);
-    prepared.cost = Number(prepared.cost) || 0;
+  const explicitKeyId = typeof entry.keyId === "string" && entry.keyId ? entry.keyId : null;
+  if (explicitKeyId) {
+    if (!prepared.budgetKeyId) prepared.budgetKeyId = explicitKeyId;
+    if (!prepared.limitKeyId) prepared.limitKeyId = explicitKeyId;
   }
 
-  await noteKeyBudgetSpend(prepared, entry.apiKey);
+  let pricingPending = false;
+  try {
+    prepared.cost = await calculateCost(prepared.provider, prepared.model, prepared.tokens, prepared.requirePricing);
+  } catch (e) {
+    pricingPending = true;
+    console.error("Failed to calculate usage cost:", e);
+  }
+
+  let lookupPending = false;
+  try {
+    await resolveKeyIdentity(prepared, entry.apiKey);
+    if (!pricingPending) notePreparedSpend(prepared);
+  } catch (e) {
+    lookupPending = true;
+    console.error("Failed to note key budget spend:", e);
+  }
 
   return new Promise((resolve, reject) => {
+    const item = {
+      entry: prepared,
+      resolve,
+      reject,
+      attempts: pricingPending || lookupPending ? 1 : 0,
+      retryAfter: pricingPending || lookupPending ? Date.now() + retryDelay(1) : 0,
+      pricingPending,
+      lookupPending,
+    };
     const enqueue = async () => {
-      try {
-        while (usageWriteBuffer.items.length >= USAGE_MAX_BUFFERED) {
-          await flushUsageQueue({ drainAll: false });
+      while (usageWriteBuffer.items.length >= USAGE_MAX_BUFFERED) {
+        try { await flushUsageQueue({ drainAll: false }); } catch {}
+        if (usageWriteBuffer.items.length >= USAGE_MAX_BUFFERED) {
+          settleBudgetSpend([prepared]);
+          throw new Error("Usage write queue is full");
         }
-
-        usageWriteBuffer.items.push({ entry: prepared, resolve, reject, attempts: 0 });
-
-        if (usageWriteBuffer.items.length >= USAGE_BATCH_SIZE) {
-          flushUsageQueue({ drainAll: false }).catch(() => {
-          });
-        } else {
-          scheduleUsageFlush();
-        }
-      } catch (error) {
-        settleBudgetSpend([prepared]);
-        reject(error);
+      }
+      usageWriteBuffer.items.push(item);
+      if (pricingPending || lookupPending) markItemDegraded(item);
+      if (usageWriteBuffer.items.length >= USAGE_BATCH_SIZE) {
+        maybeFlushUsageQueue();
+      } else {
+        scheduleUsageFlush(USAGE_FLUSH_INTERVAL_MS, !(pricingPending || lookupPending));
       }
     };
-
-    enqueue();
+    enqueue().catch((error) => {
+      clearItemDegraded(item);
+      reject(error);
+    });
   });
 }
 
@@ -423,7 +728,8 @@ const parsedDays = new Map();
 function parseDay(dateKey, data) {
   const hit = parsedDays.get(dateKey);
   if (hit && hit.data === data) return hit.day;
-  const day = parseJson(data, {});
+  const parsed = parseJson(data, null);
+  const day = isValidUsageDay(parsed) ? parsed : null;
   parsedDays.delete(dateKey);
   parsedDays.set(dateKey, { data, day });
   if (parsedDays.size > PARSED_DAY_LIMIT) parsedDays.delete(parsedDays.keys().next().value);
@@ -441,15 +747,34 @@ function loadDaysInRange(adapter, maxDays) {
     ? adapter.all(`SELECT dateKey, data FROM usageDaily`)
     : adapter.all(`SELECT dateKey, data FROM usageDaily WHERE dateKey >= ?`, [cutoffKey]);
   const days = new Map();
-  for (const r of rows) days.set(r.dateKey, parseDay(r.dateKey, r.data));
+  for (const r of rows) {
+    const day = parseDay(r.dateKey, r.data);
+    if (day) days.set(r.dateKey, day);
+  }
   for (const [dateKey, slot] of dailyState.days) {
-    if (slot.dirty && (cutoffKey == null || dateKey >= cutoffKey)) days.set(dateKey, slot.day);
+    if (slot.dirty && isValidUsageDay(slot.day) && (cutoffKey == null || dateKey >= cutoffKey)) days.set(dateKey, slot.day);
   }
   return [...days].map(([dateKey, day]) => ({ dateKey, day }));
 }
 
 const LIVE_STATS_TTL_MS = Math.max(0, Number(process.env.LIVE_STATS_TTL_MS || 3000));
 const liveAggCache = new Map();
+const liveSnapshotCache = new Map();
+
+function getLiveSnapshot(db, period, cutoff) {
+  let byPeriod = liveSnapshotCache.get(db);
+  if (!byPeriod) {
+    byPeriod = new Map();
+    liveSnapshotCache.set(db, byPeriod);
+  }
+  const hit = byPeriod.get(period);
+  const now = Date.now();
+  const stableCutoff = period === "today" || period === "all";
+  if (hit && now - hit.at < LIVE_STATS_TTL_MS && (!stableCutoff || hit.cutoff === cutoff)) return hit;
+  const snap = { at: now, cutoff };
+  byPeriod.set(period, snap);
+  return snap;
+}
 
 const ROLLUP_AGG = `SELECT k.provider, k.model, k.connectionId, k.apiKey, k.endpoint, r.n, r.promptTokens, r.completionTokens, r.cachedTokens, r.cost, r.firstTs, r.lastTs
   FROM (SELECT keyId, SUM(n) AS n, SUM(promptTokens) AS promptTokens, SUM(completionTokens) AS completionTokens,
@@ -485,12 +810,12 @@ function computeLiveAggregate(db, cutoff) {
     .map((r) => ({ ...r, provider: nn(r.provider), model: nn(r.model), connectionId: nn(r.connectionId), apiKey: nn(r.apiKey), endpoint: nn(r.endpoint), lastTs: r.lastTs }));
 }
 
-function getLiveHistoryAggregate(db, period, cutoff) {
+export function getLiveHistoryAggregate(db, period, cutoff) {
+  const snap = getLiveSnapshot(db, period, cutoff);
   const hit = liveAggCache.get(period);
-  const now = Date.now();
-  if (hit && hit.dbRef === db && now - hit.at < LIVE_STATS_TTL_MS && (period !== "today" || hit.cutoff === cutoff)) return hit.rows;
-  const rows = computeLiveAggregate(db, cutoff);
-  liveAggCache.set(period, { at: now, dbRef: db, cutoff, rows });
+  if (hit && hit.dbRef === db && hit.snap === snap) return hit.rows;
+  const rows = computeLiveAggregate(db, snap.cutoff);
+  liveAggCache.set(period, { dbRef: db, snap, rows });
   return rows;
 }
 
@@ -501,39 +826,39 @@ function cacheRatio(read, create) {
   return total > 0 ? read / total : null;
 }
 
-function getLiveCacheTotals(db, period, cutoff, provider = null) {
+export function getLiveCacheTotals(db, period, cutoff, provider = null) {
+  const snap = getLiveSnapshot(db, period, cutoff);
   const key = provider ? `${period}\u0000${provider}` : period;
   const hit = cacheTotalsCache.get(key);
-  const now = Date.now();
-  if (hit && hit.dbRef === db && now - hit.at < LIVE_STATS_TTL_MS && hit.cutoff === cutoff) return hit.totals;
+  if (hit && hit.dbRef === db && hit.snap === snap) return hit.totals;
   const row = db.get(
     `SELECT
        COALESCE(SUM(CASE WHEN json_valid(tokens) THEN COALESCE(NULLIF(json_extract(tokens,'$.cache_read_input_tokens'),0), json_extract(tokens,'$.cached_tokens'), 0) ELSE 0 END), 0) AS readTokens,
        COALESCE(SUM(CASE WHEN json_valid(tokens) THEN COALESCE(NULLIF(json_extract(tokens,'$.cache_creation_input_tokens'),0), json_extract(tokens,'$.prompt_tokens_details.cache_creation_tokens'), 0) ELSE 0 END), 0) AS createTokens
      FROM usageHistory WHERE timestamp >= ?${provider ? " AND provider = ?" : ""}`,
-    provider ? [cutoff, provider] : [cutoff]
+    provider ? [snap.cutoff, provider] : [snap.cutoff]
   );
   const totals = { readTokens: row?.readTokens || 0, createTokens: row?.createTokens || 0 };
-  cacheTotalsCache.set(key, { at: now, dbRef: db, cutoff, totals });
+  cacheTotalsCache.set(key, { dbRef: db, snap, totals });
   return totals;
 }
 
 export const GPT_CACHE_PROVIDERS = ["chatgpt", "openai"];
 
-function getLiveInputCacheTotals(db, period, cutoff, providers) {
+export function getLiveInputCacheTotals(db, period, cutoff, providers) {
+  const snap = getLiveSnapshot(db, period, cutoff);
   const key = `${period}\u0000input:${providers.join(",")}`;
   const hit = cacheTotalsCache.get(key);
-  const now = Date.now();
-  if (hit && hit.dbRef === db && now - hit.at < LIVE_STATS_TTL_MS && hit.cutoff === cutoff) return hit.totals;
+  if (hit && hit.dbRef === db && hit.snap === snap) return hit.totals;
   const row = db.get(
     `SELECT
        COALESCE(SUM(promptTokens), 0) AS inputTokens,
        COALESCE(SUM(CASE WHEN json_valid(tokens) THEN COALESCE(json_extract(tokens,'$.cached_tokens'), json_extract(tokens,'$.prompt_tokens_details.cached_tokens'), 0) ELSE 0 END), 0) AS cachedTokens
      FROM usageHistory WHERE timestamp >= ? AND provider IN (${providers.map(() => "?").join(",")})`,
-    [cutoff, ...providers]
+    [snap.cutoff, ...providers]
   );
   const totals = { inputTokens: row?.inputTokens || 0, cachedTokens: row?.cachedTokens || 0 };
-  cacheTotalsCache.set(key, { at: now, dbRef: db, cutoff, totals });
+  cacheTotalsCache.set(key, { dbRef: db, snap, totals });
   return totals;
 }
 
@@ -544,7 +869,7 @@ function applyGptCacheStats(stats, db, period, cutoff) {
   stats.gptCacheEfficiency = inputCacheShare(gpt.cachedTokens, gpt.inputTokens);
 }
 
-export function _resetLiveStatsCache() { liveAggCache.clear(); cacheTotalsCache.clear(); }
+export function _resetLiveStatsCache() { liveAggCache.clear(); cacheTotalsCache.clear(); liveSnapshotCache.clear(); }
 
 export async function getUsageStats(period = "all") {
   const db = await getAdapter();

@@ -1,5 +1,5 @@
 import { bumpConfigVersion } from "../configVersion.js";
-import { safeEqual } from "@/shared/utils/safeEqual.js";
+import { digestEqual, digestSecret } from "@/shared/utils/safeEqual.js";
 import { getAdapter } from "../driver.js";
 import { keyAccessFromColumns, keyAccessToColumns } from "@/shared/utils/keyAccess.js";
 import { budgetToColumns, storedBudget } from "@/shared/utils/keyBudget.js";
@@ -12,10 +12,10 @@ const keyCache = global.__liteRouterApiKeyCache ??= { rows: null, expiresAt: 0 }
 const CACHE_TTL_MS = 5000;
 function invalidateApiKeyCache() { keyCache.rows = null; keyCache.expiresAt = 0; bumpConfigVersion(); }
 
-function findRowByKey(rows, key) {
+function findRowByKey(rows, keyDigest) {
   let found = null;
   for (const row of rows) {
-    if (safeEqual(row.key, key) && !found) found = row;
+    if (digestEqual(row.keyDigest, keyDigest) && !found) found = row;
   }
   return found;
 }
@@ -23,7 +23,10 @@ function findRowByKey(rows, key) {
 async function allKeys() {
   if (keyCache.rows && keyCache.expiresAt > Date.now()) return keyCache.rows;
   const db = await getAdapter();
-  keyCache.rows = db.all(`SELECT id, key, name, isActive, accessRestricted, accessAllow, budgetPeriod, budgetMaxTokens, budgetMaxCost, limitType, limitValue, limitReset, expiresAt FROM apiKeys`);
+  keyCache.rows = db.all(`SELECT id, key, name, isActive, accessRestricted, accessAllow, budgetPeriod, budgetMaxTokens, budgetMaxCost, limitType, limitValue, limitReset, expiresAt FROM apiKeys`).map((row) => {
+    const { key, ...meta } = row;
+    return { ...meta, keyDigest: digestSecret(key) };
+  });
   keyCache.expiresAt = Date.now() + CACHE_TTL_MS;
   return keyCache.rows;
 }
@@ -78,7 +81,13 @@ export async function getApiKeyById(id) {
 
 export async function getApiKeyByKey(key) {
   if (!key) return null;
-  return rowToKey(findRowByKey(await allKeys(), key));
+  const keyDigest = digestSecret(key);
+  const cached = findRowByKey(await allKeys(), keyDigest);
+  if (!cached) return null;
+  const db = await getAdapter();
+  const row = db.get(`SELECT * FROM apiKeys WHERE id = ?`, [cached.id]);
+  if (!row || !digestEqual(digestSecret(row.key), keyDigest)) return null;
+  return rowToKey(row);
 }
 
 export async function createApiKey(name, machineId, limits = {}) {
@@ -149,7 +158,7 @@ export async function deleteApiKey(id) {
 
 export async function validateApiKey(key) {
   if (!key) return false;
-  const row = findRowByKey(await allKeys(), key);
+  const row = findRowByKey(await allKeys(), digestSecret(key));
   if (!row || isKeyExpired(row)) return false;
   return row.isActive === 1 || row.isActive === true;
 }

@@ -102,8 +102,6 @@ export const ZED_HOSTED_CONFIG = {
   oauthTimeoutMs: 600_000,
 };
 
-export const OAUTH_TIMEOUT = 300000;
-
 export const PROVIDERS = {
   CLAUDE: "claude",
   CHATGPT: "chatgpt",

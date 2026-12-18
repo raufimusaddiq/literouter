@@ -1,6 +1,6 @@
 
 import { fetchZedAuthenticatedUser } from "../../shared/zedAuth.js";
-import { parseResetTime, toFiniteNumber } from "./shared.js";
+import { parseResetTime, toFiniteNumber, rethrowIfAborted } from "./shared.js";
 
 export function formatZedPlanLabel(rawPlan) {
   const raw = String(rawPlan || "").trim();
@@ -170,6 +170,7 @@ export async function getZedUsage(
   accessToken = null,
   providerSpecificData = {},
   proxyOptions = null,
+  signal = null,
 ) {
   const psd = providerSpecificData || {};
   const userId = psd.userId;
@@ -187,9 +188,10 @@ export async function getZedUsage(
   };
 
   try {
-    const userInfo = await fetchZedAuthenticatedUser(credentials, { proxyOptions });
+    const userInfo = await fetchZedAuthenticatedUser(credentials, { proxyOptions, signal });
     return parseZedAuthenticatedUserUsage(userInfo);
   } catch (error) {
+    rethrowIfAborted(signal, error);
     const status = error?.status;
     if (status === 401 || status === 403) {
       return {

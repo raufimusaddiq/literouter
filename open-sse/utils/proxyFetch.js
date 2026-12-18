@@ -66,6 +66,30 @@ function isBodyReplaySafe(body) {
   return body == null || typeof body === "string" || body instanceof URLSearchParams;
 }
 
+const IDEMPOTENT_METHODS = new Set(["GET", "HEAD", "OPTIONS", "TRACE", "PUT", "DELETE"]);
+
+function hasIdempotencyKey(headers) {
+  if (!headers) return false;
+  try {
+    const normalized = headers instanceof Headers ? headers : new Headers(headers);
+    return Boolean(normalized.get("idempotency-key") || normalized.get("x-idempotency-key"));
+  } catch {
+    return false;
+  }
+}
+
+function isReplaySafeRequest(options, url) {
+  if (!isBodyReplaySafe(options?.body)) return false;
+  const method = String(options?.method || (url && typeof url === "object" ? url.method : "") || "GET").toUpperCase();
+  return IDEMPOTENT_METHODS.has(method) || hasIdempotencyKey(options?.headers);
+}
+
+function isUnsentProxyError(error) {
+  if (!error || error.name === "AbortError") return false;
+  const code = error?.cause?.code || error?.code || "";
+  return NON_STALE_SOCKET_ERROR_CODES.has(code);
+}
+
 const BACKSTOP_PHASES = {
   headers: { name: "HeadersTimeoutError", code: "UND_ERR_HEADERS_TIMEOUT", message: "Headers Timeout Error" },
   body: { name: "BodyTimeoutError", code: "UND_ERR_BODY_TIMEOUT", message: "Body Timeout Error" },
@@ -77,7 +101,7 @@ function backstopTimeoutError(phase) {
   return Object.assign(new TypeError("fetch failed"), { cause });
 }
 
-function wrapBodyWithIdleBackstop(response, arm, disarm) {
+function wrapBodyWithIdleBackstop(response, arm, disarm, callerSignal) {
   if (!(response instanceof Response) || !response.body) {
     disarm();
     return response;
@@ -87,6 +111,8 @@ function wrapBodyWithIdleBackstop(response, arm, disarm) {
   const body = new ReadableStream({
     async pull(controller) {
       arm("body");
+      const onAbort = () => disarm();
+      callerSignal?.addEventListener("abort", onAbort, { once: true });
       try {
         const { done, value } = await reader.read();
         disarm();
@@ -95,6 +121,8 @@ function wrapBodyWithIdleBackstop(response, arm, disarm) {
       } catch (err) {
         disarm();
         try { controller.error(err); } catch {}
+      } finally {
+        callerSignal?.removeEventListener("abort", onAbort);
       }
     },
     async cancel(reason) {
@@ -112,14 +140,21 @@ async function fetchWithBackstop(url, options) {
   let timer = null;
   const callerSignal = options?.signal;
   const disarm = () => { if (timer) { clearTimeout(timer); timer = null; } };
-  const arm = (phase) => { disarm(); timer = setTimeout(() => controller.abort(backstopTimeoutError(phase)), UNDICI_BACKSTOP_MS); };
+  const arm = (phase) => {
+    disarm();
+    timer = setTimeout(() => {
+      timer = null;
+      controller.abort(backstopTimeoutError(phase));
+    }, UNDICI_BACKSTOP_MS);
+    timer.unref?.();
+  };
   const onCallerAbort = () => disarm();
   callerSignal?.addEventListener("abort", onCallerAbort, { once: true });
   const signal = callerSignal ? AbortSignal.any([callerSignal, controller.signal]) : controller.signal;
   arm("headers");
   try {
     const response = await originalFetch(url, { ...options, signal });
-    return wrapBodyWithIdleBackstop(response, arm, disarm);
+    return wrapBodyWithIdleBackstop(response, arm, disarm, callerSignal);
   } catch (err) {
     disarm();
     throw err;
@@ -128,19 +163,34 @@ async function fetchWithBackstop(url, options) {
   }
 }
 
-async function fetchWithStaleReplay(url, options, forceFreshSocket = false) {
+function budgetExhaustedError() {
+  const error = new Error("Outbound request send budget exhausted");
+  error.code = "OUTBOUND_BUDGET_EXHAUSTED";
+  return error;
+}
+
+function claimSend(budget) {
+  if (budget && !budget.claim()) throw budgetExhaustedError();
+}
+
+async function fetchWithStaleReplay(url, options, forceFreshSocket = false, budget = null) {
+  const send = async (fresh) => {
+    claimSend(budget);
+    return fetchWithBackstop(url, fresh ? { ...options, keepalive: false } : options);
+  };
   try {
-    return await fetchWithBackstop(url, forceFreshSocket ? { ...options, keepalive: false } : options);
+    return await send(forceFreshSocket);
   } catch (err) {
     if (
       !forceFreshSocket
       && !options?.signal?.aborted
-      && isBodyReplaySafe(options?.body)
+      && isReplaySafeRequest(options, url)
       && isFreshSocketReplayEnabled()
       && isStaleSocketError(err)
+      && (!budget || budget.canSend())
     ) {
       dbg("FETCH", `stale keep-alive socket (${err.cause?.code || err.code || err.message}), retrying on fresh socket: ${url}`);
-      return fetchWithStaleReplay(url, options, true);
+      return send(true);
     }
     throw err;
   }
@@ -236,8 +286,11 @@ function guardProxyRuntime(proxyOptions) {
   console.warn(`${message}; sending direct`);
 }
 
-export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
-  if (options?.proxy) return originalFetch(url, options);
+export async function proxyAwareFetch(url, options = {}, proxyOptions = null, budget = null) {
+  if (options?.proxy) {
+    claimSend(budget);
+    return fetchWithBackstop(url, options);
+  }
 
   const targetUrl = typeof url === "string" ? url : url.toString();
 
@@ -252,7 +305,8 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
       "x-relay-target": `${parsed.protocol}//${parsed.host}`,
       "x-relay-path": `${parsed.pathname}${parsed.search}`,
     };
-    return originalFetch(vercelRelayUrl, { ...options, headers: relayHeaders });
+    claimSend(budget);
+    return fetchWithBackstop(vercelRelayUrl, { ...options, headers: relayHeaders });
   }
 
   const proxyUrl = resolveProxyUrl(targetUrl, proxyOptions);
@@ -260,13 +314,16 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
   if (proxyUrl) {
     guardProxyRuntime(proxyOptions);
     try {
-      return await fetchWithStaleReplay(url, { ...options, proxy: proxyUrl }, proxyOptions?.forceFreshSocket === true);
+      return await fetchWithStaleReplay(url, { ...options, proxy: proxyUrl }, proxyOptions?.forceFreshSocket === true, budget);
     } catch (proxyError) {
       if (proxyOptions?.strictProxy === true) {
         throw new Error(`[ProxyFetch] Proxy required but failed (strictProxy=true): ${proxyError.message}`);
       }
+      if (options?.signal?.aborted) throw proxyError;
+      if (budget && !budget.canSend()) throw proxyError;
+      if (!isUnsentProxyError(proxyError)) throw proxyError;
       console.warn(`[ProxyFetch] Proxy failed, falling back to direct: ${proxyError.message}`);
-      return fetchWithStaleReplay(url, options, proxyOptions?.forceFreshSocket === true);
+      return fetchWithStaleReplay(url, options, proxyOptions?.forceFreshSocket === true, budget);
     }
   }
 
@@ -275,7 +332,7 @@ export async function proxyAwareFetch(url, options = {}, proxyOptions = null) {
   }
 
   const forceFreshSocket = proxyOptions?.forceFreshSocket === true;
-  return fetchWithStaleReplay(url, options, forceFreshSocket);
+  return fetchWithStaleReplay(url, options, forceFreshSocket, budget);
 }
 
 async function patchedFetch(url, options = {}) {

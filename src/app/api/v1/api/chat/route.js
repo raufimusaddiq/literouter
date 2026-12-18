@@ -11,15 +11,33 @@ export async function OPTIONS() {
   });
 }
 
-export async function POST(request) {
-  const clonedReq = request.clone();
-  let modelName = "llama3.2";
+export async function handleOllamaChat(request, chatHandler = handleChat) {
+  let body;
+  let parseError = null;
   try {
-    const body = await clonedReq.json();
-    modelName = body.model || "llama3.2";
-  } catch {}
+    body = await request.json();
+  } catch (error) {
+    parseError = error;
+  }
+  const modelName = body?.model || "llama3.2";
 
-  const response = await handleChat(request);
+  const chatRequest = {
+    url: request.url,
+    method: request.method,
+    headers: request.headers,
+    signal: request.signal,
+    json: async () => {
+      if (parseError) throw parseError;
+      return body;
+    }
+  };
+
+  const response = await chatHandler(chatRequest);
+  if (!response.ok) return response;
   return transformToOllama(response, modelName);
+}
+
+export async function POST(request) {
+  return handleOllamaChat(request);
 }
 

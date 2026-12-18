@@ -1,4 +1,5 @@
-import { refreshSignal } from "../utils/requestTimeouts.js";
+import { createRequestSignal, throwIfAborted } from "../utils/requestTimeouts.js";
+import { REFRESH_TIMEOUT_MS } from "../config/runtimeConfig.js";
 import { PROVIDERS } from "../config/providers.js";
 import { OAUTH_ENDPOINTS, REFRESH_LEAD_MS } from "../config/appConstants.js";
 import {
@@ -73,7 +74,7 @@ export function parseVertexSaJson(apiKey) {
 
 const vertexTokenCache = new Map();
 
-export async function refreshVertexToken(saJson, log) {
+export async function refreshVertexToken(saJson, log, options = {}) {
   const cacheKey = saJson.client_email;
   const cached = vertexTokenCache.get(cacheKey);
 
@@ -81,7 +82,11 @@ export async function refreshVertexToken(saJson, log) {
     return { accessToken: cached.token, expiresAt: cached.expiresAt };
   }
 
+  const { signal = null, deadline = null } = options || {};
+  const bounded = Boolean(signal || deadline != null);
+  const req = createRequestSignal(signal, { stream: false, totalTimeoutMs: REFRESH_TIMEOUT_MS, deadline });
   try {
+    throwIfAborted(req.signal);
     const { SignJWT, importPKCS8 } = await import("jose");
     log?.debug?.("TOKEN_REFRESH", `Vertex minting token for ${saJson.client_email}`);
     const privateKey = await importPKCS8(saJson.private_key.replace(/\\n/g, "\n"), "RS256");
@@ -96,7 +101,7 @@ export async function refreshVertexToken(saJson, log) {
       .sign(privateKey);
 
     const res = await fetch(OAUTH_ENDPOINTS.google.token, {
-      signal: refreshSignal(),
+      signal: req.signal,
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
@@ -119,8 +124,13 @@ export async function refreshVertexToken(saJson, log) {
 
     return { accessToken: access_token, expiresAt };
   } catch (error) {
+    const timeout = req.timeoutError();
+    if (timeout && bounded) throw timeout;
+    if (bounded && signal?.aborted) throwIfAborted(signal);
     log?.error?.("TOKEN_REFRESH", `Vertex token error: ${error.message}`);
     return null;
+  } finally {
+    req.dispose();
   }
 }
 
@@ -181,54 +191,6 @@ export async function refreshTokenByProvider(provider, credentials, log) {
   if (!credentials.refreshToken) return null;
   const handler = REFRESH_HANDLERS[provider];
   return handler ? handler(credentials, log) : refreshAccessToken(provider, credentials.refreshToken, credentials, log);
-}
-
-export function formatProviderCredentials(provider, credentials, log) {
-  const config = PROVIDERS[provider];
-  if (!config) {
-    log?.warn?.("TOKEN_REFRESH", `No configuration found for provider: ${provider}`);
-    return null;
-  }
-
-  switch (provider) {
-    case "gemini":
-      return {
-        apiKey: credentials.apiKey,
-        accessToken: credentials.accessToken,
-        projectId: credentials.projectId
-      };
-
-    case "claude":
-      return {
-        apiKey: credentials.apiKey,
-        accessToken: credentials.accessToken
-      };
-
-    case "iflow":
-    case "openai":
-    case "openrouter":
-    case "xai":
-    case "grok-cli":
-      return {
-        apiKey: credentials.apiKey,
-        accessToken: credentials.accessToken
-      };
-
-    case "antigravity":
-    case "gemini-cli":
-      return {
-        accessToken: credentials.accessToken,
-        refreshToken: credentials.refreshToken,
-        projectId: credentials.projectId
-      };
-
-    default:
-      return {
-        apiKey: credentials.apiKey,
-        accessToken: credentials.accessToken,
-        refreshToken: credentials.refreshToken
-      };
-  }
 }
 
 export async function refreshWithRetry(refreshFn, maxRetries = 3, log = null) {

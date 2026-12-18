@@ -2,6 +2,8 @@ import { BaseExecutor } from "./base.js";
 import { PROVIDERS } from "../config/providers.js";
 import { parseVertexSaJson, refreshVertexToken, refreshGoogleToken } from "../services/tokenRefresh.js";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
+import { createRequestSignal, createRequestBudget, throwIfAborted } from "../utils/requestTimeouts.js";
+import { FETCH_CONNECT_TIMEOUT_MS, NON_STREAM_TOTAL_TIMEOUT_MS } from "../config/runtimeConfig.js";
 
 const projectIdCache = new Map();
 
@@ -23,20 +25,37 @@ function parseVertexAdcJson(apiKey) {
   }
 }
 
-async function resolveProjectId(apiKey) {
+async function resolveProjectId(apiKey, { signal = null, proxyOptions = null, deadline = null, budget = null } = {}) {
   if (projectIdCache.has(apiKey)) return projectIdCache.get(apiKey);
 
-  const res = await fetch(
-    `https://aiplatform.googleapis.com/v1/publishers/google/models/__probe__:generateContent?key=${apiKey}`,
-    { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }
-  );
-  const json = await res.json().catch(() => null);
-  const msg = json?.[0]?.error?.message || json?.error?.message || "";
-  const match = msg.match(/projects\/([^/]+)\//);
-  const projectId = match?.[1] || null;
+  const req = createRequestSignal(signal, { stream: false, deadline });
+  try {
+    throwIfAborted(req.signal);
+    const res = await proxyAwareFetch(
+      `https://aiplatform.googleapis.com/v1/publishers/google/models/__probe__:generateContent?key=${apiKey}`,
+      { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}", signal: req.signal },
+      proxyOptions,
+      budget
+    );
+    const json = await res.json().catch((error) => {
+      const timeout = req.timeoutError();
+      if (timeout) throw timeout;
+      if (req.signal.aborted) throw error;
+      return null;
+    });
+    const msg = json?.[0]?.error?.message || json?.error?.message || "";
+    const match = msg.match(/projects\/([^/]+)\//);
+    const projectId = match?.[1] || null;
 
-  if (projectId) projectIdCache.set(apiKey, projectId);
-  return projectId;
+    if (projectId) projectIdCache.set(apiKey, projectId);
+    return projectId;
+  } catch (error) {
+    const timeout = req.timeoutError();
+    if (timeout) throw timeout;
+    throw error;
+  } finally {
+    req.dispose();
+  }
 }
 
 export class VertexExecutor extends BaseExecutor {
@@ -106,12 +125,19 @@ export class VertexExecutor extends BaseExecutor {
     return { accessToken: result.accessToken, expiresAt: result.expiresAt };
   }
 
-  async execute({ model, body, stream, credentials, signal, log, proxyOptions = null }) {
+  async execute(args) {
+    const { credentials, signal, log, proxyOptions = null } = args;
     const saJson = parseVertexSaJson(credentials?.apiKey);
     const adcJson = parseVertexAdcJson(credentials?.apiKey);
+    const providerTimeoutMs = this.config?.timeoutMs;
+    const timeoutMs = providerTimeoutMs || FETCH_CONNECT_TIMEOUT_MS;
+    const totalTimeoutMs = providerTimeoutMs || NON_STREAM_TOTAL_TIMEOUT_MS;
+    const budget = args.budget || createRequestBudget({ maxSends: this.getMaxSends() + 1 });
+    const deadline = args.deadline ?? Date.now() + (args.stream ? timeoutMs : totalTimeoutMs);
+    const sharedArgs = { ...args, budget, deadline };
 
     if (saJson) {
-      const result = await refreshVertexToken(saJson, log);
+      const result = await refreshVertexToken(saJson, log, { signal, deadline });
       if (!result?.accessToken) throw new Error("Vertex: failed to mint access token from Service Account JSON");
       credentials.accessToken = result.accessToken;
     }
@@ -121,31 +147,21 @@ export class VertexExecutor extends BaseExecutor {
         adcJson.refresh_token,
         adcJson.client_id,
         adcJson.client_secret,
-        log
+        log,
+        { signal, deadline }
       );
       if (!result?.accessToken) throw new Error("Vertex: failed to refresh access token from ADC JSON (authorized_user)");
       credentials.accessToken = result.accessToken;
     }
 
     if (this.provider === "vertex-partner" && !saJson && !adcJson && !credentials?.providerSpecificData?.projectId) {
-      const projectId = await resolveProjectId(credentials.apiKey);
+      const projectId = await resolveProjectId(credentials.apiKey, { signal, proxyOptions, deadline, budget });
       if (!projectId) throw new Error("Vertex: could not resolve project_id from API key. Please add it manually in provider settings.");
       log?.debug?.("VERTEX", `Resolved project_id: ${projectId}`);
       credentials.providerSpecificData = { ...credentials.providerSpecificData, projectId };
     }
 
-    const url = this.buildUrl(model, stream, 0, credentials);
-    const headers = this.buildHeaders(credentials, stream);
-    const transformedBody = this.transformRequest(model, body, stream, credentials);
-
-    const response = await proxyAwareFetch(url, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(transformedBody),
-      signal,
-    }, proxyOptions);
-
-    return { response, url, headers, transformedBody };
+    return super.execute(sharedArgs);
   }
 }
 

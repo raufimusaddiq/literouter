@@ -25,18 +25,80 @@ export function fingerprintKey(key) {
   return "fp_" + crypto.createHmac("sha256", fingerprintMacKey()).update(trimmed).digest("hex").slice(0, 16);
 }
 
-const CLIENT_KEY_HEADERS = ["authorization", "x-api-key", "api-key"];
+const CLIENT_KEY_HEADERS = new Set(["authorization", "x-api-key", "api-key"]);
 const SECRET_HEADER_PARTS = ["authorization", "api-key", "apikey", "cookie", "token", "secret", "credential"];
 
+const SAFE_UPSTREAM_HEADERS = new Set([
+  "accept-ranges",
+  "age",
+  "cache-control",
+  "connection",
+  "content-encoding",
+  "content-language",
+  "content-length",
+  "content-type",
+  "date",
+  "etag",
+  "expires",
+  "last-modified",
+  "openai-processing-ms",
+  "openai-version",
+  "pragma",
+  "request-id",
+  "retry-after",
+  "server",
+  "transfer-encoding",
+  "vary",
+  "via",
+  "x-request-id",
+  "x-envoy-upstream-service-time"
+]);
+
+const SAFE_UPSTREAM_PREFIXES = [
+  "ratelimit-",
+  "anthropic-ratelimit-",
+  "x-ratelimit-",
+  "x-request-id-",
+  "x-trace-",
+  "traceparent",
+  "tracestate",
+  "cf-ray"
+];
+
+function headerEntries(headers) {
+  if (!headers || typeof headers !== "object") return [];
+  if (Array.isArray(headers)) {
+    return headers.filter((entry) => Array.isArray(entry) && entry.length >= 2 && typeof entry[0] === "string").map(([name, value]) => [name, value]);
+  }
+  if (typeof headers.entries === "function") {
+    try {
+      return Array.from(headers.entries()).filter((entry) => Array.isArray(entry) && entry.length >= 2 && typeof entry[0] === "string");
+    } catch {
+      return [];
+    }
+  }
+  return Object.entries(headers);
+}
+
+function hasSecretPart(lower) {
+  return SECRET_HEADER_PARTS.some((part) => lower.includes(part));
+}
+
+function isSafeUpstreamHeader(lower) {
+  if (hasSecretPart(lower)) return false;
+  if (SAFE_UPSTREAM_HEADERS.has(lower)) return true;
+  return SAFE_UPSTREAM_PREFIXES.some((prefix) => lower.startsWith(prefix));
+}
+
 export function redactClientHeaders(headers) {
-  if (!headers || typeof headers !== "object") return {};
   const out = {};
-  for (const [name, value] of Object.entries(headers)) {
+  for (const [name, value] of headerEntries(headers)) {
+    if (typeof name !== "string") continue;
     const lower = name.toLowerCase();
-    if (CLIENT_KEY_HEADERS.includes(lower)) {
+    if (CLIENT_KEY_HEADERS.has(lower)) {
       const raw = typeof value === "string" ? value.replace(/^\s*bearer\s+/i, "") : value;
       out[name] = fingerprintKey(raw) || REDACTED;
-    } else if (SECRET_HEADER_PARTS.some((p) => lower.includes(p))) {
+    } else if (hasSecretPart(lower)) {
       out[name] = REDACTED;
     } else {
       out[name] = value;
@@ -46,11 +108,11 @@ export function redactClientHeaders(headers) {
 }
 
 export function redactUpstreamHeaders(headers) {
-  if (!headers || typeof headers !== "object") return {};
   const out = {};
-  for (const [name, value] of Object.entries(headers)) {
+  for (const [name, value] of headerEntries(headers)) {
+    if (typeof name !== "string") continue;
     const lower = name.toLowerCase();
-    out[name] = SECRET_HEADER_PARTS.some((p) => lower.includes(p)) ? REDACTED : value;
+    out[name] = isSafeUpstreamHeader(lower) ? value : REDACTED;
   }
   return out;
 }

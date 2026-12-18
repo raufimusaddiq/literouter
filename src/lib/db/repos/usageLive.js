@@ -116,9 +116,10 @@ export function trackPendingRequest(model, provider, connectionId, started, erro
 
 export async function getActiveRequests() {
   const activeRequests = [];
-  const connectionMap = await getConnectionMapCached();
+  const accountEntries = Object.entries(pendingRequests.byAccount);
+  const connectionMap = accountEntries.length ? await getConnectionMapCached() : {};
 
-  for (const [connectionId, models] of Object.entries(pendingRequests.byAccount)) {
+  for (const [connectionId, models] of accountEntries) {
     for (const [modelKey, count] of Object.entries(models)) {
       if (count > 0) {
         const accountName = connectionMap[connectionId] || `Account ${connectionId.slice(0, 8)}...`;

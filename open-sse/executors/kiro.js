@@ -5,7 +5,7 @@ import {
   transformCreateResponseStreamToSSE
 } from "../utils/kiroCreateResponse.js";
 import { proxyAwareFetch } from "../utils/proxyFetch.js";
-import { BaseExecutor } from "./base.js";
+import { BaseExecutor, discardResponse } from "./base.js";
 import { PROVIDERS } from "../config/providers.js";
 import {
   KIRO_CODEWHISPERER_TARGET,
@@ -13,8 +13,20 @@ import {
 } from "../config/kiroConstants.js";
 import { refreshKiroToken } from "../services/tokenRefresh.js";
 import { SSE_HEADERS } from "../utils/sseConstants.js";
-import { isGatewayTimeout } from "../utils/requestTimeouts.js";
-import { STREAM_FIRST_CHUNK_TIMEOUT_MS } from "../config/runtimeConfig.js";
+import {
+  GatewayTimeoutError,
+  isGatewayTimeout,
+  isAbortError,
+  createRequestSignal,
+  createRequestBudget,
+  abortableSleep,
+  throwIfAborted,
+} from "../utils/requestTimeouts.js";
+import {
+  STREAM_FIRST_CHUNK_TIMEOUT_MS,
+  FETCH_CONNECT_TIMEOUT_MS,
+  NON_STREAM_TOTAL_TIMEOUT_MS,
+} from "../config/runtimeConfig.js";
 import { buildKiroIdentityHeaders } from "../shared/kiroIdentity.js";
 import {
   KIRO_REPAIR_BUFFER_MAX_BYTES,
@@ -122,24 +134,39 @@ export class KiroExecutor extends BaseExecutor {
 
   async execute(args) {
     const crMode = (process.env.LITEROUTER_KIRO_CREATE_RESPONSE || process.env.KIRO_CREATE_RESPONSE || "auto").toLowerCase();
+    const providerTimeoutMs = this.config?.timeoutMs;
+    const timeoutMs = providerTimeoutMs || FETCH_CONNECT_TIMEOUT_MS;
+    const totalTimeoutMs = providerTimeoutMs || NON_STREAM_TOTAL_TIMEOUT_MS;
+    const budget = args.budget || createRequestBudget({ maxSends: this.getMaxSends() * 2 + 4 });
+    const deadline = args.deadline ?? Date.now() + (args.stream ? timeoutMs : totalTimeoutMs);
+    const sharedArgs = { ...args, budget, deadline };
 
     if (crMode === "always" && args?.body?.conversationState) {
-      args.log?.debug?.("KIRO", "Using /v1/responses CreateResponse (direct mode)");
-      const crResult = await this.executeCreateResponse(args);
+      sharedArgs.log?.debug?.("KIRO", "Using /v1/responses CreateResponse (direct mode)");
+      const crResult = await this.executeCreateResponse(sharedArgs);
       if (crResult?.response?.ok) return crResult;
-      args.log?.warn?.("KIRO", `CreateResponse (direct mode) answered ${crResult?.response?.status ?? "no response"}, using generateAssistantResponse`);
+      if (crResult) {
+        crResult.dispose?.();
+        discardResponse(crResult.response);
+      }
+      sharedArgs.log?.warn?.("KIRO", `CreateResponse (direct mode) answered ${crResult?.response?.status ?? "no response"}, using generateAssistantResponse`);
     }
 
-    let result = await super.execute(args);
+    let result = await super.execute(sharedArgs);
 
     if (result?.response?.status === 429 && args?.body?.conversationState && crMode !== "off" && crMode !== "always") {
       let isRateExceeded = false;
       let errorBody = "";
       try {
+        const remainingMs = sharedArgs.deadline == null
+          ? STREAM_FIRST_CHUNK_TIMEOUT_MS
+          : sharedArgs.deadline - Date.now();
+        if (remainingMs <= 0) throw new GatewayTimeoutError("Kiro error body deadline exceeded", "total");
+        const timeoutMs = Math.max(1, Math.min(STREAM_FIRST_CHUNK_TIMEOUT_MS, remainingMs));
         if (typeof result.response.clone === "function") {
-          errorBody = await result.response.clone().text();
+          errorBody = await readResponsePrefix(result.response.clone(), sharedArgs.signal, 64 * 1024, timeoutMs);
         } else {
-          errorBody = await result.response.text();
+          errorBody = await readResponsePrefix(result.response, sharedArgs.signal, 64 * 1024, timeoutMs);
           result.response = new Response(errorBody, {
             status: result.response.status,
             statusText: result.response.statusText,
@@ -147,20 +174,22 @@ export class KiroExecutor extends BaseExecutor {
           });
         }
         isRateExceeded = errorBody.includes("USER_REQUEST_RATE_EXCEEDED");
-      } catch {}
+      } catch (err) {
+        if (isAbortError(err) || isGatewayTimeout(err) || sharedArgs.signal?.aborted) throw err;
+      }
 
       if (isRateExceeded) {
-        args.log?.warn?.("KIRO", "generateAssistantResponse hit USER_REQUEST_RATE_EXCEEDED, falling back to /v1/responses CreateResponse");
+        sharedArgs.log?.warn?.("KIRO", "generateAssistantResponse hit USER_REQUEST_RATE_EXCEEDED, falling back to /v1/responses CreateResponse");
         try {
-          const fallbackResult = await this.executeCreateResponse(args);
-          if (fallbackResult?.response?.ok) {
-            return fallbackResult;
-          }
+          const fallbackResult = await this.executeCreateResponse(sharedArgs);
           if (fallbackResult?.response) {
+            result?.dispose?.();
+            discardResponse(result?.response);
             return fallbackResult;
           }
         } catch (err) {
-          args.log?.error?.("KIRO", `CreateResponse fallback failed: ${err && err.message || err}`);
+          if (isAbortError(err) || isGatewayTimeout(err) || err?.code === "OUTBOUND_BUDGET_EXHAUSTED" || sharedArgs.signal?.aborted) throw err;
+          sharedArgs.log?.error?.("KIRO", `CreateResponse fallback failed: ${err && err.message || err}`);
         }
       }
     }
@@ -171,50 +200,62 @@ export class KiroExecutor extends BaseExecutor {
           toolSpecs: args.body?.conversationState?.currentMessage?.userInputMessage?.userInputMessageContext?.tools || []
         });
       } else {
-        this.attachIntegrityGate(result, args);
+        this.attachIntegrityGate(result, sharedArgs);
       }
     }
     return result;
   }
 
   async executeCreateResponse(args) {
-    const { model, body, credentials, signal, log, proxyOptions = null } = args;
+    const { model, body, credentials, signal, stream, log, proxyOptions = null, budget: sharedBudget = null, deadline: sharedDeadline = null } = args;
     const region = (credentials?.providerSpecificData?.region || "us-east-1").trim() || "us-east-1";
     const url = buildKiroCreateResponseUrl(region);
     const crBody = buildKiroCreateResponseBody({ body, credentials, model });
     const headers = buildKiroCreateResponseHeaders({ credentials, body });
+    const providerTimeoutMs = this.config?.timeoutMs;
+    const headersTimeoutMs = providerTimeoutMs || FETCH_CONNECT_TIMEOUT_MS;
+    const totalTimeoutMs = providerTimeoutMs || NON_STREAM_TOTAL_TIMEOUT_MS;
+    const deadline = sharedDeadline ?? Date.now() + (stream ? headersTimeoutMs : totalTimeoutMs);
+    const reqSignal = createRequestSignal(signal, { stream, headersTimeoutMs, totalTimeoutMs, deadline });
+    const budget = sharedBudget || createRequestBudget({ maxSends: 2 });
+    const send = async () => {
+      throwIfAborted(reqSignal.signal);
+      return proxyAwareFetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(crBody),
+        signal: reqSignal.signal
+      }, proxyOptions, budget);
+    };
 
     log?.debug?.("KIRO", `CreateResponse -> ${url} | model=${crBody.model}`);
 
     let response;
     try {
-      response = await proxyAwareFetch(url, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(crBody),
-        signal
-      }, proxyOptions);
+      response = await send();
 
-      if (response.status === 429 && !signal?.aborted) {
+      if (response.status === 429 && !reqSignal.signal.aborted) {
         log?.warn?.("KIRO", "CreateResponse received 429, waiting 1500ms before retry...");
-        await new Promise((resolve) => setTimeout(resolve, 1500));
-        if (!signal?.aborted) {
-          response = await proxyAwareFetch(url, {
-            method: "POST",
-            headers,
-            body: JSON.stringify(crBody),
-            signal
-          }, proxyOptions);
-        }
+        discardResponse(response);
+        response = null;
+        await abortableSleep(1500, reqSignal.signal);
+        response = await send();
       }
+      throwIfAborted(reqSignal.signal);
+      reqSignal.headersArrived();
     } catch (err) {
+      discardResponse(response);
+      reqSignal.dispose();
+      const timeout = reqSignal.timeoutError();
+      if (timeout) throw timeout;
+      if (isAbortError(err) || err?.code === "OUTBOUND_BUDGET_EXHAUSTED" || reqSignal.signal.aborted) throw err;
       log?.error?.("KIRO", `CreateResponse network failure: ${err && err.message || err}`);
       return null;
     }
 
     if (!response.ok) {
       log?.warn?.("KIRO", `CreateResponse returned status ${response.status}`);
-      return { response, url, headers, transformedBody: crBody };
+      return { response, url, headers, transformedBody: crBody, dispose: reqSignal.dispose, budget, deadline };
     }
 
     const transformedStream = transformCreateResponseStreamToSSE(response.body, model);
@@ -223,7 +264,7 @@ export class KiroExecutor extends BaseExecutor {
       headers: { ...SSE_HEADERS }
     });
 
-    return { response: sseResponse, url, headers, transformedBody: crBody };
+    return { response: sseResponse, url, headers, transformedBody: crBody, dispose: reqSignal.dispose, budget, deadline };
   }
 
   attachIntegrityGate(result, args) {

@@ -1,20 +1,20 @@
 
 import { proxyAwareFetch } from "../../utils/proxyFetch.js";
 import { PROVIDER_OAUTH } from "../../providers/index.js";
-import { U, parseResetTime } from "./shared.js";
+import { U, parseResetTime, withAbortSignal, rethrowIfAborted } from "./shared.js";
 
 const GITHUB_CONFIG = {
   apiVersion: PROVIDER_OAUTH.github?.apiVersion,
   userAgent: PROVIDER_OAUTH.github?.userAgent,
 };
 
-export async function getGitHubUsage(accessToken, providerSpecificData, proxyOptions = null) {
+export async function getGitHubUsage(accessToken, providerSpecificData, proxyOptions = null, signal = null) {
   try {
     if (!accessToken) {
       throw new Error("No GitHub access token available. Please re-authorize the connection.");
     }
 
-    const response = await proxyAwareFetch(U("github").url, {
+    const response = await proxyAwareFetch(U("github").url, withAbortSignal({
       headers: {
         "Authorization": `token ${accessToken}`,
         "Accept": "application/json",
@@ -23,7 +23,7 @@ export async function getGitHubUsage(accessToken, providerSpecificData, proxyOpt
         "Editor-Version": "vscode/1.100.0",
         "Editor-Plugin-Version": "copilot-chat/0.26.7",
       },
-    }, proxyOptions);
+    }, signal), proxyOptions);
 
     if (!response.ok) {
       const error = await response.text();
@@ -72,6 +72,7 @@ export async function getGitHubUsage(accessToken, providerSpecificData, proxyOpt
 
     return { message: "GitHub Copilot connected. Unable to parse quota data." };
   } catch (error) {
+    rethrowIfAborted(signal, error);
     throw new Error(`Failed to fetch GitHub usage: ${error.message}`);
   }
 }

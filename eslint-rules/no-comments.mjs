@@ -1,4 +1,4 @@
-import { isDirectiveText } from "../scripts/comments/lib.mjs";
+import { isDirectiveText } from "../scripts/comments/directives.mjs";
 
 const rule = {
   meta: {

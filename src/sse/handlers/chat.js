@@ -6,10 +6,10 @@ import {
   markAccountUnavailable,
   clearAccountError,
   extractApiKey,
-  isValidApiKey,
 } from "../services/auth.js";
 import { handleAntigravityQuotaError, clearAntigravityStrikes } from "../services/antigravityQuota.js";
 import { getSettings } from "@/lib/db/index.js";
+import { getApiKeyByKey } from "@/lib/db/repos/apiKeysRepo.js";
 import { getModelInfo, getComboModels } from "../services/model.js";
 import { handleChatCore } from "open-sse/handlers/chatCore.js";
 import { DEFAULT_HEADROOM_URL } from "@/lib/headroom/detect";
@@ -27,7 +27,8 @@ import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { getProjectIdForConnection } from "open-sse/services/projectId.js";
 import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
-import { getKeyAccessContext, enforceKeyAccess, enforceKeyBudget, filterAdapterModels } from "../services/keyAccess.js";
+import { getKeyAccessContext, getVerifiedApiKeyRecord, enforceKeyAccess, enforceKeyBudget, filterAdapterModels } from "../services/keyAccess.js";
+import { acquireChatAdmission, createAccountingAttempt, wrapAdmittedResponse } from "../services/chatAdmission.js";
 import { PROVIDERS } from "open-sse/config/providers.js";
 import { isAbortError } from "open-sse/utils/requestTimeouts.js";
 
@@ -82,16 +83,19 @@ async function handleChatImpl(request, clientRawRequest = null) {
   }
 
   const settings = await getSettings();
+  let keyRecord;
   if (settings.requireApiKey) {
     if (!apiKey) {
       log.warn("AUTH", "Missing API key (requireApiKey=true)");
       return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Missing API key");
     }
-    const valid = await isValidApiKey(apiKey);
-    if (!valid) {
+    keyRecord = await getVerifiedApiKeyRecord(apiKey);
+    if (!keyRecord) {
       log.warn("AUTH", "Invalid API key (requireApiKey=true)");
       return errorResponse(HTTP_STATUS.UNAUTHORIZED, "Invalid API key");
     }
+  } else {
+    keyRecord = apiKey ? await getApiKeyByKey(apiKey) : null;
   }
 
   if (!modelStr) {
@@ -99,18 +103,54 @@ async function handleChatImpl(request, clientRawRequest = null) {
     return errorResponse(HTTP_STATUS.BAD_REQUEST, "Missing model");
   }
 
-  const keyAccess = await getKeyAccessContext(request);
-  const keyAccessDenied = await enforceKeyAccess(keyAccess, modelStr);
-  if (keyAccessDenied) return keyAccessDenied;
-  const keyBudgetDenied = await enforceKeyBudget(keyAccess);
-  if (keyBudgetDenied) return keyBudgetDenied;
+  const admission = acquireChatAdmission(keyRecord && {
+    keyId: keyRecord.id,
+    keyName: keyRecord.name,
+    budget: keyRecord.budget,
+    limit: keyRecord.limit,
+  }, request);
+  if (!admission.ok) return admission.response;
+  try {
+    const keyAccess = await getKeyAccessContext(request, keyRecord);
+    const keyAccessDenied = await enforceKeyAccess(keyAccess, modelStr);
+    if (keyAccessDenied) {
+      admission.lease?.finish();
+      return keyAccessDenied;
+    }
+    const keyBudgetDenied = await enforceKeyBudget(keyAccess);
+    if (keyBudgetDenied) {
+      admission.lease?.finish({ waitAccounting: false });
+      return keyBudgetDenied;
+    }
 
-  const userAgent = request?.headers?.get("user-agent") || "";
-  const bypassResponse = handleBypassRequest(body, modelStr, userAgent, !!settings.ccFilterNaming);
-  if (bypassResponse) return bypassResponse.response || bypassResponse;
+    const userAgent = request?.headers?.get("user-agent") || "";
+    const bypassResponse = handleBypassRequest(body, modelStr, userAgent, !!settings.ccFilterNaming);
+    if (bypassResponse) {
+      admission.lease?.finish({ waitAccounting: false });
+      return bypassResponse.response || bypassResponse;
+    }
 
-  const requiredCapabilities = detectRequiredCapabilities(body);
+    const requiredCapabilities = detectRequiredCapabilities(body);
+    const response = await dispatchChat({
+      modelStr,
+      body,
+      settings,
+      requiredCapabilities,
+      keyAccess,
+      clientRawRequest,
+      request,
+      apiKey: keyRecord ? apiKey : null,
+      lease: admission.lease,
+      accountingKeyId: keyRecord?.id || null,
+    });
+    return wrapAdmittedResponse(admission.lease, response);
+  } catch (error) {
+    admission.lease?.finish();
+    throw error;
+  }
+}
 
+async function dispatchChat({ modelStr, body, settings, requiredCapabilities, keyAccess, clientRawRequest, request, apiKey, lease = null, accountingKeyId = null }) {
   const comboModels = await getComboModels(modelStr);
   if (comboModels) {
     return dispatchCombo({
@@ -124,6 +164,8 @@ async function handleChatImpl(request, clientRawRequest = null) {
       request,
       apiKey,
       chain: [],
+      lease,
+      accountingKeyId,
     });
   }
 
@@ -135,7 +177,7 @@ async function handleChatImpl(request, clientRawRequest = null) {
       body,
       models: soloAugmented,
       handleSingleModel: withCapacityAdapterStripping(
-        (b, m, attemptMeta) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, [], attemptMeta),
+        (b, m, attemptMeta) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, [], attemptMeta, keyAccess, lease, accountingKeyId),
         adapterAdded
       ),
       log,
@@ -146,7 +188,7 @@ async function handleChatImpl(request, clientRawRequest = null) {
     });
   }
 
-  return handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey);
+  return handleSingleModelChat(body, modelStr, clientRawRequest, request, apiKey, [], null, keyAccess, lease, accountingKeyId);
 }
 
 async function dispatchCombo({
@@ -160,6 +202,8 @@ async function dispatchCombo({
   request,
   apiKey,
   chain,
+  lease = null,
+  accountingKeyId = null,
 }) {
   if (chain.includes(modelStr)) {
     const path = [...chain, modelStr].join(" -> ");
@@ -193,7 +237,7 @@ async function dispatchCombo({
           const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
           cleanRawReq = { ...clientRawRequest, body: cleanBody };
         }
-        return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, nextChain);
+        return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, nextChain, null, keyAccess, lease, accountingKeyId);
       },
       log,
       comboName: modelStr,
@@ -209,7 +253,7 @@ async function dispatchCombo({
     body,
     models: augmentedModels,
     handleSingleModel: withCapacityAdapterStripping(
-      (b, m, attemptMeta) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, nextChain, attemptMeta),
+      (b, m, attemptMeta) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, nextChain, attemptMeta, keyAccess, lease, accountingKeyId),
       adapterAdded
     ),
     log,
@@ -221,14 +265,13 @@ async function dispatchCombo({
   });
 }
 
-async function handleSingleModelChat(body, modelStr, clientRawRequest = null, request = null, apiKey = null, chain = [], attemptMeta = null) {
+async function handleSingleModelChat(body, modelStr, clientRawRequest = null, request = null, apiKey = null, chain = [], attemptMeta = null, keyAccess = null, lease = null, accountingKeyId = null) {
   const modelInfo = await getModelInfo(modelStr);
 
   if (!modelInfo.provider) {
     const comboModels = await getComboModels(modelStr);
     if (comboModels) {
       const chatSettings = await getSettings();
-      const keyAccess = await getKeyAccessContext(request);
       return dispatchCombo({
         modelStr,
         comboModels,
@@ -240,6 +283,8 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         request,
         apiKey,
         chain,
+        lease,
+        accountingKeyId,
       });
     }
     log.warn("CHAT", "Invalid model format", { model: modelStr });
@@ -305,6 +350,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
 
     const chatSettings = await getSettings();
     const providerThinking = (chatSettings.providerThinking || {})[provider] || null;
+    const accountingAttempt = lease ? lease.createAttempt() : createAccountingAttempt(accountingKeyId);
     const result = await handleChatCore({
       body: { ...body, model: `${provider}/${model}` },
       modelInfo: { provider, model },
@@ -314,6 +360,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       connectionId: credentials.connectionId,
       userAgent,
       apiKey,
+      accountingAttempt,
       ccFilterNaming: !!chatSettings.ccFilterNaming,
       rtkEnabled: !!chatSettings.rtkEnabled,
       headroomEnabled: !!chatSettings.headroomEnabled,
@@ -333,12 +380,12 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
       providerThinking,
       allowPreContentFailover: attemptMeta?.hasFallback === true,
       sourceFormatOverride: request?.url ? detectFormatByEndpoint(new URL(request.url).pathname, body) : null,
-      onCredentialsRefreshed: async (newCreds) => {
-        await updateProviderCredentials(credentials.connectionId, {
+      onCredentialsRefreshed: async (newCreds, expected) => {
+        return updateProviderCredentials(credentials.connectionId, {
           ...newCreds,
           existingProviderSpecificData: credentials.providerSpecificData,
           testStatus: "active"
-        });
+        }, expected || credentials);
       },
       onRequestSuccess: async () => {
         await clearAccountError(credentials.connectionId, credentials, model);

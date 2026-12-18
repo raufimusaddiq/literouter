@@ -1,8 +1,8 @@
 import { convertResponsesStreamToJson } from "../../transformer/streamToJsonConverter.js";
 import { restoreToolNames } from "../../utils/opencodeFingerprint.js";
 import { createErrorResult } from "../../utils/error.js";
-import { isAbortError, isGatewayTimeout, readBodyBounded } from "../../utils/requestTimeouts.js";
-import { HTTP_STATUS } from "../../config/runtimeConfig.js";
+import { GatewayTimeoutError, isAbortError, isGatewayTimeout, readWithIdleTimeout } from "../../utils/requestTimeouts.js";
+import { HTTP_STATUS, NON_STREAM_TOTAL_TIMEOUT_MS, RESPONSES_JSON_IDLE_TIMEOUT_MS } from "../../config/runtimeConfig.js";
 import { FORMATS } from "../../translator/formats.js";
 import { openAICompletionToClaudeMessage, responsesToClaudeMessage } from "../../translator/response/nonstream-to-claude.js";
 import { PROVIDERS } from "../../config/providers.js";
@@ -14,6 +14,52 @@ import { chatCompletionToResponses, openAICompletionToGemini } from "../../trans
 
 const isResponsesProvider = (p) => PROVIDERS[p]?.format === FORMATS.OPENAI_RESPONSES;
 import { saveRequestDetail } from "@/lib/usageDb.js";
+
+const MAX_BODY_BYTES = 32 * 1024 * 1024;
+const utf8 = new TextEncoder();
+
+async function readBodyTextCapped(response, { signal, maxBytes = MAX_BODY_BYTES } = {}) {
+  const declared = response?.headers?.get?.("content-length");
+  if (declared !== null && declared !== undefined) {
+    const trimmed = declared.trim();
+    if (/^\d+$/.test(trimmed) && Number(trimmed) > maxBytes) {
+      try { await response.body?.cancel?.(); } catch {}
+      throw new Error("Upstream response body limit exceeded");
+    }
+  }
+  const body = response?.body;
+  if (!body?.getReader) {
+    const text = await response.text();
+    if (utf8.encode(text).byteLength > maxBytes) throw new Error("Upstream response body limit exceeded");
+    return text;
+  }
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  const deadline = Date.now() + NON_STREAM_TOTAL_TIMEOUT_MS;
+  let total = 0;
+  let text = "";
+  try {
+    while (true) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw new GatewayTimeoutError("upstream body not finished in time", "total");
+      const { done, value } = await readWithIdleTimeout(reader, {
+        signal,
+        timeoutMs: Math.min(RESPONSES_JSON_IDLE_TIMEOUT_MS, remaining),
+        message: "upstream Responses stream stalled while preparing JSON"
+      });
+      if (done) break;
+      total += value?.byteLength ?? 0;
+      if (total > maxBytes) throw new Error("Upstream response body limit exceeded");
+      text += decoder.decode(value, { stream: true });
+    }
+    return text + decoder.decode();
+  } catch (error) {
+    try { await reader.cancel(error); } catch {}
+    throw error;
+  } finally {
+    try { reader.releaseLock(); } catch {}
+  }
+}
 
 function textFromResponsesMessageItem(item) {
   if (!item?.content || !Array.isArray(item.content)) return "";
@@ -46,11 +92,11 @@ export function parseSSEToOpenAIResponse(rawSSE, fallbackModel) {
     if (!trimmed.startsWith("data:")) continue;
     const payload = trimmed.slice(5).trim();
     if (!payload || payload === "[DONE]") continue;
-    try {
-      const chunk = JSON.parse(payload);
-      if (chunk?.error) streamError = chunk.error;
-      else chunks.push(chunk);
-    } catch {}
+    let chunk;
+    try { chunk = JSON.parse(payload); }
+    catch { throw new Error("Invalid SSE data JSON"); }
+    if (chunk?.error) streamError = chunk.error;
+    else chunks.push(chunk);
   }
 
   if (streamError) return { error: streamError };
@@ -113,7 +159,7 @@ export function responsesUsageCounts(usage = {}) {
   return { cacheRead, cacheCreate, inTokens, outTokens: usage.output_tokens || 0 };
 }
 
-export async function handleForcedSSEToJson({ providerResponse, sourceFormat, targetFormat, provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, customToolNames, toolNameMap, trackDone, reqTag, log, signal }) {
+export async function handleForcedSSEToJson({ providerResponse, sourceFormat, targetFormat, provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, customToolNames, toolNameMap, trackDone, reqTag, log, signal, accountingAttempt }) {
   const contentType = providerResponse.headers.get("content-type") || "";
   const isResponsesApi = isResponsesProvider(provider) || targetFormat === FORMATS.OPENAI_RESPONSES;
   const isSSE = contentType.includes("text/event-stream") || (contentType === "" && isResponsesProvider(provider));
@@ -131,18 +177,19 @@ export async function handleForcedSSEToJson({ providerResponse, sourceFormat, ta
   if (isResponsesApi) {
     try {
       const jsonResponse = isResponsesJson
-        ? JSON.parse((await readBodyBounded(providerResponse, { signal })).replace(/\s*data:\s*\[DONE\]\s*$/, "").trim())
+        ? JSON.parse((await readBodyTextCapped(providerResponse, { signal })).replace(/\s*data:\s*\[DONE\]\s*$/, "").trim())
         : await convertResponsesStreamToJson(providerResponse.body, { signal });
-      const noOutput = !Array.isArray(jsonResponse?.output) || jsonResponse.output.length === 0;
-      if (jsonResponse?.status === "failed" || (jsonResponse?.status === "in_progress" && noOutput)) {
-        const upstreamError = jsonResponse.error;
-        const message = upstreamError?.message || "Upstream Responses stream ended without a result";
+      const status = jsonResponse?.status;
+      const terminalSuccess = status === "completed" || status === "done" || status === "incomplete";
+      if (status === "failed" || !terminalSuccess) {
+        const upstreamError = jsonResponse?.error;
+        const message = (typeof upstreamError === "string" ? upstreamError : upstreamError?.message) || "Upstream Responses stream ended without a result";
         return createErrorResult(upstreamError?.type === "invalid_request_error" ? HTTP_STATUS.BAD_REQUEST : HTTP_STATUS.BAD_GATEWAY, message);
       }
       if (onRequestSuccess) await onRequestSuccess();
 
       const usage = jsonResponse.usage || {};
-      saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, silent: true, latencyMs: Date.now() - requestStartTime });
+      saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, silent: true, latencyMs: Date.now() - requestStartTime, accountingAttempt });
       if (log?.line) log.line(reqTag, "📊", formatDoneLine({ usage, latency: { total: Date.now() - requestStartTime } }));
 
       const counts = responsesUsageCounts(usage);
@@ -223,7 +270,7 @@ export async function handleForcedSSEToJson({ providerResponse, sourceFormat, ta
   }
 
   try {
-    const sseText = await readBodyBounded(providerResponse, { signal });
+    const sseText = await readBodyTextCapped(providerResponse, { signal });
     const parsed = parseSSEToOpenAIResponse(sseText, model);
     if (!parsed) return createErrorResult(HTTP_STATUS.BAD_GATEWAY, "Invalid SSE response for non-streaming request");
     if (parsed.error) {
@@ -240,7 +287,7 @@ export async function handleForcedSSEToJson({ providerResponse, sourceFormat, ta
     if (onRequestSuccess) await onRequestSuccess();
 
     const usage = parsed.usage || {};
-    saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, silent: true, latencyMs: Date.now() - requestStartTime });
+    saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, silent: true, latencyMs: Date.now() - requestStartTime, accountingAttempt });
     if (log?.line) log.line(reqTag, "📊", formatDoneLine({ usage, latency: { total: Date.now() - requestStartTime } }));
 
     const totalLatency = Date.now() - requestStartTime;

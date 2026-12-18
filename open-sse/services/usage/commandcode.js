@@ -1,6 +1,6 @@
 
 import { proxyAwareFetch } from "../../utils/proxyFetch.js";
-import { parseResetTime, toFiniteNumber } from "./shared.js";
+import { parseResetTime, toFiniteNumber, withAbortSignal, rethrowIfAborted } from "./shared.js";
 
 const BASE = (process.env.COMMAND_CODE_API_BASE_URL || "https://api.commandcode.ai").replace(/\/$/, "");
 
@@ -47,7 +47,7 @@ function windowQuota(win) {
   };
 }
 
-export async function getCommandCodeUsage(apiKey, proxyOptions = null) {
+export async function getCommandCodeUsage(apiKey, proxyOptions = null, signal = null) {
   if (!apiKey || typeof apiKey !== "string" || !apiKey.trim()) {
     return { message: "Command Code API key not available. Add a key to view usage." };
   }
@@ -60,7 +60,7 @@ export async function getCommandCodeUsage(apiKey, proxyOptions = null) {
   const get = async (route) => {
     const response = await proxyAwareFetch(
       BASE + route,
-      { method: "GET", headers },
+      withAbortSignal({ method: "GET", headers }, signal),
       proxyOptions,
     );
     return response;
@@ -121,6 +121,7 @@ export async function getCommandCodeUsage(apiKey, proxyOptions = null) {
 
     return { plan, quotas };
   } catch (error) {
+    rethrowIfAborted(signal, error);
     return { message: `Command Code error: ${error.message}` };
   }
 }

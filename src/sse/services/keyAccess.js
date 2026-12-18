@@ -13,6 +13,7 @@ import { errorResponse, buildErrorBody } from "open-sse/utils/error.js";
 import { HTTP_STATUS } from "open-sse/config/runtimeConfig.js";
 import { FORMATS } from "open-sse/translator/formats.js";
 import { getBudgetSpend } from "@/lib/db/repos/keyBudgetRepo.js";
+import { isUsageAccountingDegraded } from "@/lib/db/repos/usageRepo.js";
 import * as log from "../utils/logger.js";
 
 const lower = (s) => String(s).toLowerCase();
@@ -64,10 +65,19 @@ export async function checkKeyLimits(record, now = new Date()) {
     `API key "${name}" reached its ${period} limit of ${formatLimitAmount(type, value)} (${used} used).${tail}`, retryAfterSec);
 }
 
-export async function getKeyAccessContext(request) {
-  const apiKey = extractClientApiKey(request);
+export async function getVerifiedApiKeyRecord(apiKey) {
   if (!apiKey) return null;
   const record = await getApiKeyByKey(apiKey);
+  if (!record || record.isActive !== true || isKeyExpired(record)) return null;
+  return record;
+}
+
+export async function getKeyAccessContext(request, record) {
+  if (record === undefined) {
+    const apiKey = extractClientApiKey(request);
+    if (!apiKey) return null;
+    record = await getApiKeyByKey(apiKey);
+  }
   if (!record) return null;
   const restricted = record.access?.restricted === true;
   const budgetInvalid = record.budgetInvalid === true;
@@ -250,10 +260,18 @@ export function keyBudgetInvalidResponse(ctx) {
   return errorResponse(HTTP_STATUS.FORBIDDEN, message, null, FORMATS.OPENAI, "invalid_key_budget");
 }
 
+export function keyAccountingDegradedResponse(ctx) {
+  const name = ctx?.keyName || ctx?.keyId || "unknown";
+  const message = `API key "${name}" is temporarily unavailable while usage accounting is recovering`;
+  log.warn("AUTH", `key-accounting: key "${name}" refused (usage accounting degraded)`);
+  return errorResponse(HTTP_STATUS.SERVICE_UNAVAILABLE, message, { "retry-after": "1" }, FORMATS.OPENAI, "usage_accounting_degraded");
+}
+
 export async function enforceKeyBudget(ctx) {
   if (!ctx) return null;
   if (ctx.denied) return ctx.denied;
   if (ctx.budgetInvalid) return keyBudgetInvalidResponse(ctx);
+  if (ctx.keyId && isUsageAccountingDegraded(ctx.keyId)) return keyAccountingDegradedResponse(ctx);
   if (!ctx.budget) return null;
   const spend = await getBudgetSpend(ctx.keyId, ctx.budget.period);
   const overTokens = ctx.budget.maxTokens != null && spend.tokens >= ctx.budget.maxTokens;
