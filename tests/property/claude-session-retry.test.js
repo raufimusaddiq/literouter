@@ -111,6 +111,38 @@ describe("Claude conversation lifecycle", () => {
     await drain(await retry);
   });
 
+  it("allows JSON generation beyond the first-event deadline once Claude responds", async () => {
+    const f = fixture();
+    const turn = f.run({ stream: false, firstResponseMs: 100, totalTimeoutMs: 2000 });
+    const child = await f.child(0);
+    child.send(event("message_start"));
+    await Bun.sleep(150);
+    expect(child.signal.aborted).toBe(false);
+    child.success();
+    const result = await turn;
+    expect((await result.response.json()).content).toEqual(assistant.content);
+    await result.settled;
+  });
+
+  it("enforces the independent JSON total deadline after the first event", async () => {
+    const f = fixture();
+    const turn = f.run({ stream: false, firstResponseMs: 1000, totalTimeoutMs: 100 });
+    const child = await f.child(0);
+    child.send(event("message_start"));
+    await expect(turn).rejects.toMatchObject({ code: "GATEWAY_TIMEOUT", phase: "total" });
+    expect(child.signal.aborted).toBe(true);
+    expect(f.busy()).toBe(0);
+  });
+
+  it("times out a silent JSON child before the total deadline", async () => {
+    const f = fixture();
+    const turn = f.run({ stream: false, firstResponseMs: 100, totalTimeoutMs: 2000 });
+    const child = await f.child(0);
+    child.send({ type: "system", subtype: "init" });
+    await expect(turn).rejects.toMatchObject({ code: "GATEWAY_TIMEOUT", phase: "headers" });
+    expect(child.signal.aborted).toBe(true);
+  });
+
   it("removes aborted and expired waiters without disrupting the owner or a valid continuation", async () => {
     const f = fixture();
     const first = f.run();

@@ -382,6 +382,9 @@ async function readTurnMessages(process, ctx, state, onMessage) {
     throwIfAborted(ctx.signal);
     const message = await nextTurnMessage(process, ctx.signal);
     if (!message) return { ended: true };
+    if (message.parent_tool_use_id === null && (message.type === "stream_event" || message.type === "assistant")) {
+      ctx.headersArrived();
+    }
     onMessage(message);
     if (message.type === "stream_event" && message.parent_tool_use_id === null) {
       if (message.event?.type === "message_stop") state.replyEnded = true;
@@ -596,14 +599,16 @@ function appendSeen(process, messages, hashes, uuid) {
 
 export async function runConversation(ctx) {
   throwIfAborted(ctx.signal);
-  const deadline = createRequestSignal(ctx.signal, { stream: true, headersTimeoutMs: ctx.firstResponseMs });
   const tools = Array.isArray(ctx.body.tools) ? ctx.body.tools : [];
+  const nameMap = buildToolNameMap(tools);
+  const total = ctx.stream === true ? null : createRequestSignal(ctx.signal, { stream: false, totalTimeoutMs: ctx.totalTimeoutMs });
+  const deadline = createRequestSignal(total?.signal ?? ctx.signal, { stream: true, headersTimeoutMs: ctx.firstResponseMs });
   const full = {
     ...ctx,
     signal: deadline.signal,
     headersArrived: deadline.headersArrived,
     tools,
-    nameMap: buildToolNameMap(tools),
+    nameMap,
     stopAtToolUse: ctx.stream !== true,
   };
   const entry = entryFor(ctx.key);
@@ -689,9 +694,10 @@ export async function runConversation(ctx) {
         release();
       }
     }
-    throw deadline.timeoutError() || error;
+    throw deadline.timeoutError() || total?.timeoutError() || error;
   } finally {
     deadline.dispose();
+    total?.dispose();
   }
 }
 
