@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isClaudeSetupTokenConnection } from "@/lib/claudeAgent/install.js";
 import { resolveSessionId } from "../../utils/sessionManager.js";
-import { throwIfAborted } from "../../utils/requestTimeouts.js";
+import { createRequestSignal, throwIfAborted } from "../../utils/requestTimeouts.js";
 import { acquireRunSlot, beginRun, canStartRun, endRun } from "./runSlots.js";
 import { recordingIterator } from "../../services/usage/claudeLive.js";
 import { captureClaudeInit } from "./probe.js";
@@ -45,12 +45,39 @@ const entries = new Map();
 function entryFor(key) {
   let entry = entries.get(key);
   if (!entry) {
-    entry = { process: undefined, queue: Promise.resolve(), transcripts: [] };
-    entry.acquire = () => {
-      const previous = entry.queue;
-      let release;
-      entry.queue = new Promise((resolve) => { release = resolve; });
-      return previous.then(() => release);
+    const waiters = new Set();
+    let busy = false;
+    entry = { process: undefined, transcripts: [] };
+    entry.removeIfIdle = () => {
+      if (!busy && !entry.process && entries.get(key) === entry) entries.delete(key);
+    };
+    const release = () => {
+      const next = waiters.values().next().value;
+      if (next) next();
+      else {
+        busy = false;
+        entry.removeIfIdle();
+      }
+    };
+    entry.acquire = async (signal) => {
+      throwIfAborted(signal);
+      if (busy) {
+        await new Promise((resolve, reject) => {
+          const resume = () => {
+            waiters.delete(resume);
+            signal.removeEventListener("abort", abort);
+            resolve();
+          };
+          const abort = () => {
+            waiters.delete(resume);
+            reject(signal.reason);
+          };
+          waiters.add(resume);
+          signal.addEventListener("abort", abort, { once: true });
+        });
+      }
+      busy = true;
+      return release;
     };
     entries.set(key, entry);
   }
@@ -185,7 +212,7 @@ function deltaFeed(process, delta) {
     }
   }
   for (const id of process.pending.ids()) if (!resolved.has(id)) return { ok: false };
-  return { ok: true, userContent };
+  return { ok: userContent.length > 0 || resolved.size > 0, userContent };
 }
 
 function findIdleVictim() {
@@ -200,6 +227,7 @@ function findIdleVictim() {
 }
 
 async function acquireSlot(entry, ctx) {
+  throwIfAborted(ctx.signal);
   if (!canStartRun(ctx.connectionId)) {
     const victim = findIdleVictim();
     if (victim) {
@@ -221,6 +249,7 @@ function finishProcess(entry, process) {
   if (process.cleaned) return;
   process.cleaned = true;
   if (entry.process === process) entry.process = undefined;
+  entry.removeIfIdle();
   if (process.markedBusy) {
     process.markedBusy = false;
     process.profile.markClaudeProfileBusy(process.connectionId, -1);
@@ -248,14 +277,28 @@ function finishProcess(entry, process) {
 }
 
 async function stopProcess(entry, process) {
+  if (process.cleaned) return;
+  if (process.stopPromise) return process.stopPromise;
   if (process.idleTimer) {
     clearTimeout(process.idleTimer);
     process.idleTimer = null;
   }
   process.stopping = true;
-  try { await process.session.interrupt?.(); } catch {}
+  process.abortController.abort();
+  process.pending.clear();
   try { process.session.close?.(); } catch {}
-  await process.pumpDone;
+  let timer;
+  process.stopPromise = Promise.race([
+    process.pumpDone,
+    new Promise((resolve) => {
+      timer = setTimeout(resolve, DRAIN_TIMEOUT_MS);
+      timer.unref?.();
+    }),
+  ]).finally(() => {
+    clearTimeout(timer);
+    finishProcess(entry, process);
+  });
+  return process.stopPromise;
 }
 
 function armIdle(entry, process) {
@@ -272,49 +315,22 @@ function beginTurn(process) {
   process.turn = { messages: previous?.messages ?? [], wake: null, finished: false };
 }
 
-async function nextTurnMessage(process) {
+async function nextTurnMessage(process, signal) {
   const turn = process.turn;
   for (;;) {
+    throwIfAborted(signal);
     if (turn.messages.length) return turn.messages.shift();
     if (process.ended) {
       if (process.failure) throw process.failure;
       return undefined;
     }
-    await new Promise((resolve) => { turn.wake = resolve; });
+    await new Promise((resolve) => {
+      turn.wake = resolve;
+      signal.addEventListener("abort", resolve, { once: true });
+    });
+    signal.removeEventListener("abort", turn.wake);
+    turn.wake = null;
   }
-}
-
-function drainTurn(process) {
-  const turn = process.turn;
-  if (!turn || turn.finished || process.ended) return Promise.resolve();
-  return new Promise((resolve) => {
-    let timer = null;
-    const done = () => {
-      if (timer) clearTimeout(timer);
-      turn.wake = null;
-      resolve();
-    };
-    const check = () => {
-      if (process.ended || turn.messages.some((message) => message.type === "result")) { done(); return; }
-      turn.wake = () => { check(); };
-    };
-    timer = setTimeout(done, DRAIN_TIMEOUT_MS);
-    timer.unref?.();
-    check();
-  });
-}
-
-async function settleTurn(entry, process) {
-  try { await process.session.interrupt?.(); } catch {}
-  await drainTurn(process);
-  process.pending.clear();
-  if (process.turn) {
-    process.turn.finished = true;
-    process.turn.messages.length = 0;
-  }
-  process.lastUsed = Date.now();
-  await process.profile.syncProfileCredentials(process.credentials).catch(() => {});
-  armIdle(entry, process);
 }
 
 function finishTurn(entry, process, parked, assistantHashes) {
@@ -347,7 +363,7 @@ function collectAssistant(process, ctx, state, message) {
 async function primeTurn(process, ctx, state, primed) {
   for (;;) {
     throwIfAborted(ctx.signal);
-    const message = await nextTurnMessage(process);
+    const message = await nextTurnMessage(process, ctx.signal);
     if (!message) return { kind: "end" };
     primed.push(message);
     if (message.type === "stream_event" && message.parent_tool_use_id === null) {
@@ -364,7 +380,7 @@ async function primeTurn(process, ctx, state, primed) {
 async function readTurnMessages(process, ctx, state, onMessage) {
   for (;;) {
     throwIfAborted(ctx.signal);
-    const message = await nextTurnMessage(process);
+    const message = await nextTurnMessage(process, ctx.signal);
     if (!message) return { ended: true };
     onMessage(message);
     if (message.type === "stream_event" && message.parent_tool_use_id === null) {
@@ -390,7 +406,7 @@ async function jsonTurn(entry, process, ctx) {
     if (message.type === "assistant" && message.parent_tool_use_id === null && !message.error) lastAssistant = message;
   });
   if (outcome.failure) {
-    await settleTurn(entry, process);
+    await stopProcess(entry, process);
     if (outcome.failure.kind === "limit") return { response: limitResponse(outcome.failure.resetsAtMs), settled: Promise.resolve() };
     if (outcome.failure.kind === "auth") return { response: authResponse(), settled: Promise.resolve() };
     throw new Error(outcome.failure.message || "Claude Code run failed");
@@ -409,14 +425,15 @@ function streamTurn(entry, process, ctx) {
   const state = createState();
   const primed = [];
   return primeTurn(process, ctx, state, primed).then((verdict) => {
+    if (verdict.kind === "stream") ctx.headersArrived();
     if (verdict.kind === "limit" || verdict.kind === "auth") {
-      return settleTurn(entry, process).then(() => ({
+      return stopProcess(entry, process).then(() => ({
         response: verdict.kind === "limit" ? limitResponse(verdict.resetsAtMs) : authResponse(),
         settled: Promise.resolve(),
       }));
     }
     if (verdict.kind !== "stream") {
-      return settleTurn(entry, process).then(() => {
+      return stopProcess(entry, process).then(() => {
         throw new Error(verdict.kind === "error" ? (verdict.message || "Claude Code run failed") : "Claude Code ended the turn without producing a response");
       });
     }
@@ -434,7 +451,7 @@ function streamTurn(entry, process, ctx) {
           for (const message of primed) emit(message);
           while (!parked) {
             throwIfAborted(ctx.signal);
-            const message = await nextTurnMessage(process);
+            const message = await nextTurnMessage(process, ctx.signal);
             if (!message) break;
             if (message.type === "stream_event" && message.parent_tool_use_id === null) {
               emit(message);
@@ -443,24 +460,28 @@ function streamTurn(entry, process, ctx) {
                 if (state.calledTools) { parked = true; break; }
               }
             } else if (message.type === "assistant" && message.parent_tool_use_id === null) {
-              if (message.error) break;
+              if (message.error) throw new Error("Claude Code stream failed");
               collectAssistant(process, ctx, state, message);
               if (state.calledTools && state.replyEnded) { parked = true; break; }
-            } else if (message.type === "result") break;
-            else if (message.type === "rate_limit_event" && message.rate_limit_info?.status === "rejected") break;
+            } else if (message.type === "result") {
+              if (message.subtype !== "success") throw new Error("Claude Code stream failed");
+              break;
+            } else if (message.type === "rate_limit_event" && message.rate_limit_info?.status === "rejected") {
+              throw new Error("Claude Code plan limit reached");
+            }
           }
         } catch (error) {
-          await settleTurn(entry, process).catch(() => {});
+          await stopProcess(entry, process);
           controller.error(error);
           return;
         } finally {
           try { controller.close(); } catch {}
-          finishTurn(entry, process, parked, state.assistantHashes);
+          if (!process.stopping && !process.ended) finishTurn(entry, process, parked, state.assistantHashes);
           settle();
         }
       },
       cancel() {
-        settleTurn(entry, process).then(settle, settle);
+        return stopProcess(entry, process);
       },
     });
     return {
@@ -471,10 +492,12 @@ function streamTurn(entry, process, ctx) {
 }
 
 async function startProcess(entry, ctx, fork = null) {
+  throwIfAborted(ctx.signal);
   const releaseSlot = await acquireSlot(entry, ctx);
   ctx.profile.markClaudeProfileBusy(ctx.connectionId, 1);
   let cwd = null;
   try {
+    throwIfAborted(ctx.signal);
     cwd = agentWorkDir(ctx.connectionId);
     const pending = createPendingTools();
     const toolServer = ctx.tools.length > 0 ? buildToolServer(ctx.sdk, ctx.tools, pending) : null;
@@ -500,6 +523,7 @@ async function startProcess(entry, ctx, fork = null) {
     const iterator = recordingIterator(session[Symbol.asyncIterator](), ctx.connectionId);
     const process = {
       session,
+      abortController: options.abortController,
       iterator,
       inputController,
       pending,
@@ -530,7 +554,7 @@ async function startProcess(entry, ctx, fork = null) {
       try {
         for (;;) {
           const { value, done } = await iterator.next();
-          if (done) break;
+          if (done || process.stopping) break;
           if (process.turn) {
             process.turn.messages.push(value);
             process.turn.wake?.();
@@ -571,16 +595,22 @@ function appendSeen(process, messages, hashes, uuid) {
 }
 
 export async function runConversation(ctx) {
+  throwIfAborted(ctx.signal);
+  const deadline = createRequestSignal(ctx.signal, { stream: true, headersTimeoutMs: ctx.firstResponseMs });
   const tools = Array.isArray(ctx.body.tools) ? ctx.body.tools : [];
   const full = {
     ...ctx,
+    signal: deadline.signal,
+    headersArrived: deadline.headersArrived,
     tools,
     nameMap: buildToolNameMap(tools),
     stopAtToolUse: ctx.stream !== true,
   };
   const entry = entryFor(ctx.key);
-  const release = await entry.acquire();
+  let release;
   try {
+    release = await entry.acquire(full.signal);
+    throwIfAborted(full.signal);
     const messages = Array.isArray(ctx.body.messages) ? ctx.body.messages : [];
     const hashes = messages.map(messageFingerprint);
     let process = entry.process;
@@ -596,7 +626,7 @@ export async function runConversation(ctx) {
     }
     if (process) {
       const matched = matchSeenPrefix(hashes, process.seen.map((seen) => seen.hash));
-      if (matched === process.seen.length) {
+      if (matched === process.seen.length && hashes.length > matched) {
         const feed = deltaFeed(process, messages.slice(matched));
         if (!feed.ok) {
           await stopProcess(entry, process);
@@ -608,7 +638,10 @@ export async function runConversation(ctx) {
         const fork = { resume: process.sessionId, resumeSessionAt: process.seen[matched - 1].uuid };
         process.keepTranscripts = true;
         await stopProcess(entry, process);
-        const forked = await startProcess(entry, full, fork).catch(() => null);
+        const forked = await startProcess(entry, full, fork).catch(() => {
+          throwIfAborted(full.signal);
+          return null;
+        });
         const feed = forked ? deltaFeed(forked, messages.slice(matched)) : null;
         if (forked && feed.ok) {
           process = forked;
@@ -635,6 +668,7 @@ export async function runConversation(ctx) {
         ? await streamTurn(entry, process, full)
         : await jsonTurn(entry, process, full);
     } catch (error) {
+      throwIfAborted(full.signal);
       if (!process.forked || process.contentSeen) throw error;
       await stopProcess(entry, process);
       process = await startProcess(entry, full);
@@ -648,10 +682,16 @@ export async function runConversation(ctx) {
     result.settled.then(release, release);
     return result;
   } catch (error) {
-    const live = entry.process;
-    if (live && !live.ended) await settleTurn(entry, live).catch(() => {});
-    release();
-    throw error;
+    if (release) {
+      try {
+        if (entry.process) await stopProcess(entry, entry.process);
+      } finally {
+        release();
+      }
+    }
+    throw deadline.timeoutError() || error;
+  } finally {
+    deadline.dispose();
   }
 }
 

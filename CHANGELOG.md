@@ -1,4 +1,5 @@
 # Unreleased
+- **Claude Code**: identical conversation retries start a fresh session. Cancelled requests leave the queue, and a stalled session times out before the Cloudflare gateway does under default settings.
 - **Diagnostics**: file logs default to metadata. Set `REQUEST_LOG_PAYLOADS=true` only for controlled debugging; bodies and raw chunks may contain sensitive data. File and queue sizes are bounded separately from dashboard details.
 - **Usage**: distinguish simultaneous completions by event ID, persist daily totals with spend and reuse rolling dashboard aggregates. Journaled charges retry automatically after write failures. Disconnecting one Claude quota reader no longer cancels other readers. Keys with usage limits or budgets allow one chat at a time; overlapping requests receive 429. A single admitted request can still cross its threshold.
 - **Reliability**: login and locale requests have a 10-second body deadline. Handle multiline SSE, keepalives and valid Responses JSON without a status. Detect interrupted Responses streams, preserve streaming fields, coordinate provider retries and credential refreshes, and release idle dashboard and sign-in work.
