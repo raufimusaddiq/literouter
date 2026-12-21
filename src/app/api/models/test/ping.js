@@ -1,5 +1,7 @@
 import { getApiKeys } from "@/lib/localDb";
-import { isRestrictedKeyModelAllowed } from "@/sse/services/keyAccess.js";
+import { isUsageAccountingDegraded } from "@/lib/db/repos/usageRepo.js";
+import { getKeyAccessContext, enforceKeyAccess, enforceKeyBudget } from "@/sse/services/keyAccess.js";
+import { isChatKeyBusy } from "@/sse/services/chatAdmission.js";
 import { resolveProviderId } from "@/shared/constants/providers.js";
 import { unwrapClineEnvelope } from "open-sse/shared/clineEnvelope.js";
 import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
@@ -10,21 +12,20 @@ import { HTTP_STATUS, MODEL_TEST_TIMEOUT_MS } from "open-sse/config/runtimeConfi
 const CLI_TOKEN_SALT = "9r-cli-auth";
 
 async function getInternalHeaders(model) {
+  const keys = await getApiKeys();
   let apiKey = null;
-  try {
-    const keys = await getApiKeys();
-    const activeKeys = keys.filter((k) => k.isActive !== false && k.key);
-    const unrestricted = activeKeys.find((k) => !k.access?.restricted);
-    apiKey = (unrestricted || activeKeys[0])?.key || null;
-    if (!unrestricted) {
-      for (const key of activeKeys) {
-        if (await isRestrictedKeyModelAllowed({ allow: key.access?.allow || [] }, model)) {
-          apiKey = key.key;
-          break;
-        }
-      }
+  for (const restricted of [false, true]) {
+    for (const key of keys) {
+      if (!key.key || key.isActive !== true || Boolean(key.access?.restricted) !== restricted) continue;
+      if (isChatKeyBusy(key.id) || isUsageAccountingDegraded(key.id)) continue;
+      const ctx = await getKeyAccessContext(null, key);
+      if (await enforceKeyBudget(ctx) || await enforceKeyAccess(ctx, model)) continue;
+      apiKey = key.key;
+      break;
     }
-  } catch {}
+    if (apiKey) break;
+  }
+  if (keys.length && !apiKey) return null;
 
   const headers = { "Content-Type": "application/json" };
   if (apiKey) headers["Authorization"] = `Bearer ${apiKey}`;
@@ -112,10 +113,19 @@ function classifySSEPayload(payload) {
 
 export async function pingModelByKind(model, kind, baseUrl = `http://127.0.0.1:${process.env.PORT || UPDATER_CONFIG.appPort}`) {
   const accessModel = kind === "llm" ? stripModelContextMarker(model).model : model;
-  const headers = await getInternalHeaders(accessModel);
   const start = Date.now();
 
   if (kind !== "llm") return { ok: false, status: 400, latencyMs: 0, error: "Unsupported model kind in LiteRouter" };
+
+  let headers;
+  try {
+    headers = await getInternalHeaders(accessModel);
+  } catch {
+    return { ok: false, status: 503, latencyMs: Date.now() - start, error: "Could not verify API key availability" };
+  }
+  if (!headers) {
+    return { ok: false, status: 403, latencyMs: Date.now() - start, error: "No available API key permits this model test" };
+  }
 
   const timeoutMs = MODEL_TEST_TIMEOUT_MS;
   let res;
