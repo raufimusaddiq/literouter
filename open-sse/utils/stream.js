@@ -3,7 +3,6 @@ import { FORMATS } from "../translator/formats.js";
 import { PENDING_COMPLETION_FLUSH_MS, TRANSLATE_HEARTBEAT_MS } from "../config/runtimeConfig.js";
 import { PROVIDERS } from "../config/providers.js";
 import { liftReasoningAliases } from "../translator/concerns/reasoning.js";
-import { trackPendingRequest } from "@/lib/usageDb.js";
 import { extractUsage, mergeUsage, hasValidUsage, estimateInputTokens, estimateOutputTokens, formatUsage, logUsageDebug, filterUsageForFormat, COLORS } from "./usageTracking.js";
 import { parseSSELine, hasValuableContent, fixInvalidId, formatSSE, formatResponsesPassthroughSSE, ensureStreamToolCallIds } from "./streamHelpers.js";
 import { restoreToolNames } from "./opencodeFingerprint.js";
@@ -92,7 +91,6 @@ export function createSSEStream(options = {}) {
   const includeUsage = body?.stream_options?.include_usage === true;
   let clientUsageSent = false;
   let sawTerminal = false;
-  let pendingReleased = false;
   let responseMeta = { id: null, model: null, created: null };
   let ttftAt = null;
   let sseLineCount = 0;
@@ -144,15 +142,8 @@ export function createSSEStream(options = {}) {
     }
   };
 
-  const releasePending = () => {
-    if (pendingReleased) return;
-    pendingReleased = true;
-    trackPendingRequest(model, provider, connectionId, false);
-  };
-
   const finalizeOnCancel = () => {
     if (finalized) return;
-    releasePending();
     const completed = sawTerminal || openAIResponsesTerminalSeen || !!state?.finishReason;
     finalizeStream(completed ? undefined : { cancelled: true });
   };
@@ -482,7 +473,6 @@ export function createSSEStream(options = {}) {
     flush(controller) {
       const evtSummary = Object.entries(eventTypeCounts).map(([k, v]) => `${k}=${v}`).join(",") || "none";
       dbg("SSE", `flush | provider=${provider} | model=${model} | recvLines=${sseLineCount} | emitted=${sseEmittedCount} | events=[${evtSummary}]`);
-      releasePending();
       try {
         const remaining = decoder.decode();
         if (remaining) buffer += remaining;

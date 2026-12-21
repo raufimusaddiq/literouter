@@ -79,7 +79,10 @@ export async function handleChatCore(opts) {
     }
     throw error;
   } finally {
-    if (!state.streamOwnsLogger) void state.logger?.close?.();
+    if (!state.streamOwnsLogger) {
+      state.release?.();
+      void state.logger?.close?.();
+    }
   }
 }
 
@@ -193,11 +196,9 @@ async function handleChatCoreInner({ body, modelInfo, credentials, log, onCreden
     } catch (error) {
       if (error instanceof AntigravityInlineDataError) return createErrorResult(HTTP_STATUS.BAD_REQUEST, error.message);
       if (!(error instanceof RequestParamError)) throw error;
-      trackPendingRequest(model, provider, connectionId, false, true);
       return createErrorResult(error.status, error.message);
     }
     if (!translatedBody) {
-      trackPendingRequest(model, provider, connectionId, false, true);
       return createErrorResult(HTTP_STATUS.BAD_REQUEST, `Failed to translate request for ${sourceFormat} → ${targetFormat}`);
     }
     toolNameMap = translatedBody._toolNameMap;
@@ -306,13 +307,7 @@ async function handleChatCoreInner({ body, modelInfo, credentials, log, onCreden
   if (passthrough && clientTool === "claude") anchorClaudeCache(translatedBody);
 
   const executor = getExecutor(provider);
-  trackPendingRequest(model, provider, connectionId, true);
-  let pendingOpen = true;
-  const releasePending = (isError = false) => {
-    if (!pendingOpen) return;
-    pendingOpen = false;
-    trackPendingRequest(model, provider, connectionId, false, isError);
-  };
+  const releasePending = trackPendingRequest(model, provider, connectionId, clientSignal);
   state.release = releasePending;
   const disposers = [];
   let retryBudget = null;
@@ -330,10 +325,10 @@ async function handleChatCoreInner({ body, modelInfo, credentials, log, onCreden
 
   const streamController = createStreamController({
     onDisconnect: (reason) => {
-      trackPendingRequest(model, provider, connectionId, false);
+      releasePending();
       if (onDisconnect) onDisconnect(reason);
     },
-    onError: () => trackPendingRequest(model, provider, connectionId, false),
+    onError: () => releasePending(),
     log, provider, model, reqTag
   });
 
@@ -607,24 +602,26 @@ async function handleChatCoreInner({ body, modelInfo, credentials, log, onCreden
   }
 
   const sharedCtx = { provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, accountingAttempt, clientRawRequest, onRequestSuccess, pxpipe: pxpipeSummary, reqTag, log };
-  const trackDone = () => releasePending();
 
   if (!clientRequestedStreaming && (providerRequiresStreaming || providerResponseFormat === FORMATS.OPENAI_RESPONSES)) {
     let result;
-    try { result = await handleForcedSSEToJson({ ...sharedCtx, signal: upstreamSignal, providerResponse, sourceFormat, targetFormat: providerResponseFormat, customToolNames, toolNameMap, trackDone }); } finally { disposeUpstreamSignals(); }
+    try { result = await handleForcedSSEToJson({ ...sharedCtx, signal: upstreamSignal, providerResponse, sourceFormat, targetFormat: providerResponseFormat, customToolNames, toolNameMap }); } finally { disposeUpstreamSignals(); }
     if (result) { streamController.handleComplete(); return result; }
   }
 
   if (!stream) {
     let result;
-    try { result = await handleNonStreamingResponse({ ...sharedCtx, signal: upstreamSignal, providerResponse, sourceFormat, targetFormat: providerResponseFormat, reqLogger, toolNameMap, customToolNames, trackDone }); } finally { disposeUpstreamSignals(); }
+    try { result = await handleNonStreamingResponse({ ...sharedCtx, signal: upstreamSignal, providerResponse, sourceFormat, targetFormat: providerResponseFormat, reqLogger, toolNameMap, customToolNames }); } finally { disposeUpstreamSignals(); }
     streamController.handleComplete();
     return result;
   }
 
-  pendingOpen = false;
+  const disposeStream = () => {
+    releasePending();
+    disposeUpstreamSignals();
+  };
   const { onStreamComplete, onStreamAbort, streamDetailId } = buildOnStreamComplete({ ...sharedCtx });
-  const result = await handleStreamingResponse({ ...sharedCtx, providerResponse, sourceFormat, targetFormat: providerResponseFormat, userAgent, reqLogger, toolNameMap, customToolNames, streamController, onStreamComplete, onStreamAbort, streamDetailId, credentials, allowPreContentFailover, clientSignal, disposeUpstreamSignals });
+  const result = await handleStreamingResponse({ ...sharedCtx, providerResponse, sourceFormat, targetFormat: providerResponseFormat, userAgent, reqLogger, toolNameMap, customToolNames, streamController, onStreamComplete, onStreamAbort, streamDetailId, credentials, allowPreContentFailover, clientSignal, disposeUpstreamSignals: disposeStream });
   state.streamOwnsLogger = result.success;
   return result;
 }

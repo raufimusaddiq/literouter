@@ -188,7 +188,7 @@ export async function handleSystemOne(request) {
           .replace("{model}", model)
       : config.baseUrl;
     const proxyOptions = credentials.providerSpecificData || null;
-    trackPendingRequest(model, provider, credentials.connectionId, true);
+    const releasePending = trackPendingRequest(model, provider, credentials.connectionId, request.signal);
     try {
       const response = await proxyAwareFetch(systemOneUrl, {
         method: "POST",
@@ -249,7 +249,7 @@ export async function handleSystemOne(request) {
       if (!fallback.shouldFallback) return new Response(lastFailure.text, { status: 502, headers: lastFailure.headers });
       excluded.add(credentials.connectionId);
     } finally {
-      trackPendingRequest(model, provider, credentials.connectionId, false);
+      releasePending();
     }
   }
 
