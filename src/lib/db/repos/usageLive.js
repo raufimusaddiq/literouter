@@ -3,7 +3,6 @@ import { getAdapter } from "../driver.js";
 import { parseJson } from "../helpers/jsonCol.js";
 import { fingerprintKey } from "open-sse/utils/keyFingerprint.js";
 
-const PENDING_TIMEOUT_MS = 60 * 1000;
 const RING_CAP = 50;
 const CONN_CACHE_TTL_MS = 30 * 1000;
 
@@ -13,14 +12,14 @@ if (!global._statsEmitter) {
   global._statsEmitter = new EventEmitter();
   global._statsEmitter.setMaxListeners(50);
 }
-if (!global._pendingTimers) global._pendingTimers = {};
+
 if (!global._recentRing) global._recentRing = { items: [], initialized: false };
 if (!global._connectionMapCache) global._connectionMapCache = { map: {}, ts: 0 };
 if (!global._statsEmitTimers) global._statsEmitTimers = { pending: null, update: null };
 
 export const pendingRequests = global._pendingRequests;
 export const lastErrorProvider = global._lastErrorProvider;
-const pendingTimers = global._pendingTimers;
+
 const recentRing = global._recentRing;
 const connCache = global._connectionMapCache;
 const statsEmitTimers = global._statsEmitTimers;
@@ -71,47 +70,34 @@ async function ensureRingInitialized() {
   } catch {}
 }
 
-export function trackPendingRequest(model, provider, connectionId, started, error = false) {
+export function trackPendingRequest(model, provider, connectionId, signal = null) {
   const modelKey = provider ? `${model} (${provider})` : model;
-  const timerKey = `${connectionId}|${modelKey}`;
-
-  if (!pendingRequests.byModel[modelKey]) pendingRequests.byModel[modelKey] = 0;
-  pendingRequests.byModel[modelKey] = Math.max(0, pendingRequests.byModel[modelKey] + (started ? 1 : -1));
-  if (pendingRequests.byModel[modelKey] === 0) delete pendingRequests.byModel[modelKey];
-
-  if (connectionId) {
-    if (!pendingRequests.byAccount[connectionId]) pendingRequests.byAccount[connectionId] = {};
-    if (!pendingRequests.byAccount[connectionId][modelKey]) pendingRequests.byAccount[connectionId][modelKey] = 0;
-    pendingRequests.byAccount[connectionId][modelKey] = Math.max(0, pendingRequests.byAccount[connectionId][modelKey] + (started ? 1 : -1));
-    if (pendingRequests.byAccount[connectionId][modelKey] === 0) {
-      delete pendingRequests.byAccount[connectionId][modelKey];
-      if (Object.keys(pendingRequests.byAccount[connectionId]).length === 0) {
-        delete pendingRequests.byAccount[connectionId];
-      }
-    }
-  }
-
-  if (started) {
-    clearTimeout(pendingTimers[timerKey]);
-    pendingTimers[timerKey] = setTimeout(() => {
-      delete pendingTimers[timerKey];
-      if (pendingRequests.byModel[modelKey] > 0) pendingRequests.byModel[modelKey] = 0;
-      if (connectionId && pendingRequests.byAccount[connectionId]?.[modelKey] > 0) {
-        pendingRequests.byAccount[connectionId][modelKey] = 0;
-      }
-      scheduleStatsEvent("pending");
-    }, PENDING_TIMEOUT_MS);
-  } else {
-    clearTimeout(pendingTimers[timerKey]);
-    delete pendingTimers[timerKey];
-  }
-
-  if (!started && error && provider) {
-    lastErrorProvider.provider = provider.toLowerCase();
-    lastErrorProvider.ts = Date.now();
-  }
-
+  const { byModel, byAccount } = pendingRequests;
+  const account = connectionId ? (byAccount[connectionId] ??= {}) : null;
+  byModel[modelKey] = (byModel[modelKey] || 0) + 1;
+  if (account) account[modelKey] = (account[modelKey] || 0) + 1;
   scheduleStatsEvent("pending");
+
+  let released = false;
+  const onAbort = () => release();
+  const release = (error = false) => {
+    if (released) return;
+    released = true;
+    signal?.removeEventListener("abort", onAbort);
+    if (--byModel[modelKey] === 0) delete byModel[modelKey];
+    if (account && --account[modelKey] === 0) {
+      delete account[modelKey];
+      if (!Object.keys(account).length) delete byAccount[connectionId];
+    }
+    if (error && provider) {
+      lastErrorProvider.provider = provider.toLowerCase();
+      lastErrorProvider.ts = Date.now();
+    }
+    scheduleStatsEvent("pending");
+  };
+  if (signal?.aborted) release();
+  else signal?.addEventListener("abort", onAbort, { once: true });
+  return release;
 }
 
 export async function getActiveRequests() {

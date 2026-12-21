@@ -197,8 +197,7 @@ function pivotToClientShape(pivot, clientFormat, customToolNames) {
   return pivot;
 }
 
-export async function handleNonStreamingResponse({ providerResponse, provider, model, sourceFormat, targetFormat, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, reqLogger, toolNameMap, customToolNames, trackDone, pxpipe, reqTag, log, signal, accountingAttempt }) {
-  trackDone();
+export async function handleNonStreamingResponse({ providerResponse, provider, model, sourceFormat, targetFormat, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, reqLogger, toolNameMap, customToolNames, pxpipe, reqTag, log, signal, accountingAttempt }) {
   const contentType = providerResponse.headers.get("content-type") || "";
   let responseBody;
   if (contentType.includes("text/event-stream")) {

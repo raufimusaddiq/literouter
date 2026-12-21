@@ -187,14 +187,13 @@ export function responsesUsageCounts(usage = {}) {
   return { cacheRead, cacheCreate, inTokens, outTokens: usage.output_tokens || 0 };
 }
 
-export async function handleForcedSSEToJson({ providerResponse, sourceFormat, targetFormat, provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, customToolNames, toolNameMap, trackDone, reqTag, log, signal, accountingAttempt }) {
+export async function handleForcedSSEToJson({ providerResponse, sourceFormat, targetFormat, provider, model, body, stream, translatedBody, finalBody, requestStartTime, connectionId, apiKey, clientRawRequest, onRequestSuccess, customToolNames, toolNameMap, reqTag, log, signal, accountingAttempt }) {
   const contentType = providerResponse.headers.get("content-type") || "";
   const isResponsesApi = isResponsesProvider(provider) || targetFormat === FORMATS.OPENAI_RESPONSES;
   const isSSE = contentType.includes("text/event-stream") || (contentType === "" && isResponsesProvider(provider));
   const isResponsesJson = isResponsesApi && contentType.includes("application/json");
   if (!isSSE && !isResponsesJson) return null;
 
-  trackDone();
 
   const ctx = {
     provider, model, connectionId,
