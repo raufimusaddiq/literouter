@@ -1,3 +1,56 @@
+# Upstream intake — 2026-12-18
+
+[PR #365](https://github.com/raufimusaddiq/literouter/pull/365)
+
+LiteRouter `86a98140` · decolua/9router `17427458..44e0aa4f` · 28 reviewed, 10 ported in full or part, 18 omitted. Preserve the fork’s ChatGPT Plan implementation. No Codex changes.
+
+### Operational impact and validation
+
+- Google AI Ultra usage makes one request per registered model through the connection transport. Quotas can be shared; rows are separate. Start a fresh OAuth attempt if sign-in crosses an upgrade.
+- Antigravity may provision a missing project during OAuth and runtime discovery. Defaults: five onboarding attempts, 15 seconds per attempt, two seconds between polls and five minutes of runtime backoff after failure. A missing project can increase sign-in latency. Project discovery uses connection proxy options. No schema or dependency changes.
+- Model probes retain downstream admission checks. Selection prioritizes unrestricted keys then matching restricted keys; an expired or exhausted key can still cause a probe to fail.
+- `git diff --check` passed. Bun regression coverage in `tests/property` for provider usage, nonce validation, onboarding, Kiro effort, Ollama UTF-8, key selection and usage sorting. Full validation via PR CI. No live provider validation or dashboard visual QA.
+
+### Ported
+
+| Commit | Decision |
+|---|---|
+| `61d3e1b3` | Google AI Ultra quota registry, `open-sse/services/usage` handler and dispatch. |
+| `39dbe3ac` | Random state-bound nonce in `src/lib/oauth/providers`; retain JOSE and PKCE. Skip loopback and global consent state. |
+| `1b08e9ad` | Antigravity onboarding in OAuth and `open-sse/services/projectId.js`, proxy forwarding from `src/sse`, cancellation and backoff. |
+| `82131224` | Cherry-picked Ollama decoder, adapted tests to Bun and flushed final buffered data. |
+| `3e57bfc2` | Claude effort budgets in `open-sse/config/kiroConstants.js`; keep native GPT and explicit tiers. |
+| `de47e14a` | Command Code registry version header only. |
+| `34fffdc3` | Dual-auth counts, filters, ordering and toggles in the SPA providers page. |
+| `16693f0d` | `src/app/api/models/test` checks model and combo permissions via the shared access service. Skip Next.js UI. |
+| `5adf7123` | Retain React Flow dimensions and remeasure missing handles in the usage topology. |
+| `28512125` | Sort grouped totals and use cost fields in `UsageStats` and `UsageTable`. |
+
+### Omitted
+
+| Commit | Reason |
+|---|---|
+| `91c02d64` | ChatGPT Plan already implemented; WorkBuddy removed upstream. |
+| `d64241e6` | Defer OpenDesign device flow pending separation of runtime credentials and quota control keys. |
+| `7320a4b0` | Depends on omitted provider sign-in changes. |
+| `dd217541` | CLI tools and Next.js layout diverged from SPA. |
+| `d414fd57` | Upstream snapshot harness absent. |
+| `d762f71a` | WorkBuddy absent. |
+| `07f4f3ac` | Skip Codex identity; 6.3 already available. Defer 6.2 price changes pending independent verification. |
+| `2ea6de0d` | Codex queue executor absent. |
+| `107ee2be` | Defer Kimi routing: ambiguous keys could go to a different origin and upstream accepts failed probes. |
+| `c3c10f05` | MiniMax CN Flash already registered. |
+| `0518d09c` | Defer Cursor transport and session changes pending strict proxy, relay and Bun HTTP/2 verification. |
+| `467e8ed7` | Upstream v0.6.2 release metadata. |
+| `0856cacc` | Defer per-request activity tracking until abort, fallback and stream completion can be verified together. |
+| `ad5ba898` | Separate compaction routing needs authorization and budget checks for both targets. |
+| `a7a2848f` | Custom prompt preset infrastructure absent. |
+| `a6efec5f` | Next.js performance changes diverge; defer SPA batching and observer changes pending profiling. |
+| `44296e78` | Editor redesign needs integration with local expiry, spend controls and modal handling. |
+| `44e0aa4f` | Upstream v0.6.3 release metadata. |
+
+---
+
 # Upstream intake — 2026-12-13
 
 LiteRouter base `d5dfa54a` · decolua/9router `1f3117cd..17427458` · 51 commits reviewed: 19 ported in full or in part, 32 dropped. Branch `intake/20261213-17427458`.
