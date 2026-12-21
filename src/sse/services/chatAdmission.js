@@ -98,6 +98,10 @@ function createLease(keyAccess, request) {
   return lease;
 }
 
+export function isChatKeyBusy(keyId) {
+  return Boolean(keyId) && active.has(keyId);
+}
+
 export function acquireChatAdmission(keyAccess, request = null) {
   if (!isMeteredKeyAccess(keyAccess)) return { ok: true, lease: null };
   const { keyId } = keyAccess;

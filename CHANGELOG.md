@@ -5,6 +5,7 @@
 - **Reliability**: login and locale requests have a 10-second body deadline. Handle multiline SSE, keepalives and valid Responses JSON without a status. Detect interrupted Responses streams, preserve streaming fields, coordinate provider retries and credential refreshes, and release idle dashboard and sign-in work.
 - **Providers**: Google AI Ultra shows per-model quota and binds a fresh nonce to each sign-in. Antigravity requests a missing Cloud Code project during sign-in and discovery. Kiro translates OpenAI reasoning effort into Claude thinking budgets. Command Code sends CLI version 1.96.1.
 - **Streaming**: Ollama preserves split UTF-8 characters and the final unterminated event.
+- **Model tests**: skip expired, exhausted or busy API keys when selecting credentials. Chat admission still checks the selected key before routing.
 - **Dashboard**: Usage groups sort by displayed totals and costs, topology nodes retain their measurements, dual-auth provider cards include OAuth connections, and model tests prefer a key with access to the requested model.
 - **Pricing**: OpenKodo `deepseek-v4.1-flash` and `deepseek-v4.1-flash-1214` are priced at the published $0.15 / $0.60 / $0.003 per 1M tokens instead of the generic DeepSeek fallback.
 - **Claude**: Update, Reinstall and Roll back for the Claude Code runtime work from a remote dashboard with a password session, instead of failing with `Local only: CLI token required`. Remote installs are limited to the tested or latest SDK version.
