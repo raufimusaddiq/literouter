@@ -1,0 +1,32 @@
+name: Intake decisions
+on:
+  pull_request:
+    paths:
+      - intake-report.md
+      - .github/workflows/intake.yml
+permissions:
+  contents: read
+jobs:
+  decisions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compare latest decisions with upstream history
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sed '/^---$/q' intake-report.md > "$RUNNER_TEMP/latest"
+          cd "$RUNNER_TEMP"
+          range=$(sed -nE 's/.*decolua\/9router `([a-f0-9]{8}\.\.[a-f0-9]{8})`.*/\1/p' latest)
+          [[ "$range" =~ ^[a-f0-9]{8}\.\.[a-f0-9]{8}$ ]]
+          gh api --paginate "repos/decolua/9router/compare/${range%..*}...${range#*..}?per_page=100" --jq '.commits[].sha[:8]' > commits
+          test -s commits
+          grep -qx '### Ported' latest
+          grep -qx '### Omitted' latest
+          sed -nE '/^### Ported$/,$s/^\| `([a-f0-9]{8})` \| [^ |].* \|$/\1/p' latest | sort > actual
+          sort commits > expected
+          diff -u expected actual
