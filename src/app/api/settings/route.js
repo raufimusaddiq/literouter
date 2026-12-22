@@ -3,6 +3,7 @@ import { getSettings, updateSettings } from "@/lib/localDb";
 import { applyOutboundProxyEnv } from "@/lib/network/outboundProxy";
 import { resetComboRotation } from "open-sse/services/combo.js";
 import { hashPassword, verifyPassword } from "@/lib/auth/password.js";
+import { resolveObservabilityEnabled } from "@/lib/db/repos/requestDetailsRepo.js";
 
 const SETTINGS_RESPONSE_HEADERS = {
   "Cache-Control": "no-store"
@@ -15,12 +16,14 @@ export async function GET() {
     const settings = await getSettings();
     const { password, ...safeSettings } = settings;
 
-    const enableRequestLogs = process.env.ENABLE_REQUEST_LOGS === "true";
+    const enableRequestLogsFromEnv = process.env.ENABLE_REQUEST_LOGS !== undefined;
+    const enableRequestLogs = resolveObservabilityEnabled(settings);
     const minimalProfile = process.env.MINIMAL_PROFILE === "true";
 
     return json({
       ...safeSettings,
       enableRequestLogs,
+      enableRequestLogsFromEnv,
       minimalProfile,
       hasPassword: !!password
     }, { headers: SETTINGS_RESPONSE_HEADERS });

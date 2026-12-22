@@ -16,6 +16,13 @@ export function resolveMaxRecords(settings = {}, env = process.env) {
   return Math.min(Math.floor(n), MAX_RECORDS_CEILING);
 }
 
+export function resolveObservabilityEnabled(settings = {}, env = process.env) {
+  if (env.ENABLE_REQUEST_LOGS !== undefined) {
+    return env.ENABLE_REQUEST_LOGS.toLowerCase() === "true";
+  }
+  return settings.enableObservability === true;
+}
+
 let cachedConfig = null;
 let cachedConfigTs = 0;
 
@@ -24,28 +31,8 @@ async function getObservabilityConfig() {
   try {
     const { getSettings } = await import("./settingsRepo.js");
     const settings = await getSettings();
-    const envRequestLogs = process.env.ENABLE_REQUEST_LOGS;
-    if (envRequestLogs !== undefined) {
-      const enabled = envRequestLogs.toLowerCase() === "true";
-      cachedConfig = {
-        enabled,
-        maxRecords: resolveMaxRecords(settings),
-        batchSize: settings.observabilityBatchSize || parseInt(process.env.OBSERVABILITY_BATCH_SIZE || String(DEFAULT_BATCH_SIZE), 10),
-        flushIntervalMs: settings.observabilityFlushIntervalMs || parseInt(process.env.OBSERVABILITY_FLUSH_INTERVAL_MS || String(DEFAULT_FLUSH_INTERVAL_MS), 10),
-        maxJsonSize: (settings.observabilityMaxJsonSize || parseInt(process.env.OBSERVABILITY_MAX_JSON_SIZE || "5", 10)) * 1024,
-        maxBuffered: settings.observabilityMaxBuffered || parseInt(process.env.OBSERVABILITY_MAX_BUFFERED || String(DEFAULT_MAX_BUFFERED), 10),
-      };
-      cachedConfigTs = Date.now();
-      return cachedConfig;
-    }
-    const envFallback = process.env.OBSERVABILITY_ENABLED !== "false";
-    const uiFlag = typeof settings.enableObservability === "boolean";
-    const enabled = uiFlag
-      ? settings.enableObservability
-      : envFallback;
-
     cachedConfig = {
-      enabled,
+      enabled: resolveObservabilityEnabled(settings),
       maxRecords: resolveMaxRecords(settings),
       batchSize: settings.observabilityBatchSize || parseInt(process.env.OBSERVABILITY_BATCH_SIZE || String(DEFAULT_BATCH_SIZE), 10),
       flushIntervalMs: settings.observabilityFlushIntervalMs || parseInt(process.env.OBSERVABILITY_FLUSH_INTERVAL_MS || String(DEFAULT_FLUSH_INTERVAL_MS), 10),
