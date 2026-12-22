@@ -4,9 +4,24 @@ import { validateCombo } from "./validate.js";
 
 const VALID_NAME_REGEX = /^[a-zA-Z0-9_.\-]+$/;
 
-export async function GET() {
+export async function GET(request) {
   try {
     const combos = await getCombos();
+    if (combos.length && request && new URL(request.url).searchParams.get("caps") === "1") {
+      const { buildModelsList } = await import("../v1/models/route.js");
+      const models = await buildModelsList(["llm"], { localOnly: true, combos });
+      const byName = new Map(models.filter(m => m.owned_by === "combo").map(m => [m.id, m]));
+      for (const combo of combos) {
+        const entry = byName.get(combo.name);
+        if (entry?.capabilities) {
+          combo.caps = {
+            ...entry.capabilities,
+            contextWindow: entry.limit?.context,
+            maxOutput: entry.limit?.output,
+          };
+        }
+      }
+    }
     return json({ combos });
   } catch (error) {
     console.log("Error fetching combos:", error);

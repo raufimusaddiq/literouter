@@ -362,7 +362,7 @@ function buildModelLimit(contextWindow, maxOutput) {
 }
 
 export async function buildModelsList(kindFilter, options = {}) {
-  const skipDynamicFetch = options.skipDynamicFetch === true;
+  const skipDynamicFetch = options.skipDynamicFetch === true || options.localOnly === true;
   let connections = [];
   try {
     connections = await getProviderConnections({}, { clone: false });
@@ -373,7 +373,7 @@ export async function buildModelsList(kindFilter, options = {}) {
 
   let combos = [];
   try {
-    combos = await getCombos();
+    combos = options.combos ?? await getCombos();
   } catch (e) {
     console.log("Could not fetch combos");
   }
@@ -508,7 +508,7 @@ export async function buildModelsList(kindFilter, options = {}) {
       }
 
       const liveResolver = LIVE_MODEL_RESOLVERS[providerId];
-      if (liveResolver && !hasExplicitEnabledModels) {
+      if (liveResolver && !hasExplicitEnabledModels && !options.localOnly) {
         try {
           const live = await liveResolver(conn, { skipDynamicFetch });
           if (live?.models?.length) {

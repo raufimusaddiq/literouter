@@ -6,7 +6,6 @@ import { arrayMove, SortableContext, sortableKeyboardCoordinates, useSortable, v
 import { CSS } from "@dnd-kit/utilities";
 import { restrictToVerticalAxis, restrictToParentElement } from "@dnd-kit/modifiers";
 import { Button, Modal, Input, ModelSelectModal } from "@/shared/components";
-import { useModelCaps } from "@/shared/hooks/useModelCaps";
 
 const VALID_NAME_REGEX = /^[a-zA-Z0-9_.\-]+$/;
 
@@ -128,14 +127,13 @@ function ModelItem({ id, index, model, caps, isFirst, isLast, onEdit, onMoveUp, 
   );
 }
 
-export default function ComboFormModal({ isOpen, combo, onClose, onSave, activeProviders }) {
+export default function ComboFormModal({ isOpen, combo, onClose, onSave, activeProviders, getCaps }) {
   const [name, setName] = useState(combo?.name || "");
   const [models, setModels] = useState(combo?.models || []);
   const [showModelSelect, setShowModelSelect] = useState(false);
   const [saving, setSaving] = useState(false);
   const [nameError, setNameError] = useState("");
   const [modelAliases, setModelAliases] = useState({});
-  const { getCaps } = useModelCaps();
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
