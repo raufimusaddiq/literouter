@@ -149,7 +149,7 @@ export default function CombosPage() {
         try {
           const res = await fetch(`/api/combos/${id}`, { method: "DELETE" });
           if (res.ok) {
-            setCombos(combos.filter(c => c.id !== id));
+            await fetchData();
           }
         } catch (error) {
           console.log("Error deleting combo:", error);
