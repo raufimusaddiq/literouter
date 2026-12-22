@@ -6,3 +6,4 @@
 - **Name-based vision detection only ever turns vision on**, and a `<digit>v` suffix needs a dot (`glm-4.6v`), so an unknown id keeps the table's answer. Where: `open-sse/providers/visionPatterns.js`
 - **A quota row never forwards an absolute `remaining`**: expose `remainingPercentage` (0-100) so a reseller's plan size does not leak. Where: `src/web/pages/dashboard/usage/components/ProviderLimits/utils.js`
 - **`/v1/usage` cannot tell a known-free model from an unpriced one in stored rows**: it treats a zero-cost call with tokens as `unpricedCalls` except when the model id ends in `:free`. Where: `src/app/api/v1/usage/route.js`
+- **`/v1/usage` groups by the app's local day unless the caller asks for `dayBoundary=utc`**: rows are read in quarter-hour slots and mapped with `getLocalDateKey`, because SQLite's `localtime` depends on zone files the image may lack and every current offset is a multiple of 15 minutes. Where: `src/app/api/v1/usage/route.js`

@@ -10,15 +10,19 @@ import { saveUsageStats } from "../../open-sse/handlers/chatCore/requestDetail.j
 import { fingerprintKey } from "../../open-sse/utils/keyFingerprint.js";
 import { parseTenantLabel } from "../../src/shared/utils/tenant.js";
 import { GET } from "../../src/app/api/v1/usage/route.js";
+import { POST } from "../../src/app/api/v1/chat/completions/route.js";
+import { createProviderConnection, deleteProviderConnection } from "../../src/lib/db/repos/connectionsRepo.js";
+import { createProviderNode, deleteProviderNode } from "../../src/lib/db/repos/nodesRepo.js";
 
 const ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789_-";
 const TAIL = gen.array(gen.constantFrom(...ALPHABET.split("")), { minLength: 0, maxLength: 63 });
 const LEAD = gen.constantFrom("a", "z", "0", "9");
 
-function requestUsage(key, { since, tenant } = {}) {
+function requestUsage(key, { since, tenant, dayBoundary } = {}) {
   const url = new URL("http://localhost/v1/usage");
   if (since !== undefined) url.searchParams.set("since", since);
   if (tenant !== undefined) url.searchParams.set("tenant", tenant);
+  if (dayBoundary !== undefined) url.searchParams.set("dayBoundary", dayBoundary);
   const headers = {};
   if (key) headers.Authorization = `Bearer ${key}`;
   return new Request(url, { headers });
@@ -123,14 +127,14 @@ describe("GET /v1/usage", () => {
       expect(bodyA.currency).toBe("USD");
       expect(bodyA.since).toBe(since);
       expect(bodyA.rows).toEqual([{
-        day: "2099-04-05", tenant: "shared", model, provider: "p1",
+        day: getLocalDateKey(ts), tenant: "shared", model, provider: "p1",
         calls: 1, inputTokens: 10, outputTokens: 5, cachedTokens: 3, costUsd: 0.25, unpricedCalls: 0,
       }]);
 
       const resB = await GET(requestUsage(keyB.key, { since }));
       const bodyB = await resB.json();
       expect(bodyB.rows).toEqual([{
-        day: "2099-04-05", tenant: "shared", model, provider: "p1",
+        day: getLocalDateKey(ts), tenant: "shared", model, provider: "p1",
         calls: 1, inputTokens: 900, outputTokens: 90, cachedTokens: 40, costUsd: 9.5, unpricedCalls: 0,
       }]);
     } finally {
@@ -229,7 +233,7 @@ describe("GET /v1/usage", () => {
       const res = await GET(requestUsage(key.key, { since, tenant: "acme" }));
       expect(res.status).toBe(200);
       const body = await res.json();
-      expect([ts.slice(0, 10), new Date().toISOString().slice(0, 10)]).toContain(body.rows[0]?.day);
+      expect([dateKey, getLocalDateKey()]).toContain(body.rows[0]?.day);
       expect(body.rows).toEqual([{
         day: body.rows[0]?.day, tenant: "acme", model, provider: "test-provider",
         calls: 1, inputTokens: 11, outputTokens: 7, cachedTokens: 0, costUsd: 0, unpricedCalls: 1,
@@ -319,6 +323,105 @@ describe("GET /v1/usage", () => {
       expect((await GET(requestUsage(key.key, { since, tenant: "a".repeat(65) }))).status).toBe(400);
       expect((await GET(requestUsage(key.key, { since, tenant: "" }))).status).toBe(400);
     } finally {
+      await deleteApiKey(key.id);
+    }
+  });
+});
+
+describe("GET /v1/usage day boundary", () => {
+  it("uses the app's local day by default and the UTC day on request", async () => {
+    const adapter = await getAdapter();
+    const model = `tenant-day-${crypto.randomUUID()}`;
+    const key = await createApiKey(`tenant-day-${crypto.randomUUID()}`, "tenant-test");
+    const previousTz = process.env.TZ;
+    const utcDay = new Date(Date.now() - 3 * 86400000).toISOString().slice(0, 10);
+    const nextDay = new Date(Date.parse(`${utcDay}T00:00:00.000Z`) + 86400000).toISOString().slice(0, 10);
+    const since = `${utcDay}T00:00:00.000Z`;
+    process.env.TZ = "Asia/Jakarta";
+    try {
+      for (const time of ["16:59:59.999", "17:00:00.000", "17:30:00.000"]) {
+        insertRow(adapter, {
+          timestamp: `${utcDay}T${time}Z`, provider: "p1", model, apiKey: fingerprintKey(key.key),
+          tenant: "acme", prompt: 10, completion: 1, cost: 0.5,
+        });
+      }
+      const local = await (await GET(requestUsage(key.key, { since }))).json();
+      expect(local.dayBoundary).toBe("local");
+      expect(local.rows.map((r) => [r.day, r.calls])).toEqual([[utcDay, 1], [nextDay, 2]]);
+      expect(local.rows[1].day).toBe(getLocalDateKey(`${utcDay}T17:30:00.000Z`));
+
+      const utc = await (await GET(requestUsage(key.key, { since, dayBoundary: "utc" }))).json();
+      expect(utc.dayBoundary).toBe("utc");
+      expect(utc.rows.map((r) => [r.day, r.calls, r.costUsd])).toEqual([[utcDay, 3, 1.5]]);
+
+      expect((await GET(requestUsage(key.key, { since, dayBoundary: "moon" }))).status).toBe(400);
+    } finally {
+      if (previousTz === undefined) delete process.env.TZ;
+      else process.env.TZ = previousTz;
+      cleanupModels(adapter, [model], [key.key]);
+      await deleteApiKey(key.id);
+    }
+  });
+});
+
+describe("x-tenant through a chat request", () => {
+  it("records a valid label, never forwards it, and serves unlabelled and malformed requests as before", async () => {
+    const adapter = await getAdapter();
+    const id = crypto.randomUUID();
+    const model = `tenant-chat-${id}`;
+    const prefix = `tenant${id.slice(0, 8)}`;
+    const seen = [];
+    const upstream = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(request) {
+        seen.push({ headers: Object.fromEntries(request.headers.entries()), body: await request.text() });
+        return Response.json({
+          id: "chatcmpl-tenant", object: "chat.completion", created: 1, model,
+          choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 12, completion_tokens: 3, total_tokens: 15 },
+        });
+      },
+    });
+    const baseUrl = `http://127.0.0.1:${upstream.port}/v1`;
+    const node = await createProviderNode({ id: `openai-compatible-chat-${id}`, type: "openai-compatible", name: prefix, prefix, apiType: "chat", baseUrl });
+    const connection = await createProviderConnection({
+      provider: node.id, authType: "apikey", name: prefix, apiKey: "upstream-key",
+      providerSpecificData: { prefix, apiType: "chat", baseUrl, nodeName: prefix },
+    });
+    const key = await createApiKey(`tenant-chat-${id}`, "tenant-test");
+    const since = new Date(Date.now() - 86400000).toISOString();
+    try {
+      for (const label of ["acme", null, "Not Valid!"]) {
+        const headers = { "Content-Type": "application/json", Authorization: `Bearer ${key.key}` };
+        if (label) headers["X-Tenant"] = label;
+        const res = await POST(new Request("http://localhost/v1/chat/completions", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ model: `${prefix}/${model}`, stream: false, messages: [{ role: "user", content: "hi" }] }),
+        }));
+        expect(res.status).toBe(200);
+        expect((await res.json()).choices[0].message.content).toBe("ok");
+      }
+      expect(seen).toHaveLength(3);
+      expect(seen.every((r) => !("x-tenant" in r.headers))).toBe(true);
+      expect(seen[1].body).toBe(seen[0].body);
+      expect(seen[2].body).toBe(seen[0].body);
+
+      let rows = [];
+      for (let i = 0; i < 100; i++) {
+        rows = (await (await GET(requestUsage(key.key, { since, dayBoundary: "utc" }))).json()).rows;
+        if (rows.reduce((n, r) => n + r.calls, 0) === 3) break;
+        await Bun.sleep(10);
+      }
+      const calls = (tenant) => rows.filter((r) => r.tenant === tenant).reduce((n, r) => n + r.calls, 0);
+      expect(calls("acme")).toBe(1);
+      expect(calls(null)).toBe(2);
+    } finally {
+      upstream.stop(true);
+      cleanupModels(adapter, [model], [key.key]);
+      await deleteProviderConnection(connection.id);
+      await deleteProviderNode(node.id);
       await deleteApiKey(key.id);
     }
   });
