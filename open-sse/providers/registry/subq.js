@@ -47,6 +47,7 @@ export default {
   },
   models: [
     { id: "subq-savant-1.4", name: "SubQ Savant 1.4", noSamplingControls: true },
+    { id: "subq-savant-1.5", name: "SubQ Savant 1.5", noSamplingControls: true },
     { id: "subq-savant-latest", name: "SubQ Savant Latest", noSamplingControls: true },
     { id: "subq-snap-1.3", name: "SubQ Snap 1.3", kind: "systemone" },
     { id: "subq-snap-latest", name: "SubQ Snap Latest", kind: "systemone" },

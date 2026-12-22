@@ -1,9 +1,10 @@
 # Pricing
 
-- **A zero rate means the model costs nothing to run here**, not that its price is unknown. Where: `open-sse/providers/pricing.js`
+- **A zero rate in a resolved price means the model costs nothing to run here**, while a static zero row is a fallback: a positive synced catalog price wins over it, non-zero curated static rows win over the catalog, and user/runtime overrides stay on top. `:free` and `-free` ids resolve zero before generic or pattern rows; both `/api/pricing` and request billing share this precedence. Where: `src/lib/db/repos/pricingRepo.js`, `open-sse/providers/pricing.js`, `open-sse/providers/catalogOverride.js`
 - **Never write `0` to mean "cache reads are free"**: an absent `cached` rate falls back to the input rate, so a zero and an absent field read the same. Where: `open-sse/providers/pricing.js`
 - **Do not invent a converted rate for an IDR-only vendor**: add the vendor's own USD rate, or leave its paid models unpriced. Where: `open-sse/providers/pricing.js`
 - **A free plan with nothing published gets an explicit zero row**, so the coverage check sees a decision rather than a gap. Where: `open-sse/providers/pricing.js`
 - **OpenKodo DeepSeek Flash rows use the standard rate** ($0.15 / $0.60 / $0.003 cached per 1M, from openkodo.ai/models); the 2x peak rate (Mon-Fri 01:00-04:00 and 06:00-10:00 UTC) is not modelled. Without a row the id fell through to the `deepseek-v*` pattern. Where: `open-sse/providers/pricing.js`
 - **`alitp-intl` Token Plan ids bill at their model family's public list price as a stand-in** (no per-token plan rate is published): Qwen from `alibabacloud.com/help/en/model-studio/model-pricing (first input tier)`, GLM from `docs.z.ai/guides/overview/pricing`, DeepSeek from `api-docs.deepseek.com/quick_start/pricing (peak rate)`. Where: `open-sse/providers/pricing.js`
 - **Kimi `k3.1-pro-highspeed` bills at the `k3.1-pro` list price as a stand-in** (no Moonshot-published highspeed rate). Where: `open-sse/providers/pricing.js`
+- **SubQ Savant rows use the published list rates, not the temporary 50% promotion** ($0.10 input / $0.50 output / $0.01 cached per 1M; promo ends 2026-12-27). Muse Ember uses Meta's published USD list rates, including the 200K long-context tier for 1.0. Where: `open-sse/providers/pricing.js`

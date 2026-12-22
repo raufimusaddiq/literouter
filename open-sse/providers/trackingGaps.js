@@ -1,5 +1,6 @@
 
 import { getPricingForModel } from "./pricing.js";
+import { getCatalogPricing } from "./catalogOverride.js";
 import { getCapabilitiesForModel, DEFAULT_CAPABILITIES } from "./capabilities.js";
 
 const MAX_TRACKED = 500;
@@ -15,7 +16,7 @@ export function noteUntrackedModel(provider, model, stage = "cost") {
     if (!provider || !model) return;
     const key = `${provider}\u0000${model}`;
     if (seen.has(key) || seen.size >= MAX_TRACKED) return;
-    const priced = !!getPricingForModel(provider, model);
+    const priced = !!(getPricingForModel(provider, model) || getCatalogPricing(provider, model));
     const capped = hasCapabilityRow(provider, model);
     if (priced && capped) return;
     seen.add(key);

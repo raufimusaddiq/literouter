@@ -11,6 +11,8 @@
 - **Dashboard**: Usage groups sort by displayed totals and costs, topology nodes retain their measurements, dual-auth provider cards include OAuth connections, and model tests prefer a key with access to the requested model.
 - **Live usage**: long chat streams remain visible after one minute. Finishing or cancelling a request keeps other requests on the same account visible.
 - **Pricing**: OpenKodo `deepseek-v4.1-flash` and `deepseek-v4.1-flash-1214` are priced at the published $0.15 / $0.60 / $0.003 per 1M tokens instead of the generic DeepSeek fallback.
+- **Pricing**: SubQ Savant 1.4/1.5/current use the published $0.10 / $0.50 / $0.01 per 1M tokens instead of zero, and Muse Ember uses Meta's $0.07 / $0.35 / $0.002 for 1.1 and $0.10 / $0.50 / $0.004 with a $0.30 / $1.50 / $0.012 tier above 200K for 1.0. OpenCode's free Muse Ember 1.1 and SubQ Savant 1.4 variants resolve as zero.
+- **Pricing**: synced models.dev prices now replace zero static placeholders in both the pricing API and cost calculation, runtime overlays appear in the pricing API, and provider aliases, digit separators, reasoning suffixes and `-free` ids resolve consistently. Catalog entries no longer seed a paid base key from a `:free`-only model.
 - **Claude**: Update, Reinstall and Roll back for the Claude Code runtime work from a remote dashboard with a password session, instead of failing with `Local only: CLI token required`. Remote installs are limited to the tested or latest SDK version.
 
 # v1.0.4

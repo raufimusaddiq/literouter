@@ -1,4 +1,6 @@
 
+import { isFreePricingModel, pricingIdVariants, stripReasoningSuffix } from "./modelCatalogKeys.js";
+
 export const MODEL_PRICING = {
   "claude-opus-4-6":              { input: 5.00,  output: 25.00, cached: 0.50,  reasoning: 25.00,  cache_creation: 6.25  },
   "claude-opus-4-5-20251101":     { input: 5.00,  output: 25.00, cached: 0.50,  reasoning: 25.00,  cache_creation: 6.25  },
@@ -117,6 +119,11 @@ export const MODEL_PRICING = {
   "hy4-flash":                    { input: 0.07,  output: 0.281, cached: 0.003, reasoning: 0.281,  cache_creation: 0 },
   "hy4-preview":                  { input: 0.834, output: 2.501, cached: 0.042, reasoning: 2.501,  cache_creation: 0 },
 
+  "muse-ember-1.1":               { input: 0.07,  output: 0.35,  cached: 0.002, reasoning: 0.35 },
+  "muse-ember-1-1":               { input: 0.07,  output: 0.35,  cached: 0.002, reasoning: 0.35 },
+  "muse-ember-1.0":               { input: 0.10,  output: 0.50,  cached: 0.004, reasoning: 0.50, long_context: { threshold: 200000, input: 0.30, output: 1.50, cached: 0.012, reasoning: 1.50 } },
+  "muse-ember-1-0":               { input: 0.10,  output: 0.50,  cached: 0.004, reasoning: 0.50, long_context: { threshold: 200000, input: 0.30, output: 1.50, cached: 0.012, reasoning: 1.50 } },
+
   "qwen3-coder-plus":             { input: 1.00,  output: 4.00,  cached: 0.50,  reasoning: 6.00,   cache_creation: 1.00  },
   "qwen3-coder-flash":            { input: 0.50,  output: 2.00,  cached: 0.25,  reasoning: 3.00,   cache_creation: 0.50  },
 
@@ -183,8 +190,9 @@ export const PROVIDER_PRICING = {
   minimax: minimaxApiPricing,
   "minimax-cn": minimaxApiPricing,
   subq: {
-    "subq-savant-1.4":    { input: 0, output: 0, cached: 0, reasoning: 0 },
-    "subq-savant-latest": { input: 0, output: 0, cached: 0, reasoning: 0 },
+    "subq-savant-1.4":    { input: 0.10, output: 0.50, cached: 0.01, reasoning: 0.50 },
+    "subq-savant-1.5":    { input: 0.10, output: 0.50, cached: 0.01, reasoning: 0.50 },
+    "subq-savant-latest": { input: 0.10, output: 0.50, cached: 0.01, reasoning: 0.50 },
     "subq-snap-1.3":      { input: 0.04, output: 0, reasoning: 0 },
     "subq-snap-latest":   { input: 0.04, output: 0, reasoning: 0 },
   },
@@ -542,10 +550,15 @@ const BACKFILL_PRICING = {
     "hy3": { input: 0.14, output: 0.58, cached: 0.035, reasoning: 0.58 },
     "muse-spark-1.2-contributor": { input: 0.1, output: 0.2, cached: 0.002, reasoning: 0.2 },
     "muse-spark-1.3-contributor": { input: 0.1, output: 0.2, cached: 0.002, reasoning: 0.2 },
+    "muse-ember-1.1": { input: 0.07, output: 0.35, cached: 0.002, reasoning: 0.35 },
+    "muse-ember-1.1-free": { input: 0, output: 0, cached: 0, reasoning: 0 },
+    "subq-savant-1.4-free": { input: 0, output: 0, cached: 0, reasoning: 0 },
   },
   opencode: {
     "muse-spark-1.2-contributor-free": { input: 0, output: 0, cached: 0, reasoning: 0 },
     "muse-spark-1.3-contributor-free": { input: 0, output: 0, cached: 0, reasoning: 0 },
+    "muse-ember-1.1-free": { input: 0, output: 0, cached: 0, reasoning: 0 },
+    "subq-savant-1.4-free": { input: 0, output: 0, cached: 0, reasoning: 0 },
     "union-alpha": { input: 0, output: 0, cached: 0, reasoning: 0 },
     "longcat-2.5-free": { input: 0, output: 0, cached: 0, reasoning: 0 },
     "iceman-free": { input: 0, output: 0, cached: 0, reasoning: 0 },
@@ -819,12 +832,31 @@ export function matchPattern(pattern, model) {
 
 export function getRuntimePricingForModel(provider, model) {
   const overlay = runtimePricing.get(provider);
-  return overlay && Object.hasOwn(overlay, model) ? overlay[model] : null;
+  if (!overlay) return null;
+  for (const candidate of pricingIdVariants(model)) {
+    if (Object.hasOwn(overlay, candidate)) return overlay[candidate];
+  }
+  return null;
+}
+
+export function getProviderPricingForModel(provider, model) {
+  if (!provider || typeof model !== "string" || !Object.hasOwn(PROVIDER_PRICING, provider)) return null;
+  const table = PROVIDER_PRICING[provider];
+  if (!table) return null;
+  for (const candidate of pricingIdVariants(model)) {
+    if (Object.hasOwn(table, candidate)) return table[candidate];
+  }
+  return null;
+}
+
+export function getRuntimePricingEntries() {
+  return Object.fromEntries(
+    [...runtimePricing].map(([provider, entries]) => [provider, { ...entries }]),
+  );
 }
 
 const FAST_SUFFIX = "-fast";
 const FAST_MULTIPLIER = 2;
-const FREE_SUFFIX = ":free";
 const FREE_PRICING = { input: 0, output: 0, cached: 0, reasoning: 0 };
 
 function scaleRates(rates, factor) {
@@ -839,9 +871,10 @@ function scaleRates(rates, factor) {
 }
 
 export function getPricingForModel(provider, model) {
-  const direct = lookupPricing(provider, model);
-  if (direct || typeof model !== "string" || !model.endsWith(FAST_SUFFIX)) return direct;
-  const base = lookupPricing(provider, model.slice(0, -FAST_SUFFIX.length));
+  const clean = stripReasoningSuffix(model);
+  const direct = lookupPricing(provider, clean);
+  if (direct || typeof clean !== "string" || !clean.endsWith(FAST_SUFFIX)) return direct;
+  const base = lookupPricing(provider, clean.slice(0, -FAST_SUFFIX.length));
   return base ? scaleRates(base, FAST_MULTIPLIER) : null;
 }
 
@@ -851,15 +884,15 @@ function lookupPricing(provider, model) {
   const overlay = getRuntimePricingForModel(provider, model);
   if (overlay) return overlay;
 
-  if (provider && Object.hasOwn(PROVIDER_PRICING, provider)) {
-    const providerTable = PROVIDER_PRICING[provider];
-    if (providerTable && Object.hasOwn(providerTable, model)) return providerTable[model];
-  }
+  const staticPricing = getProviderPricingForModel(provider, model);
+  if (staticPricing) return staticPricing;
 
-  if (typeof model === "string" && model.toLowerCase().endsWith(FREE_SUFFIX)) return FREE_PRICING;
+  if (isFreePricingModel(model)) return FREE_PRICING;
 
   const baseModel = model.includes("/") ? model.split("/").pop() : model;
-  if (Object.hasOwn(MODEL_PRICING, baseModel)) return MODEL_PRICING[baseModel];
+  for (const candidate of pricingIdVariants(baseModel)) {
+    if (Object.hasOwn(MODEL_PRICING, candidate)) return MODEL_PRICING[candidate];
+  }
   if (Object.hasOwn(MODEL_PRICING, model)) return MODEL_PRICING[model];
 
   for (const { pattern, pricing } of PATTERN_PRICING) {
