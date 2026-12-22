@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { CATALOG_FILE, CATALOG_VERSION, invalidateCatalog, installCatalogSource } from "open-sse/providers/catalogOverride.js";
+import { PROVIDER_ALIASES } from "open-sse/providers/modelCatalogKeys.js";
 
 const CATALOG_URL = "https://models.dev/api.json";
 const FETCH_TIMEOUT_MS = 60000;
@@ -13,21 +14,7 @@ const RETRY_DELAY_MS = 30 * 60 * 1000;
 const MODALITY_BY_INPUT = { image: "vision", pdf: "pdf", audio: "audioInput", video: "videoInput" };
 const LIMIT_TOLERANCE = 0.1;
 
-export const PROVIDER_ALIASES = {
-  "github": "github-copilot",
-  "glm": "zai",
-  "glm-cn": "zhipuai",
-  "claude": "anthropic",
-  "gemini": "google",
-  "kimi": "moonshotai",
-  "kimi-cn": "moonshotai-cn",
-  "qwen": "alibaba",
-  "qwen-cn": "alibaba-cn",
-  "zhipu": "zhipuai",
-  "hunyuan": "tencent",
-  "doubao": "volcengine",
-  "cloudflare-ai": "cloudflare-workers-ai",
-};
+export { PROVIDER_ALIASES };
 
 let state = { running: false, lastSync: null, lastError: null, lastResult: null, etag: null, fileVersion: null };
 let timer = null;
@@ -102,10 +89,9 @@ export function build(catalog, entries) {
       }
       const pricing = toPricing(model?.cost);
       if (pricing) {
-        const keys = new Set([id + variant]);
-        if (variant && prices[`${locals[0]}:${id}`] === undefined) keys.add(id);
-        for (const local of locals) for (const key of keys) prices[`${local}:${key}`] = pricing;
-        if (!locals.includes(providerId)) for (const key of keys) prices[`${providerId}:${key}`] = pricing;
+        const key = id + variant;
+        for (const local of locals) prices[`${local}:${key}`] = pricing;
+        if (!locals.includes(providerId)) prices[`${providerId}:${key}`] = pricing;
       }
       if (seen.has(id)) continue;
       seen.add(id);

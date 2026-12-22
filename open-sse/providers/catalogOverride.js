@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DATA_DIR } from "@/lib/dataDir.js";
+import { PROVIDER_ALIASES, modelIdParts } from "./modelCatalogKeys.js";
 
 export const CATALOG_FILE = path.join(DATA_DIR, "model-catalog.json");
 export const CATALOG_VERSION = 3;
@@ -55,12 +56,24 @@ export function getCatalogPrices() {
 export function getCatalogPricing(provider, model) {
   if (!provider || !model) return null;
   const prices = load().prices;
-  const id = baseId(model);
-  const variant = model.includes(":") ? model.slice(model.indexOf(":")).toLowerCase() : "";
-  const exact = prices[`${provider}:${id}${variant}`];
-  if (exact) return exact;
-  if (variant === ":free") return null;
-  return prices[`${provider}:${id}`] || null;
+  const providers = [provider];
+  const alias = PROVIDER_ALIASES[provider];
+  if (alias && alias !== provider) providers.push(alias);
+  const { bases, suffix } = modelIdParts(model);
+  for (const id of providers) {
+    for (const base of bases) {
+      const exact = prices[`${id}:${base}${suffix}`];
+      if (exact) return exact;
+    }
+  }
+  if (!suffix || suffix === ":free") return null;
+  for (const id of providers) {
+    for (const base of bases) {
+      const paid = prices[`${id}:${base}`];
+      if (paid) return paid;
+    }
+  }
+  return null;
 }
 
 export function invalidateCatalog() {

@@ -12,6 +12,14 @@ function invalidate() {
   cache.expiresAt = 0;
 }
 
+function hasPositiveRate(pricing) {
+  if (!pricing || typeof pricing !== "object") return false;
+  for (const field of ["input", "output", "cached", "reasoning", "cache_creation"]) {
+    if (typeof pricing[field] === "number" && pricing[field] > 0) return true;
+  }
+  return pricing.long_context ? hasPositiveRate(pricing.long_context) : false;
+}
+
 async function getUserPricing() {
   return await pricingKv.getAll();
 }
@@ -20,29 +28,10 @@ export async function getPricing() {
   const now = Date.now();
   if (cache.value && cache.expiresAt > now) return cache.value;
 
-  const userPricing = await getUserPricing();
-  const { PROVIDER_PRICING } = await import("open-sse/providers/pricing.js");
+  const { PROVIDER_PRICING, getRuntimePricingEntries } = await import("open-sse/providers/pricing.js");
   const merged = {};
-
   for (const [provider, models] of Object.entries(PROVIDER_PRICING)) {
     merged[provider] = { ...models };
-    if (userPricing[provider]) {
-      for (const [model, pricing] of Object.entries(userPricing[provider])) {
-        merged[provider][model] = merged[provider][model]
-          ? { ...merged[provider][model], ...pricing }
-          : pricing;
-      }
-    }
-  }
-
-  for (const [provider, models] of Object.entries(userPricing)) {
-    if (!merged[provider]) {
-      merged[provider] = { ...models };
-    } else {
-      for (const [model, pricing] of Object.entries(models)) {
-        if (!merged[provider][model]) merged[provider][model] = pricing;
-      }
-    }
   }
 
   const { getCatalogPrices } = await import("open-sse/providers/catalogOverride.js");
@@ -52,7 +41,25 @@ export async function getPricing() {
     const provider = key.slice(0, sep);
     const model = key.slice(sep + 1);
     if (!merged[provider]) merged[provider] = {};
-    if (!merged[provider][model]) merged[provider][model] = pricing;
+    const existing = merged[provider][model];
+    if (!existing || (!hasPositiveRate(existing) && hasPositiveRate(pricing))) {
+      merged[provider][model] = pricing;
+    }
+  }
+
+  for (const [provider, models] of Object.entries(getRuntimePricingEntries())) {
+    if (!merged[provider]) merged[provider] = {};
+    for (const [model, pricing] of Object.entries(models)) merged[provider][model] = pricing;
+  }
+
+  const userPricing = await getUserPricing();
+  for (const [provider, models] of Object.entries(userPricing)) {
+    if (!merged[provider]) merged[provider] = {};
+    for (const [model, pricing] of Object.entries(models)) {
+      merged[provider][model] = merged[provider][model]
+        ? { ...merged[provider][model], ...pricing }
+        : pricing;
+    }
   }
 
   cache.value = merged;
@@ -60,20 +67,25 @@ export async function getPricing() {
   return merged;
 }
 
-export async function getPricingForModel(provider, model) {
-  if (!model) return null;
-  const userPricing = await getUserPricing();
+async function resolvePricingBase(provider, model) {
   const { getPricingForModel: resolveConst, PROVIDER_PRICING, getRuntimePricingForModel } = await import("open-sse/providers/pricing.js");
-  const override = provider && userPricing[provider]?.[model];
-  const fallback = provider && PROVIDER_PRICING[provider]?.[model];
-  if (override) return fallback ? { ...fallback, ...override } : override;
   const runtime = provider && getRuntimePricingForModel(provider, model);
   if (runtime) return runtime;
-  if (fallback) return fallback;
+  const fallback = provider && PROVIDER_PRICING[provider]?.[model];
+  if (fallback && hasPositiveRate(fallback)) return fallback;
   const { getCatalogPricing } = await import("open-sse/providers/catalogOverride.js");
-  const synced = getCatalogPricing(provider, model);
-  if (synced) return synced;
+  const synced = provider && getCatalogPricing(provider, model);
+  if (synced && (!fallback || hasPositiveRate(synced))) return synced;
+  if (fallback) return fallback;
   return resolveConst(provider, model);
+}
+
+export async function getPricingForModel(provider, model) {
+  if (!model) return null;
+  const override = provider && (await getUserPricing())[provider]?.[model];
+  const base = await resolvePricingBase(provider, model);
+  if (override) return base ? { ...base, ...override } : override;
+  return base;
 }
 
 export async function updatePricing(pricingData) {
