@@ -415,7 +415,10 @@ export default function ProfilePage() {
     else if (mode === "import") await runImportDatabase(password);
   };
 
-  const observabilityEnabled = settings.enableObservability === true;
+  const observabilityFromEnv = settings.enableRequestLogsFromEnv === true;
+  const observabilityEnabled = observabilityFromEnv
+    ? settings.enableRequestLogs === true
+    : settings.enableObservability === true;
 
   const handleLogout = async () => {
     try {
@@ -628,9 +631,12 @@ export default function ProfilePage() {
                 aria-label="Enable observability"
                 checked={observabilityEnabled}
                 onChange={updateObservabilityEnabled}
-                disabled={loading}
+                disabled={loading || observabilityFromEnv}
               />
             </SettingRow>
+            {observabilityFromEnv && (
+              <p className="pt-3 text-[12.5px] text-muted">Set by ENABLE_REQUEST_LOGS on the server.</p>
+            )}
           </Section>
 
           <Section title="Data">

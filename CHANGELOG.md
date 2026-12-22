@@ -1,4 +1,5 @@
 # Unreleased
+- **Dashboard**: request preview recording has one switch. `ENABLE_REQUEST_LOGS`, when set, alone decides and the Observability toggle shows its value disabled; otherwise the dashboard setting applies. The unused `OBSERVABILITY_ENABLED` variable is removed.
 - **Usage**: calls may carry an optional `x-tenant` label (lowercase letters, digits, `_` and `-`, up to 64 chars), stored on each usage row and stripped from upstream requests. `GET /v1/usage?since=...` lets an active API key read its own per-tenant, per-day usage totals and costs (local days, or UTC with `dayBoundary=utc`); invalid labels are ignored and invalid query values return 400.
 - **Claude Code**: identical conversation retries start a fresh session. Cancelled requests leave the queue, and a stalled session times out before the Cloudflare gateway does under default settings.
 - **Diagnostics**: file logs default to metadata. Set `REQUEST_LOG_PAYLOADS=true` only for controlled debugging; bodies and raw chunks may contain sensitive data. File and queue sizes are bounded separately from dashboard details.
