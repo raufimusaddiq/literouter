@@ -5,7 +5,6 @@ import { Button, CardSkeleton, ModelSelectModal, ConfirmModal, CapacityBadges, S
 import PageHeader from "@/shared/components/shell/PageHeader";
 import { useCopyToClipboard } from "@/shared/hooks/useCopyToClipboard";
 import { useModelCaps } from "@/shared/hooks/useModelCaps";
-import { aggregateComboCapabilities } from "open-sse/providers/capabilities.js";
 
 const ComboFormModal = lazy(() => import("./ComboFormModal"));
 
@@ -45,7 +44,7 @@ function StrategyNote({ title, text }) {
 
 export default function CombosPage() {
   const [combos, setCombos] = useState([]);
-  const comboByName = Object.fromEntries(combos.map((combo) => [combo.name, combo]));
+  const comboCaps = new Map(combos.map(combo => [combo.name, combo.caps]));
   const [loading, setLoading] = useState(true);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [editingCombo, setEditingCombo] = useState(null);
@@ -53,13 +52,14 @@ export default function CombosPage() {
   const [comboStrategies, setComboStrategies] = useState({});
   const [capacityAdapter, setCapacityAdapter] = useState(EMPTY_CAPACITY_ADAPTER);
   const { getCaps } = useModelCaps();
+  const getSeatCaps = (model) => comboCaps.has(model) ? comboCaps.get(model) : getCaps(model);
   const [confirmState, setConfirmState] = useState(null);
   const { copied, copy } = useCopyToClipboard();
 
   const fetchData = async () => {
     try {
       const [combosRes, providersRes, settingsRes] = await Promise.all([
-        fetch("/api/combos"),
+        fetch("/api/combos?caps=1"),
         fetch("/api/providers"),
         fetch("/api/settings"),
       ]);
@@ -215,10 +215,9 @@ export default function CombosPage() {
         <div className="flex flex-col border-t border-line-strong">
           {combos.map((combo) => (
             <ComboCard
-              comboByName={comboByName}
               key={combo.id}
               combo={combo}
-              getCaps={getCaps}
+              getCaps={getSeatCaps}
               activeProviders={activeProviders}
               copied={copied}
               onCopy={copy}
@@ -242,6 +241,7 @@ export default function CombosPage() {
         <Suspense fallback={null}>
           <ComboFormModal
             key="create"
+            getCaps={getSeatCaps}
             isOpen={showCreateModal}
             onClose={() => setShowCreateModal(false)}
             onSave={handleCreate}
@@ -254,6 +254,7 @@ export default function CombosPage() {
         <Suspense fallback={null}>
           <ComboFormModal
             key={editingCombo.id}
+            getCaps={getSeatCaps}
             isOpen={!!editingCombo}
             combo={editingCombo}
             onClose={() => setEditingCombo(null)}
@@ -281,7 +282,7 @@ const STRATEGY_OPTIONS = [
   { value: "fusion", label: "Fusion — panel + judge" },
 ];
 
-function ComboCard({ combo, comboByName, getCaps, activeProviders = [], copied, onCopy, onEdit, onDelete, strategy = {}, onSetStrategy }) {
+function ComboCard({ combo, getCaps, activeProviders = [], copied, onCopy, onEdit, onDelete, strategy = {}, onSetStrategy }) {
   const [showJudgeSelect, setShowJudgeSelect] = useState(false);
   const current = strategy.fallbackStrategy || "fallback";
   const judge = strategy.judgeModel || "";
@@ -301,11 +302,7 @@ function ComboCard({ combo, comboByName, getCaps, activeProviders = [], copied, 
                   {index > 0 && <span aria-hidden="true" className="text-faint">→</span>}
                   <code className="inline-flex min-w-0 max-w-full items-center gap-1 font-mono text-[12px] tracking-[-0.01em] text-muted">
                     <span className="min-w-0 break-all">{model}</span>
-                    <CapacityBadges size={14} colorOverride="text-faint" caps={
-                      comboByName[model]
-                        ? aggregateComboCapabilities(comboByName[model], comboByName, getCaps)
-                        : getCaps?.(model)
-                    } />
+                    <CapacityBadges size={14} colorOverride="text-faint" caps={getCaps(model)} />
                   </code>
                 </span>
               ))
