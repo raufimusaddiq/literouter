@@ -108,7 +108,7 @@ export function formatDoneLine({ usage, latency }) {
 
 const USAGE_ERROR_MAX = 500;
 
-export function saveUsageStats({ provider, model, tokens, connectionId, apiKey, endpoint, label = "USAGE", silent = false, latencyMs = null, ttftMs = null, status = "ok", error = null, eventId = null, keyId = null, accountingAttempt = null }) {
+export function saveUsageStats({ provider, model, tokens, connectionId, apiKey, endpoint, tenant = null, label = "USAGE", silent = false, latencyMs = null, ttftMs = null, status = "ok", error = null, eventId = null, keyId = null, accountingAttempt = null }) {
   const attempt = accountingAttempt;
   let settled = false;
   const acknowledge = (result) => {
@@ -157,6 +157,7 @@ export function saveUsageStats({ provider, model, tokens, connectionId, apiKey, 
       timestamp: new Date().toISOString(),
       connectionId: connectionId || undefined,
       apiKey: apiKey || undefined,
+      tenant: accountingAttempt?.tenant || tenant || undefined,
       endpoint: endpoint || null,
       status: error ? "error" : status,
       latencyMs: Number.isFinite(latencyMs) ? Math.round(latencyMs) : null,

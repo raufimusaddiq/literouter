@@ -13,6 +13,7 @@ import { getKeyAccessContext, enforceKeyAccessResolved, enforceKeyAccess, enforc
 import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
 import { extractUsageFromResponse, saveUsageStats } from "open-sse/handlers/chatCore/requestDetail.js";
 import { trackPendingRequest } from "@/lib/usageDb.js";
+import { parseTenantLabel } from "@/shared/utils/tenant.js";
 
 const FALLBACK_STATUSES = new Set([401, 403, 408, 429, 500, 502, 503, 504, 529]);
 
@@ -115,7 +116,7 @@ async function readFailure(response) {
   return { text, message };
 }
 
-function recordSystemOneUsage(payload, provider, model, connectionId, apiKey) {
+function recordSystemOneUsage(payload, provider, model, connectionId, apiKey, tenant = null) {
   try {
     const usage = extractUsageFromResponse(payload);
     saveUsageStats({
@@ -124,6 +125,7 @@ function recordSystemOneUsage(payload, provider, model, connectionId, apiKey) {
       tokens: usage,
       connectionId,
       apiKey,
+      tenant,
       endpoint: "/v1/systemone",
       silent: true,
     });
@@ -138,6 +140,7 @@ export async function handleSystemOne(request) {
     return systemOneError(400, "Invalid JSON body");
   }
   const clientApiKey = extractApiKey(request);
+  const tenant = parseTenantLabel(request.headers.get("x-tenant"));
   const settings = await getSettings();
   if (settings.requireApiKey && (!clientApiKey || !(await isValidApiKey(clientApiKey)))) {
     return systemOneError(401, clientApiKey ? "Invalid API key" : "Missing API key");
@@ -206,7 +209,7 @@ export async function handleSystemOne(request) {
         const wrapper = config.systemOneTransport?.responseWrapper;
         if (!wrapper) {
           response.clone().json()
-            .then((payload) => recordSystemOneUsage(payload, provider, model, credentials.connectionId, clientApiKey))
+            .then((payload) => recordSystemOneUsage(payload, provider, model, credentials.connectionId, clientApiKey, tenant))
             .catch(() => {});
           return new Response(response.body, {
             status: response.status,
@@ -220,7 +223,7 @@ export async function handleSystemOne(request) {
           payload = JSON.parse(text);
         } catch {}
         const unwrapped = unwrapSystemOneEnvelope(payload, wrapper);
-        if (payload) recordSystemOneUsage(unwrapped === payload ? payload[wrapper] ?? payload : unwrapped, provider, model, credentials.connectionId, clientApiKey);
+        if (payload) recordSystemOneUsage(unwrapped === payload ? payload[wrapper] ?? payload : unwrapped, provider, model, credentials.connectionId, clientApiKey, tenant);
         return new Response(unwrapped === payload ? text : JSON.stringify(unwrapped), {
           status: response.status,
           statusText: response.statusText,

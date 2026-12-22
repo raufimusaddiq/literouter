@@ -31,6 +31,7 @@ import { getKeyAccessContext, getVerifiedApiKeyRecord, enforceKeyAccess, enforce
 import { acquireChatAdmission, createAccountingAttempt, wrapAdmittedResponse } from "../services/chatAdmission.js";
 import { PROVIDERS } from "open-sse/config/providers.js";
 import { isAbortError } from "open-sse/utils/requestTimeouts.js";
+import { parseTenantLabel, tenantFromHeaders, withoutTenantHeader } from "@/shared/utils/tenant.js";
 
 const CLIENT_CLOSED_REQUEST = 499;
 
@@ -65,9 +66,13 @@ async function handleChatImpl(request, clientRawRequest = null) {
     clientRawRequest = {
       endpoint: url.pathname,
       body,
-      headers: Object.fromEntries(request.headers.entries()),
+      headers: withoutTenantHeader(Object.fromEntries(request.headers.entries())),
+      tenant: parseTenantLabel(request.headers.get("x-tenant")),
       signal: request.signal
     };
+  } else {
+    const tenant = parseTenantLabel(request?.headers?.get?.("x-tenant")) || parseTenantLabel(clientRawRequest.tenant) || tenantFromHeaders(clientRawRequest.headers);
+    clientRawRequest = { ...clientRawRequest, headers: withoutTenantHeader(clientRawRequest.headers), tenant };
   }
   if (!clientRawRequest.signal && request.signal) clientRawRequest = { ...clientRawRequest, signal: request.signal };
   const { model: modelStr, contextMarker } = stripModelContextMarker(body.model);
@@ -351,6 +356,7 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     const chatSettings = await getSettings();
     const providerThinking = (chatSettings.providerThinking || {})[provider] || null;
     const accountingAttempt = lease ? lease.createAttempt() : createAccountingAttempt(accountingKeyId);
+    accountingAttempt.tenant = clientRawRequest?.tenant || null;
     const result = await handleChatCore({
       body: { ...body, model: `${provider}/${model}` },
       modelInfo: { provider, model },
