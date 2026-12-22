@@ -832,7 +832,21 @@ export function matchPattern(pattern, model) {
 
 export function getRuntimePricingForModel(provider, model) {
   const overlay = runtimePricing.get(provider);
-  return overlay && Object.hasOwn(overlay, model) ? overlay[model] : null;
+  if (!overlay) return null;
+  for (const candidate of pricingIdVariants(model)) {
+    if (Object.hasOwn(overlay, candidate)) return overlay[candidate];
+  }
+  return null;
+}
+
+export function getProviderPricingForModel(provider, model) {
+  if (!provider || typeof model !== "string" || !Object.hasOwn(PROVIDER_PRICING, provider)) return null;
+  const table = PROVIDER_PRICING[provider];
+  if (!table) return null;
+  for (const candidate of pricingIdVariants(model)) {
+    if (Object.hasOwn(table, candidate)) return table[candidate];
+  }
+  return null;
 }
 
 export function getRuntimePricingEntries() {
@@ -870,15 +884,8 @@ function lookupPricing(provider, model) {
   const overlay = getRuntimePricingForModel(provider, model);
   if (overlay) return overlay;
 
-  const variants = pricingIdVariants(model);
-  if (provider && Object.hasOwn(PROVIDER_PRICING, provider)) {
-    const providerTable = PROVIDER_PRICING[provider];
-    if (providerTable) {
-      for (const candidate of variants) {
-        if (Object.hasOwn(providerTable, candidate)) return providerTable[candidate];
-      }
-    }
-  }
+  const staticPricing = getProviderPricingForModel(provider, model);
+  if (staticPricing) return staticPricing;
 
   if (isFreePricingModel(model)) return FREE_PRICING;
 

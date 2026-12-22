@@ -1,6 +1,7 @@
 import { getAdapter } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
 import { makeKv, invalidateKvScope } from "../helpers/kvStore.js";
+import { findModelKey } from "open-sse/providers/modelCatalogKeys.js";
 
 const pricingKv = makeKv("pricing");
 const CACHE_TTL_MS = 5000;
@@ -41,15 +42,19 @@ export async function getPricing() {
     const provider = key.slice(0, sep);
     const model = key.slice(sep + 1);
     if (!merged[provider]) merged[provider] = {};
-    const existing = merged[provider][model];
+    const targetKey = findModelKey(merged[provider], model) || model;
+    const existing = merged[provider][targetKey];
     if (!existing || (!hasPositiveRate(existing) && hasPositiveRate(pricing))) {
-      merged[provider][model] = pricing;
+      merged[provider][targetKey] = pricing;
     }
   }
 
   for (const [provider, models] of Object.entries(getRuntimePricingEntries())) {
     if (!merged[provider]) merged[provider] = {};
-    for (const [model, pricing] of Object.entries(models)) merged[provider][model] = pricing;
+    for (const [model, pricing] of Object.entries(models)) {
+      const targetKey = findModelKey(merged[provider], model) || model;
+      merged[provider][targetKey] = pricing;
+    }
   }
 
   const userPricing = await getUserPricing();
@@ -68,10 +73,10 @@ export async function getPricing() {
 }
 
 async function resolvePricingBase(provider, model) {
-  const { getPricingForModel: resolveConst, PROVIDER_PRICING, getRuntimePricingForModel } = await import("open-sse/providers/pricing.js");
+  const { getPricingForModel: resolveConst, getProviderPricingForModel, getRuntimePricingForModel } = await import("open-sse/providers/pricing.js");
   const runtime = provider && getRuntimePricingForModel(provider, model);
   if (runtime) return runtime;
-  const fallback = provider && PROVIDER_PRICING[provider]?.[model];
+  const fallback = provider && getProviderPricingForModel(provider, model);
   if (fallback && hasPositiveRate(fallback)) return fallback;
   const { getCatalogPricing } = await import("open-sse/providers/catalogOverride.js");
   const synced = provider && getCatalogPricing(provider, model);

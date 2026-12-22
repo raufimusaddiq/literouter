@@ -49,6 +49,15 @@ export function pricingIdVariants(model) {
   return [...new Set(delimiterVariants(clean))];
 }
 
+export function findModelKey(models, model) {
+  if (!models || typeof model !== "string") return null;
+  const probe = new Set(pricingIdVariants(model).map((value) => value.toLowerCase()));
+  for (const key of Object.keys(models)) {
+    if (pricingIdVariants(key).some((value) => probe.has(value.toLowerCase()))) return key;
+  }
+  return null;
+}
+
 export function modelIdParts(model) {
   if (typeof model !== "string") return { bases: [], suffix: "" };
   const clean = stripReasoningSuffix(model);

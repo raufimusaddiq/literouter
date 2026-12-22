@@ -87,7 +87,7 @@ describe("pricing precedence in storage-backed lookups", () => {
     fs.mkdirSync(path.dirname(CATALOG_FILE), { recursive: true });
     fs.writeFileSync(CATALOG_FILE, JSON.stringify({
       prices: {
-        "kenari:muse-spark-1-2": { input: 1.11, output: 4.44 },
+        "kenari:muse-spark-1.2": { input: 1.11, output: 4.44 },
         "kenari:muse-ember-1-1": { input: 0.0833, output: 0.3056 },
       },
     }));
@@ -105,8 +105,38 @@ describe("pricing precedence in storage-backed lookups", () => {
       });
       const all = await getPricing();
       expect(all.kenari["muse-spark-1-2"]).toMatchObject({ input: 1.11, output: 4.44 });
+      expect(all.kenari["muse-spark-1.2"]).toBeUndefined();
       expect(all.kenari["muse-ember-1-1"]).toMatchObject({ input: 0.0833, output: 0.3056 });
     } finally {
+      await resetAllPricing();
+    }
+  });
+
+  it("normalizes curated and runtime rows before falling through to catalog", async () => {
+    fs.mkdirSync(path.dirname(CATALOG_FILE), { recursive: true });
+    fs.writeFileSync(CATALOG_FILE, JSON.stringify({
+      prices: {
+        "subq:subq-savant-1-4": { input: 9.99, output: 9.99 },
+        "subq:subq-savant-1.4": { input: 9.99, output: 9.99 },
+      },
+    }));
+    invalidateCatalog();
+    const { getPricing, getPricingForModel: getStoredPricing, resetAllPricing } = await import("../../src/lib/db/repos/pricingRepo.js");
+    await resetAllPricing();
+    try {
+      expect(await getStoredPricing("subq", "subq-savant-1-4")).toMatchObject({
+        input: 0.10,
+        output: 0.50,
+      });
+      setRuntimePricing("subq", { "subq-savant-1.4": { input: 0.5, output: 0.5 } });
+      expect(await getStoredPricing("subq", "subq-savant-1.4(high)")).toEqual({
+        input: 0.5,
+        output: 0.5,
+      });
+      const all = await getPricing();
+      expect(all.subq["subq-savant-1.4"]).toMatchObject({ input: 0.5, output: 0.5 });
+    } finally {
+      clearRuntimePricing("subq");
       await resetAllPricing();
     }
   });
