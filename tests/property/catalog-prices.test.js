@@ -144,10 +144,14 @@ describe("pricing precedence in storage-backed lookups", () => {
   it("keeps runtime overlays visible in the pricing API", async () => {
     const { getPricing, resetAllPricing } = await import("../../src/lib/db/repos/pricingRepo.js");
     await resetAllPricing();
-    setRuntimePricing("commandcode", { "stepfun/step-3.5-flash": { input: 0.09, output: 0.30 } });
+    setRuntimePricing("commandcode", {
+      "stepfun/step-3.5-flash": { input: 0.5, output: 0.6 },
+      "new-runtime-model": { input: 0.1, output: 0.2 },
+    });
     try {
       const all = await getPricing();
-      expect(all.commandcode["stepfun/step-3.5-flash"]).toEqual({ input: 0.09, output: 0.30 });
+      expect(all.commandcode["stepfun/Step-3.5-Flash"]).toEqual({ input: 0.5, output: 0.6 });
+      expect(all.commandcode["new-runtime-model"]).toEqual({ input: 0.1, output: 0.2 });
     } finally {
       clearRuntimePricing("commandcode");
       await resetAllPricing();
