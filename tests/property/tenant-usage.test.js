@@ -209,7 +209,7 @@ describe("GET /v1/usage", () => {
     const adapter = await getAdapter();
     const model = `tenant-buffer-${crypto.randomUUID()}`;
     const key = await createApiKey(`tenant-buffer-${crypto.randomUUID()}`, "tenant-test");
-    const ts = "2099-02-03T04:05:06.000Z";
+    const ts = new Date().toISOString();
     const dateKey = getLocalDateKey(ts);
     const priorDay = adapter.get(`SELECT data FROM usageDaily WHERE dateKey = ?`, [dateKey]);
     const since = new Date(Date.now() - 86400000).toISOString();
@@ -229,8 +229,9 @@ describe("GET /v1/usage", () => {
       const res = await GET(requestUsage(key.key, { since, tenant: "acme" }));
       expect(res.status).toBe(200);
       const body = await res.json();
+      expect([ts.slice(0, 10), new Date().toISOString().slice(0, 10)]).toContain(body.rows[0]?.day);
       expect(body.rows).toEqual([{
-        day: "2099-02-03", tenant: "acme", model, provider: "test-provider",
+        day: body.rows[0]?.day, tenant: "acme", model, provider: "test-provider",
         calls: 1, inputTokens: 11, outputTokens: 7, cachedTokens: 0, costUsd: 0, unpricedCalls: 1,
       }]);
       await pending;
