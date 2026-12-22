@@ -5,3 +5,4 @@
 - **Some upstreams cannot discriminate a bad key**: Synthetic answers 200 for any Bearer token, so a provider whose endpoint cannot tell a bad key from a good one needs a `validateUrl` that can. Where: `src/app/api/providers/[id]/test/testUtils.js`
 - **Name-based vision detection only ever turns vision on**, and a `<digit>v` suffix needs a dot (`glm-4.6v`), so an unknown id keeps the table's answer. Where: `open-sse/providers/visionPatterns.js`
 - **A quota row never forwards an absolute `remaining`**: expose `remainingPercentage` (0-100) so a reseller's plan size does not leak. Where: `src/web/pages/dashboard/usage/components/ProviderLimits/utils.js`
+- **`/v1/usage` cannot tell a known-free model from an unpriced one in stored rows**: it treats a zero-cost call with tokens as `unpricedCalls` except when the model id ends in `:free`. Where: `src/app/api/v1/usage/route.js`

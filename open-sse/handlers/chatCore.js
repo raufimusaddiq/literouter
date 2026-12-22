@@ -41,6 +41,7 @@ import { prefetchRemoteImages } from "../translator/concerns/prefetch.js";
 import { defaultClaudeToolType, shouldDefaultClaudeToolType } from "../translator/concerns/toolCall.js";
 import { applyResponsesFunctionToolsQuirk } from "../translator/concerns/responsesFunctionTools.js";
 import { resolveSessionId } from "../utils/sessionManager.js";
+import { parseTenantLabel, tenantFromHeaders, withoutTenantHeader } from "@/shared/utils/tenant.js";
 
 export function stripContinuityFields(body) {
   if (!body || !Array.isArray(body.messages)) return body;
@@ -88,6 +89,8 @@ export async function handleChatCore(opts) {
 
 async function handleChatCoreInner({ body, modelInfo, credentials, log, onCredentialsRefreshed, onRequestSuccess, onDisconnect, clientRawRequest, connectionId, userAgent, apiKey, accountingAttempt = null, ccFilterNaming, rtkEnabled, headroomEnabled, headroomUrl, headroomCompressUserMessages, headroomTimeoutMs, cavemanEnabled, cavemanLevel, ponytailEnabled, ponytailLevel, reaAllowEnabled, pxpipeEnabled, pxpipeMinChars, pxpipeTimeoutMs, pxpipeTransform, onPxpipeEvent, sourceFormatOverride, providerThinking, allowPreContentFailover = false }, state) {
   const { provider, model } = modelInfo;
+  const clientTenant = parseTenantLabel(clientRawRequest?.tenant) || tenantFromHeaders(clientRawRequest?.headers);
+  if (accountingAttempt && accountingAttempt.tenant == null) accountingAttempt.tenant = clientTenant;
   const clientSignal = clientRawRequest?.signal || null;
   const requestStartTime = Date.now();
   const sessionSeed = (() => {
@@ -167,7 +170,7 @@ async function handleChatCoreInner({ body, modelInfo, credentials, log, onCreden
   const clientTool = detectedTool;
   const passthrough = isNativePassthrough(clientTool, provider);
 
-  if (credentials) credentials.rawHeaders = clientRawRequest?.headers || {};
+  if (credentials) credentials.rawHeaders = withoutTenantHeader(clientRawRequest?.headers || {});
 
   if (!passthrough) {
     const caps = getCapabilitiesForModel(provider, model);

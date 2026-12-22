@@ -241,10 +241,10 @@ function writeUsageBatch(db, entries) {
       }
 
       const insertResult = db.run(
-        `INSERT INTO usageHistory(eventId, timestamp, provider, model, connectionId, apiKey, endpoint, promptTokens, completionTokens, cost, status, tokens, meta, latencyMs, ttftMs, errorText) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO usageHistory(eventId, timestamp, provider, model, connectionId, apiKey, tenant, endpoint, promptTokens, completionTokens, cost, status, tokens, meta, latencyMs, ttftMs, errorText) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           eventId, entry.timestamp, entry.provider || null, entry.model || null,
-          entry.connectionId || null, entry.apiKey || null, entry.endpoint || null,
+          entry.connectionId || null, entry.apiKey || null, entry.tenant || null, entry.endpoint || null,
           promptTokens, completionTokens, entry.cost || 0, entry.status || "ok",
           stringifyJson(tokens), stringifyJson({}),
           Number.isFinite(entry.latencyMs) ? entry.latencyMs : null,
@@ -440,9 +440,9 @@ function journalFailedCharge(item) {
   const { entry } = item;
   if (item.journaled || !entry.budgetKeyId || !entry.eventId) return;
   try {
-    const { eventId, timestamp, provider, model, connectionId, endpoint, tokens, cost, status, budgetKeyId, requirePricing } = entry;
+    const { eventId, timestamp, provider, model, connectionId, endpoint, tenant, tokens, cost, status, budgetKeyId, requirePricing } = entry;
     const data = JSON.stringify({
-      eventId, timestamp, provider, model, connectionId, endpoint, tokens, cost, status, budgetKeyId,
+      eventId, timestamp, provider, model, connectionId, endpoint, tenant, tokens, cost, status, budgetKeyId,
       apiKey: fingerprintKey(entry.apiKey), requirePricing, pricingPending: item.pricingPending,
     });
     getAdapterSync().run("INSERT OR IGNORE INTO usageRetry(eventId, data) VALUES(?, ?)", [eventId, data]);
