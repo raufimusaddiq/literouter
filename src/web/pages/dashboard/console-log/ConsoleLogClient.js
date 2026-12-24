@@ -5,19 +5,28 @@ import { Card, Button } from "@/shared/components";
 import PageHeader from "@/shared/components/shell/PageHeader";
 import { CONSOLE_LOG_CONFIG } from "@/shared/constants/config";
 
-const LOG_LEVEL_COLORS = {
-  LOG: "text-ink",
-  INFO: "text-ink",
-  WARN: "text-warning",
-  ERROR: "text-danger",
-  DEBUG: "text-muted",
+const LEVEL_COLORS = {
+  log: "text-ink",
+  info: "text-ink",
+  warn: "text-warning",
+  error: "text-danger",
+  debug: "text-muted",
 };
 
-function colorLine(line) {
-  const match = line.match(/\[(\w+)\]/g);
-  const levelTag = match ? match[1]?.replace(/\[|\]/g, "") : null;
-  const color = LOG_LEVEL_COLORS[levelTag] || "text-ink";
-  return <span className={color}>{line}</span>;
+const LINE_RE = /^(\[\d{1,2}:\d{2}:\d{2}\]\s*)?(?:([^\w[\]]*)(\[[A-Za-z][^\]\n]*\]))?([\s\S]*)$/;
+
+function renderEntry(entry) {
+  const line = typeof entry === "string" ? entry : typeof entry?.line === "string" ? entry.line : "";
+  const level = typeof entry === "string" ? "log" : entry?.level || "log";
+  const [, time, symbol, context, message] = line.match(LINE_RE);
+  return (
+    <span className={LEVEL_COLORS[level] || LEVEL_COLORS.log}>
+      {time && <span className="text-faint">{time}</span>}
+      {symbol}
+      {context && <span className="text-muted">{context}</span>}
+      {message}
+    </span>
+  );
 }
 
 export default function ConsoleLogClient() {
@@ -90,8 +99,8 @@ export default function ConsoleLogClient() {
             <span className="text-muted">No console logs yet.</span>
           ) : (
             <div className="space-y-0.5">
-              {logs.map((line, i) => (
-                <div key={i} className="[overflow-wrap:anywhere]">{colorLine(line)}</div>
+              {logs.map((entry, i) => (
+                <div key={i} className="[overflow-wrap:anywhere]">{renderEntry(entry)}</div>
               ))}
             </div>
           )}

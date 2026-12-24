@@ -20,6 +20,7 @@ export const MODEL_PRICING = {
   "claude-opus-4-5-thinking":     { input: 5.00,  output: 25.00, cached: 0.50,  reasoning: 37.50,  cache_creation: 5.00  },
   "claude-opus-4-6-thinking":     { input: 5.00,  output: 25.00, cached: 0.50,  reasoning: 37.50,  cache_creation: 5.00  },
   "claude-opus-5-5-thinking":     { input: 4.00,  output: 20.00, cached: 0.20,  reasoning: 20.00,  cache_creation: 5.00  },
+  "claude-opus-5-6":              { input: 4.00,  output: 20.00, cached: 0.20,  reasoning: 20.00,  cache_creation: 5.00  },
   "claude-opus-5-5":              { input: 4.00,  output: 20.00, cached: 0.20,  reasoning: 20.00,  cache_creation: 5.00  },
   "claude-opus-5-5-max":          { input: 4.00,  output: 20.00, cached: 0.20,  reasoning: 20.00,  cache_creation: 5.00  },
   "claude-opus-5-5-high":         { input: 4.00,  output: 20.00, cached: 0.20,  reasoning: 20.00,  cache_creation: 5.00  },
@@ -35,6 +36,7 @@ export const MODEL_PRICING = {
   "claude-fable-5-1":             { input: 10.00, output: 50.00, cached: 0.25,  reasoning: 50.00,  cache_creation: 12.50 },
   "claude-fable-5":               { input: 10.00, output: 50.00, cached: 1.00,  reasoning: 50.00,  cache_creation: 12.50 },
   "claude-haiku-5-5":             { input: 0.10,  output: 0.50,  cached: 0.01,  reasoning: 0.50,   cache_creation: 0.125, long_context: { threshold: 100000, input: 0.50, output: 2.50, cached: 0.05, reasoning: 2.50, cache_creation: 0.625 } },
+  "claude-sonnet-5-6":            { input: 2.00,  output: 10.00, cached: 0.10,  reasoning: 10.00,  cache_creation: 2.50  },
   "claude-sonnet-5-5":            { input: 2.00,  output: 10.00, cached: 0.10,  reasoning: 10.00,  cache_creation: 2.50  },
   "claude-sonnet-5-5-thinking":   { input: 2.00,  output: 10.00, cached: 0.10,  reasoning: 10.00,  cache_creation: 2.50  },
   "claude-sonnet-5-5-max":        { input: 2.00,  output: 10.00, cached: 0.10,  reasoning: 10.00,  cache_creation: 2.50  },
@@ -123,6 +125,7 @@ export const MODEL_PRICING = {
   "muse-ember-1-1":               { input: 0.07,  output: 0.35,  cached: 0.002, reasoning: 0.35 },
   "muse-ember-1.0":               { input: 0.10,  output: 0.50,  cached: 0.004, reasoning: 0.50, long_context: { threshold: 200000, input: 0.30, output: 1.50, cached: 0.012, reasoning: 1.50 } },
   "muse-ember-1-0":               { input: 0.10,  output: 0.50,  cached: 0.004, reasoning: 0.50, long_context: { threshold: 200000, input: 0.30, output: 1.50, cached: 0.012, reasoning: 1.50 } },
+  "muse-wonder-1.0":              { input: 4.00,  output: 20.00, cached: 0.20,  reasoning: 20.00 },
 
   "qwen3-coder-plus":             { input: 1.00,  output: 4.00,  cached: 0.50,  reasoning: 6.00,   cache_creation: 1.00  },
   "qwen3-coder-flash":            { input: 0.50,  output: 2.00,  cached: 0.25,  reasoning: 3.00,   cache_creation: 0.50  },
@@ -130,6 +133,7 @@ export const MODEL_PRICING = {
   "kimi-k3":                      { input: 3.00,  output: 15.00, cached: 0.30,  reasoning: 15.00,  cache_creation: 3.00  },
   "k3":                           { input: 3.00,  output: 15.00, cached: 0.30,  reasoning: 15.00,  cache_creation: 3.00  },
   "k3.1-pro":                     { input: 2.00,  output: 10.00, cached: 0.20,  reasoning: 10.00,  cache_creation: 2.00  },
+  "kimi-k3.1-pro":                { input: 2.00,  output: 10.00, cached: 0.20,  reasoning: 10.00 },
   "k3.1-pro-highspeed":           { input: 2.00,  output: 10.00, cached: 0.20,  reasoning: 10.00,  cache_creation: 2.00  },
   "kimi-k2.7-code":               { input: 0.95,  output: 4.00,  cached: 0.19,  reasoning: 4.00,   cache_creation: 0.95  },
   "kimi-k2.7-code-highspeed":     { input: 1.90,  output: 8.00,  cached: 0.38,  reasoning: 8.00,   cache_creation: 1.90  },
@@ -168,7 +172,7 @@ export const MODEL_PRICING = {
   "minimax-m2.1":                 { input: 0.50,  output: 2.00,  cached: 0.25,  reasoning: 3.00,   cache_creation: 0.50  },
   "minimax-m2.5":                 { input: 0.60,  output: 2.40,  cached: 0.30,  reasoning: 3.60,   cache_creation: 0.60  },
 
-  "grok-4.7":                     { input: 2.00,  output: 6.00,  cached: 0.50,  reasoning: 6.00,   cache_creation: 0 },
+  "grok-4.7":                     { input: 2.00,  output: 6.00,  cached: 0.50,  reasoning: 6.00,   cache_creation: 0, long_context: { threshold: 200000, input: 4.00, output: 12.00, cached: 1.00, reasoning: 12.00 } },
   "grok-4.6":                     { input: 2.00,  output: 6.00,  cached: 0.50,  reasoning: 6.00,   cache_creation: 0 },
   "grok-4.5":                     { input: 2.00,  output: 6.00,  cached: 0.30,  reasoning: 6.00,   cache_creation: 0 },
   "grok-4.3":                     { input: 1.25,  output: 2.50,  cached: 0.20,  reasoning: 2.50,   cache_creation: 0 },
@@ -176,19 +180,111 @@ export const MODEL_PRICING = {
 
   "auto":                         { input: 2.00,  output: 8.00,  cached: 1.00,  reasoning: 12.00,  cache_creation: 2.00  },
 
+  "mistral-5-nano": { input: 0.105, output: 0.3, cached: 0.0125, reasoning: 0.3 },
+  "mistral-5-flash": { input: 0.21, output: 0.6, cached: 0.025, reasoning: 0.6 },
+  "zai-glm-5-4": { input: 1.4, output: 4.4, cached: 0.18, reasoning: 4.4 },
+  "mai-code-2": { input: 1, output: 5, cached: 0.05, reasoning: 5 },
+  "mai-code-2-flash": { input: 0.1, output: 0.5, cached: 0.01, reasoning: 0.5 },
+  "step-5": { input: 1, output: 2.7, cached: 0.1, reasoning: 2.7 },
+  "glm-5.4": { input: 1.4, output: 4.4, cached: 0.26, reasoning: 4.4 },
+  "minimax-m4": { input: 0.8, output: 3.1, cached: 0.05, reasoning: 3.1 },
+  "glm-5.3-fast": { input: 2.8, output: 8.8, cached: 0.52, reasoning: 8.8 },
+  "kimi-k3.1-pro-fast": { input: 4, output: 20, cached: 0.4, reasoning: 20, cache_creation: 4 },
+  "amazon-ergo-1.0": { input: 1.1, output: 3.3, cached: 0.033, reasoning: 3.3, cache_creation: 1.375 },
+  "ergo": { input: 1.1, output: 3.3, cached: 0.033, reasoning: 3.3 },
+  "deepseek-v4.1-flash:1214": { input: 0.15, output: 0.6, cached: 0.003, reasoning: 0.6 },
+  "minimax-m3.1-flash": { input: 0.15, output: 0.6, cached: 0.015, reasoning: 0.6 },
+  "inkling-2-small": { input: 0.3, output: 1, cached: 0.03, reasoning: 1 },
+  "morph-ergo": { input: 1, output: 3, cached: 0.03, reasoning: 3 },
+  "morph-dsv41flash-1214": { input: 0.12, output: 0.8, cached: 0.008, reasoning: 0.8 },
+  "morph-kimik31": { input: 2.5, output: 14, cached: 0.29, reasoning: 14 },
+  "morph-qwen4-35b-a3b": { input: 0.06, output: 0.36, cached: 0.003, reasoning: 0.36 },
+
   "oswe-vscode-prime":            { input: 1.00,  output: 4.00,  cached: 0.50,  reasoning: 6.00,   cache_creation: 1.00  },
   "gpt-oss-120b-medium":          { input: 0.50,  output: 2.00,  cached: 0.25,  reasoning: 3.00,   cache_creation: 0.50  },
   "vision-model":                 { input: 1.50,  output: 6.00,  cached: 0.75,  reasoning: 9.00,   cache_creation: 1.50  },
   "coder-model":                  { input: 1.50,  output: 6.00,  cached: 0.75,  reasoning: 9.00,   cache_creation: 1.50  },
 };
 
+const gpt61TerraPricing = { ...MODEL_PRICING["gpt-6.1-terra"], long_context: { threshold: 272000, input: 2, output: 7.5, cached: 0.1, reasoning: 7.5, cache_creation: 2.5 } };
 const minimaxApiPricing = {
   "MiniMax-M4": { input: 0.80, output: 3.10, cached: 0.05, reasoning: 3.10 },
 };
+const minimaxCnApiPricing = {
+  "MiniMax-M4": { input: 0.7491, output: 2.9963, cached: 0.0449, reasoning: 2.9963 },
+};
 
 export const PROVIDER_PRICING = {
-  minimax: minimaxApiPricing,
-  "minimax-cn": minimaxApiPricing,
+  gemini: {
+    "gemini-4-carbon": { input: 4.00, output: 20.00, cached: 0.20, reasoning: 20.00, cache_creation: 4.00 },
+    "gemini-4-neon": { input: 3.00, output: 15.00, cached: 0.15, reasoning: 15.00, cache_creation: 3.00 },
+  },
+  minimax: {
+    ...minimaxApiPricing,
+    "MiniMax-M4-Highspeed": { input: 1.6, output: 6.2, cached: 0.1, reasoning: 6.2 },
+    "DeepSeek-Flash": { input: 0.15, output: 0.6, cached: 0.003, reasoning: 0.6 },
+  },
+  "minimax-cn": {
+    ...minimaxCnApiPricing,
+    "MiniMax-M4-Highspeed": { input: 1.4981, output: 5.9925, cached: 0.0899, reasoning: 5.9925 },
+    "DeepSeek-Flash": { input: 0.1498, output: 0.5993, cached: 0.003, reasoning: 0.5993 },
+  },
+  openai: {
+    "gpt-6.1-sol": MODEL_PRICING["gpt-6.2-sol"],
+    "gpt-6.1-terra": gpt61TerraPricing,
+    "gpt-6-luna": { ...MODEL_PRICING["gpt-6-luna"], long_context: { threshold: 272000, input: 0.2, output: 0.75, cached: 0.02, reasoning: 0.75, cache_creation: 0.25 } },
+  },
+  "opencode-go": {
+    "qwen4-max": { input: 1.5, output: 4.5, cached: 0.075, reasoning: 4.5, cache_creation: 1.875 },
+    "deepseek-v4.1-flash-fast": { input: 0.3, output: 1.2, cached: 0.006, reasoning: 1.2 },
+  },
+  "alims-intl": {
+    "qwen4-max": { input: 1.413, output: 4.24, cached: 0.071, reasoning: 4.24, cache_creation: 1.767 },
+    "glm-5.4": { input: 1.4, output: 4.4, cached: 0.28, reasoning: 4.4 },
+    "kimi-k3.1-pro": { input: 1.837, output: 9.611, cached: 0.184, reasoning: 9.611 },
+    "deepseek-v4.1-flash-1214": { input: 0.3, output: 1.2, cached: 0.006, reasoning: 1.2 },
+  },
+  sambanova: {
+    "MiniMax-M3.1-Flash": { input: 0.3, output: 1.2, cached: 0.03, reasoning: 1.2 },
+    "GLM-5.3": { input: 2.8, output: 8.8, cached: 0.14, reasoning: 8.8 },
+  },
+  fireworks: {
+    "accounts/fireworks/models/deepseek-v4p1-flash-1214": { input: 0.15, output: 0.6, cached: 0.003, reasoning: 0.6 },
+    "accounts/fireworks/models/kimi-k3p1-pro": { input: 2, output: 10, cached: 0.2, reasoning: 10 },
+    "accounts/fireworks/models/minimax-m3p1-flash": { input: 0.15, output: 0.6, cached: 0.015, reasoning: 0.6 },
+  },
+  together: {
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214": { input: 0.24, output: 0.96, cached: 0.0048, reasoning: 0.96 },
+    "stepfun-ai/Step-5": { input: 1, output: 2.7, cached: 0.1, reasoning: 2.7 },
+    "thinkingmachines/Inkling-2-Small": { input: 0.3, output: 1, cached: 0.03, reasoning: 1 },
+    "moonshotai/Kimi-K3.1-Pro": { input: 2, output: 10, cached: 0.2, reasoning: 10 },
+    "MiniMaxAI/MiniMax-M3.1-Flash": { input: 0.15, output: 0.6, cached: 0.015, reasoning: 0.6 },
+  },
+  featherless: {
+    "Amazon-FMR/Ergo": { input: 1, output: 3, reasoning: 3 },
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214": { input: 0.1, output: 0.6, reasoning: 0.6 },
+    "moonshotai/Kimi-K3.1-Pro": { input: 2, output: 10, reasoning: 10 },
+    "Qwen/Qwen4-35B-A3B": { input: 0.06, output: 0.36, reasoning: 0.36 },
+  },
+  bazaarlink: {
+    "deepseek-v4.1-flash-1214": { input: 0.05, output: 0.15, cached: 0.00375, reasoning: 0.15 },
+    "qwen4-35b-a3b": { input: 0.06, output: 0.36, cached: 0.003, reasoning: 0.36 },
+    "qwen4-max": { input: 1.413, output: 4.24, cached: 0.071, reasoning: 4.24, cache_creation: 1.767 },
+    "gpt-6.3-astra": { input: 8, output: 40, cached: 0.4, reasoning: 40, cache_creation: 10 },
+  },
+  llm7: {
+    "ergo": { input: 0.3, output: 0.9, cached: 0.04, reasoning: 0.9 },
+    "glm-5.4": { input: 0.35, output: 1.2, cached: 0.3, reasoning: 1.2 },
+    "gpt-6.3-astra": { input: 1.6, output: 5, cached: 0.2, reasoning: 5, cache_creation: 1 },
+    "kimi-k3.1-pro": { input: 0.8, output: 4, cached: 0.2, reasoning: 4 },
+    "minimax-m3.1-flash": { input: 0.07, output: 0.25, cached: 0.03, reasoning: 0.25 },
+  },
+  "kilo-gateway": {
+    "prime-intellect/intellect-4:free": { input: 0, output: 0, cached: 0, reasoning: 0 },
+    "recursive/flint-v1.1:free": { input: 0, output: 0, cached: 0, reasoning: 0 },
+    "nvidia/nemotron-3.5-super-vl:free": { input: 0, output: 0, cached: 0, reasoning: 0 },
+    "nvidia/nemotron-3.5-lightning:free": { input: 0, output: 0, cached: 0, reasoning: 0 },
+  },
   subq: {
     "subq-savant-1.4":    { input: 0.10, output: 0.50, cached: 0.01, reasoning: 0.50 },
     "subq-savant-1.5":    { input: 0.10, output: 0.50, cached: 0.01, reasoning: 0.50 },
@@ -201,12 +297,16 @@ export const PROVIDER_PRICING = {
   },
   cerebras: {
     "gpt-oss-120b": { input: 0.35, output: 0.75, cached: 0, reasoning: 0.75 },
-    "qwen-3.8-27b": { input: 0.99, output: 1.49, cached: 0, reasoning: 1.49 },
+    "inkling-2-small": { input: 0.19, output: 1.5, cached: 0.19, reasoning: 1.5 },
+    "qwen-3.8-27b": { input: 0.99, output: 1.49, cached: 0.99, reasoning: 1.49 },
   },
   groq: {
+    "qwen/qwen3.8-27b": { input: 0.8, output: 4, reasoning: 4 },
     "openai/gpt-oss-120b": { input: 0.15, output: 0.60, cached: 0, reasoning: 0.60 },
   },
   synthetic: {
+    "hf:Amazon-FMR/Ergo": { input: 1, output: 3, cached: 0.03, reasoning: 3 },
+    "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214": { input: 0.6, output: 1.2, cached: 0.03, reasoning: 1.2 },
     "hf:zai-org/GLM-5.3":                      { input: 1.40, output: 4.40, cached: 0.26, reasoning: 4.40 },
     "hf:zai-org/GLM-5.3-Flash":                { input: 0.15, output: 0.50, cached: 0.04, reasoning: 0.50 },
     "hf:zai-org/GLM-4.7-Flash":                { input: 0.10, output: 0.50, cached: 0.02, reasoning: 0.50 },
@@ -258,6 +358,8 @@ export const PROVIDER_PRICING = {
     "grok-4.5":                     { input: 2, output: 6, cached: 0.5, reasoning: 6 },
   },
   deeprelay: {
+    "glm-5.4":                      { input: 1.22, output: 3.83, cached: 0.2262, reasoning: 3.83 },
+    "deepseek-v4.1-flash-1214":     { input: 0.12, output: 0.48, cached: 0.0024, reasoning: 0.48 },
     "deepseek-v4.1-flash":          { input: 0.135, output: 0.54, cached: 0.0027, reasoning: 0.54 },
     "deepseek-v4-pro":              { input: 1.32, output: 3.96, cached: 0.13, reasoning: 3.96 },
     "kimi-k3.1-pro":                { input: 2, output: 10, cached: 0.2, reasoning: 10 },
@@ -303,6 +405,8 @@ export const PROVIDER_PRICING = {
     "sensenova-6.7-flash-lite": { input: 0, output: 0, cached: 0, reasoning: 0 },
   },
   "cloudflare-ai": {
+    "@cf/thinkingmachines/inkling-2-small": { input: 0.3, output: 1, cached: 0.1, reasoning: 1 },
+    "@cf/deepseek-ai/deepseek-v4.1-flash-1214": { input: 0.3, output: 1.2, cached: 0.006, reasoning: 1.2 },
     "@cf/cloudflare/clef": { input: 0.24, output: 0 },
     "@cf/cloudflare/clef-flash": { input: 0.038, output: 0 },
     "@cf/cloudflare/clef-omni": { input: 0.15, output: 0 },
@@ -316,6 +420,7 @@ export const PROVIDER_PRICING = {
     "@cf/qwen/qwen3.8-27b": { input: 0.45, output: 3.20, cached: 0.05, reasoning: 3.20 },
   },
   gh: {
+    "gpt-6.1-terra": gpt61TerraPricing,
     "gpt-5.3-codex": { input: 1.75, output: 14.00, cached: 0.175, reasoning: 14.00, cache_creation: 1.75 },
   },
   tokenrouter: {
@@ -714,6 +819,11 @@ for (const [provider, table] of Object.entries(BACKFILL_PRICING)) {
   PROVIDER_PRICING[provider] = { ...table, ...PROVIDER_PRICING[provider] };
 }
 
+PROVIDER_PRICING.github = { ...PROVIDER_PRICING.github, ...PROVIDER_PRICING.gh };
+PROVIDER_PRICING.kgw = PROVIDER_PRICING["kilo-gateway"];
+PROVIDER_PRICING.bzl = PROVIDER_PRICING.bazaarlink;
+PROVIDER_PRICING.samba = PROVIDER_PRICING.sambanova;
+
 export const PATTERN_PRICING = [
   { pattern: "*-codex-xhigh",   pricing: { input: 10.00, output: 40.00, cached: 5.00,  reasoning: 60.00,  cache_creation: 10.00 } },
   { pattern: "*-codex-high",    pricing: { input: 8.00,  output: 32.00, cached: 4.00,  reasoning: 48.00,  cache_creation: 8.00  } },
@@ -736,6 +846,7 @@ export const PATTERN_PRICING = [
   { pattern: "gemini-*-flash-lite", pricing: { input: 0.15, output: 1.25, cached: 0.015, reasoning: 1.875, cache_creation: 0.15 } },
   { pattern: "gemini-*-flash",  pricing: { input: 0.30,  output: 2.50,  cached: 0.03,  reasoning: 3.75,   cache_creation: 0.30  } },
   { pattern: "gemini-*-pro",    pricing: { input: 2.00,  output: 12.00, cached: 0.25,  reasoning: 18.00,  cache_creation: 2.00  } },
+  { pattern: "gemini-helium*",  pricing: { input: 1.50, output: 7.50, cached: 0.075, reasoning: 7.50, cache_creation: 1.50 } },
   { pattern: "gemini-4-neon*",  pricing: { input: 3.00,  output: 15.00, cached: 0.15,  reasoning: 15.00,  cache_creation: 3.00  } },
   { pattern: "gemini-4-argon*", pricing: { input: 4.00,  output: 20.00, cached: 0.20,  reasoning: 20.00,  cache_creation: 4.00  } },
   { pattern: "gemini-4-hydrogen*", pricing: { input: 1.50, output: 7.50, cached: 0.075, reasoning: 7.50, cache_creation: 1.50 } },

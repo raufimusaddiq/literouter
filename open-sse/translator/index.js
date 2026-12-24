@@ -10,6 +10,7 @@ import { captureSessionId } from "../utils/sessionManager.js";
 import { ensureStreamToolCallIds } from "../utils/streamHelpers.js";
 import { PROVIDERS } from "../providers/index.js";
 import { ROLE, GEMINI_ROLE } from "./schema/roles.js";
+import { RESPONSES_NAMESPACES } from "./schema/blocks.js";
 import { assertTargetSupportsParams } from "./concerns/requestParams.js";
 
 var requestRegistry;
@@ -73,15 +74,19 @@ export function translateRequest(sourceFormat, targetFormat, model, body, stream
   const clientSessionId = captureSessionId(result, credentials, connectionId, targetFormat);
   if (credentials) credentials._clientSessionId = clientSessionId;
 
+  let responsesTools;
   if (sourceFormat !== targetFormat) {
     const directFn = requestRegistry.get(`${sourceFormat}:${targetFormat}`);
     if (directFn) {
       result = directFn(model, result, stream, credentials, provider);
+      if (!result) return null;
     } else {
       if (sourceFormat !== FORMATS.OPENAI) {
         const toOpenAI = requestRegistry.get(`${sourceFormat}:${FORMATS.OPENAI}`);
         if (toOpenAI) {
-          result = toOpenAI(model, result, stream, credentials);
+          result = toOpenAI(model, result, stream, credentials, provider);
+          if (!result) return null;
+          if (sourceFormat === FORMATS.OPENAI_RESPONSES) responsesTools = result;
           reqLogger?.logOpenAIRequest?.(result);
         }
       }
@@ -90,6 +95,7 @@ export function translateRequest(sourceFormat, targetFormat, model, body, stream
         const fromOpenAI = requestRegistry.get(`${FORMATS.OPENAI}:${targetFormat}`);
         if (fromOpenAI) {
           result = fromOpenAI(model, result, stream, credentials, provider);
+          if (!result) return null;
         }
       }
     }
@@ -117,6 +123,12 @@ export function translateRequest(sourceFormat, targetFormat, model, body, stream
     if (Array.isArray(result?.messages)) result.messages = ensureTrailingUserTurn(result.messages, clientLastRole);
   }
 
+  if (result && responsesTools) {
+    const namespaces = responsesTools._toolNameMap?.get(RESPONSES_NAMESPACES);
+    if (namespaces) (result._toolNameMap ??= new Map()).set(RESPONSES_NAMESPACES, namespaces);
+    if (responsesTools._customToolNames) result._customToolNames = responsesTools._customToolNames;
+  }
+
   return result;
 }
 
@@ -127,6 +139,12 @@ export function translateResponse(targetFormat, sourceFormat, chunk, state) {
       ensureStreamToolCallIds(chunk, state.streamToolCallIds);
     }
     return [restoreToolNames(chunk, state?.toolNameMap)];
+  }
+
+  let outputNameMap = state?.toolNameMap;
+  if (state?.provider === "opencode" && outputNameMap?.size) {
+    chunk = restoreToolNames(chunk, outputNameMap);
+    outputNameMap = null;
   }
 
   let results = [chunk];
@@ -141,7 +159,7 @@ export function translateResponse(targetFormat, sourceFormat, chunk, state) {
   if (directFn) {
     const converted = directFn(chunk, state);
     const directResults = converted ? (Array.isArray(converted) ? converted : [converted]) : [];
-    return restoreToolNames(directResults, state?.toolNameMap);
+    return restoreToolNames(directResults, outputNameMap);
   }
 
   if (targetFormat !== FORMATS.OPENAI) {
@@ -170,7 +188,7 @@ export function translateResponse(targetFormat, sourceFormat, chunk, state) {
     }
   }
 
-  results = restoreToolNames(results, state?.toolNameMap);
+  results = restoreToolNames(results, outputNameMap);
 
   if (openaiResults && sourceFormat !== FORMATS.OPENAI && targetFormat !== FORMATS.OPENAI) {
     results._openaiIntermediate = openaiResults;
@@ -249,7 +267,7 @@ import "./response/openai-to-claude.js";
 import "./response/gemini-to-openai.js";
 import "./response/openai-to-antigravity.js";
 import "./response/openai-to-gemini.js";
-import "./response/openai-responses.js";
+export { responsesToolCalls } from "./response/openai-responses.js";
 import "./response/kiro-to-openai.js";
 import "./response/cursor-to-openai.js";
 import "./response/ollama-to-openai.js";

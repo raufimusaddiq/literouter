@@ -6,6 +6,63 @@ function logEndpoint(value) {
 }
 import { REDACTED, isKeyFingerprint, redactClientHeaders, redactUpstreamHeaders } from "./keyFingerprint.js";
 const isNode = typeof process !== "undefined" && process.versions?.node && typeof window === "undefined";
+const REASONING_FIELDS = new Set(["encrypted_content", "reasoning_encrypted_content", "signature", "thoughtSignature"]);
+const REASONING_FIELD_RE = /("(?:encrypted_content|reasoning_encrypted_content|signature|thoughtSignature)"\s*:\s*)"(?:[^"\\]|\\.)*"/g;
+const SSE_PREFIXES = ["data:", "event:", "id:", "retry:", ":"];
+export function isReasoningField(key) {
+  return REASONING_FIELDS.has(key);
+}
+export function redactReasoning(key, value) {
+  return REASONING_FIELDS.has(key) ? "[redacted]" : value;
+}
+export function redactReasoningText(text) {
+  return typeof text === "string" ? text.replace(REASONING_FIELD_RE, '$1"[redacted]"') : text;
+}
+function looksLikeSsePending(text) {
+  const trimmed = text.replace(/^[ \t]+/, "");
+  if (!trimmed) return true;
+  return SSE_PREFIXES.some((prefix) => prefix.startsWith(trimmed) || trimmed.startsWith(prefix));
+}
+function redactSseLine(line) {
+  const trimmed = line.trimStart();
+  if (!trimmed.startsWith("data:")) return line;
+  const before = line.slice(0, line.length - trimmed.length) + "data:";
+  const payload = trimmed.slice(5).trim();
+  if (!payload || payload === "[DONE]") return line;
+  try {
+    return `${before} ${JSON.stringify(JSON.parse(payload), redactReasoning)}`;
+  } catch {
+    return `${before} [omitted]`;
+  }
+}
+function createReasoningLogFilter() {
+  const maxLineChars = 1024 * 1024;
+  const decoder = new TextDecoder();
+  let pending = "";
+  return {
+    push(chunk) {
+      const text = typeof chunk === "string" ? chunk : decoder.decode(chunk, { stream: true });
+      const lines = (pending + text).split("\n");
+      pending = lines.pop() || "";
+      let result = "";
+      for (const line of lines) result += redactSseLine(line) + "\n";
+      if (pending.length > maxLineChars) {
+        result += redactReasoningText(pending);
+        pending = "";
+      } else if (pending && !looksLikeSsePending(pending)) {
+        result += redactReasoningText(pending);
+        pending = "";
+      }
+      return result;
+    },
+    flush() {
+      if (!pending) return "";
+      const out = redactSseLine(pending);
+      pending = "";
+      return out;
+    },
+  };
+}
 export function createRequestLogStore(ENV) {
 const LOGGING_ENABLED = ENV.ENABLE_REQUEST_LOGS === "true";
 const PAYLOADS_ENABLED = ENV.REQUEST_LOG_PAYLOADS === "true";
@@ -140,10 +197,11 @@ function boundValue(value, state, depth, seen) {
   if (value === null) { state.left -= 4; return null; }
   const type = typeof value;
   if (type === "string") {
-    const max = Math.max(0, state.left - 2), bytes = Buffer.byteLength(value);
-    if (bytes <= max) { state.left -= bytes + 2; return value; }
+    const safe = redactReasoningText(value);
+    const max = Math.max(0, state.left - 2), bytes = Buffer.byteLength(safe);
+    if (bytes <= max) { state.left -= bytes + 2; return safe; }
     state.cut = true;
-    const marker = Buffer.byteLength(TRUNCATED_MARKER), out = max > marker ? clipBytes(value, max - marker) + TRUNCATED_MARKER : clipBytes(value, max);
+    const marker = Buffer.byteLength(TRUNCATED_MARKER), out = max > marker ? clipBytes(safe, max - marker) + TRUNCATED_MARKER : clipBytes(safe, max);
     state.left = Math.max(0, state.left - Buffer.byteLength(out) - 2);
     return out;
   }
@@ -176,6 +234,10 @@ function boundValue(value, state, depth, seen) {
       if (isSensitiveField(name) && val !== undefined) {
         const keep = typeof val === "string" && isKeyFingerprint(val) && val.length <= state.left;
         const red = keep ? val : REDACTED;
+        state.left -= Buffer.byteLength(red) + 2; out[name] = red; continue;
+      }
+      if (REASONING_FIELDS.has(name) && val !== undefined) {
+        const red = "[redacted]";
         state.left -= Buffer.byteLength(red) + 2; out[name] = red; continue;
       }
       const before = state.left, bounded = boundValue(val, state, depth + 1, seen);
@@ -326,8 +388,25 @@ async function createRequestLogger(sourceFormat, targetFormat, model) {
   const sessionPath = await createLogSession(sourceFormat, targetFormat, model);
   const writer = createSessionWriter(sessionPath);
   const writeJsonFile = (_sessionPath, filename, data) => writer.writeJson(filename, data);
+  const chunkFilters = new Map();
+  const filterChunk = (filename, chunk) => {
+    if (!PAYLOADS_ENABLED || chunk == null) return null;
+    let filter = chunkFilters.get(filename);
+    if (!filter) {
+      filter = createReasoningLogFilter();
+      chunkFilters.set(filename, filter);
+    }
+    return filter.push(chunk);
+  };
+  const flushChunkFilters = () => {
+    for (const [filename, filter] of chunkFilters) {
+      const pending = filter.flush();
+      if (pending) writer.appendChunk(filename, pending);
+    }
+  };
   return {
-    flush: () => writer.flush(), close: () => writer.close(),
+    flush: async () => { flushChunkFilters(); await writer.flush(); },
+    close: async () => { flushChunkFilters(); await writer.close(); },
     getStats: () => ({ ...getRequestLogStats(), sessionPath }),
     get sessionPath() { return sessionPath; },
     logClientRawRequest(endpoint, body, headers = {}) {
@@ -345,12 +424,21 @@ async function createRequestLogger(sourceFormat, targetFormat, model) {
     logProviderResponse(status, statusText, headers, body) {
       writeJsonFile(sessionPath, "5_res_provider.json", { ...meta({ status }), ...(PAYLOADS_ENABLED ? { statusText, headers: redactUpstreamHeaders(headers), body } : {}) });
     },
-    appendProviderChunk(chunk) { writer.appendChunk("5_res_provider.txt", chunk); },
-    appendOpenAIChunk(chunk) { writer.appendChunk("6_res_openai.txt", chunk); },
+    appendProviderChunk(chunk) {
+      const safe = filterChunk("5_res_provider.txt", chunk);
+      if (safe) writer.appendChunk("5_res_provider.txt", safe);
+    },
+    appendOpenAIChunk(chunk) {
+      const safe = filterChunk("6_res_openai.txt", chunk);
+      if (safe) writer.appendChunk("6_res_openai.txt", safe);
+    },
     logConvertedResponse(body) {
       writeJsonFile(sessionPath, "7_res_client.json", { ...meta(), ...(PAYLOADS_ENABLED ? { body } : {}) });
     },
-    appendConvertedChunk(chunk) { writer.appendChunk("7_res_client.txt", chunk); },
+    appendConvertedChunk(chunk) {
+      const safe = filterChunk("7_res_client.txt", chunk);
+      if (safe) writer.appendChunk("7_res_client.txt", safe);
+    },
     logError(error, requestBody = null) {
       writeJsonFile(sessionPath, "6_error.json", { ...meta({ error: true }), ...(PAYLOADS_ENABLED ? { requestBody, message: error?.message } : {}) });
     }

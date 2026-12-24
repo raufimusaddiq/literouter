@@ -76,7 +76,7 @@ export class GithubExecutor extends BaseExecutor {
   }
 
   requiresMaxCompletionTokens(model) {
-    return /gpt-5|o[134]-/i.test(model);
+    return /gpt-[56]|o[134]-/i.test(model);
   }
 
   transformRequest(model, body, stream, credentials) {

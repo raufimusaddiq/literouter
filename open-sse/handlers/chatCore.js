@@ -436,7 +436,7 @@ async function handleChatCoreInner({ body, modelInfo, credentials, log, onCreden
       log?.errorLine?.(reqTag, "⏱", `TIMEOUT 504 · ${provider}/${model} · ${Date.now() - requestStartTime}ms · ${error.message}`);
       return createErrorResult(HTTP_STATUS.GATEWAY_TIMEOUT, `Upstream timeout: ${error.message}`);
     }
-    if (error.code === "IMAGE_LIMIT_EXCEEDED") return createErrorResult(HTTP_STATUS.BAD_REQUEST, error.message);
+    if (error.code === "IMAGE_LIMIT_EXCEEDED" || error.code === "INVALID_TOOLS") return createErrorResult(HTTP_STATUS.BAD_REQUEST, error.message);
     const errMsg = formatProviderError(error, provider, model, HTTP_STATUS.BAD_GATEWAY);
     if (log?.errorLine) {
       log.errorLine(reqTag, "✗", `ERROR 502 · ${provider}/${model} · ${Date.now() - requestStartTime}ms\n    ${errMsg}${error.stack ? `\n    ${error.stack}` : ""}`);

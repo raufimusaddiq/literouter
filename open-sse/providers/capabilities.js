@@ -1,4 +1,5 @@
 
+import { AG_HELIUM_MODELS } from "../config/models.js";
 import { matchPattern } from "./pricing.js";
 import REGISTRY from "./registry/index.js";
 import { looksLikeVisionModel } from "./visionPatterns.js";
@@ -23,9 +24,15 @@ export const DEFAULT_CAPABILITIES = {
   maxOutput: 64000,
 };
 
+const CLAUDE_5_6_CAPS = { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-adaptive", contextWindow: 1000000, maxOutput: 128000, thinkingCanDisable: false, forcedToolChoice: false };
+const GEMINI_LONG_DECODE_CAPS = { vision: true, pdf: true, audioInput: true, videoInput: true, reasoning: true, search: true, thinkingFormat: "gemini-level", thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 65536, longDecode: true };
+const AG_HELIUM_CAPS = { ...GEMINI_LONG_DECODE_CAPS, contextWindow: 524288, longDecode: false };
+
 export const MODEL_CAPABILITIES = {
   "claude-fable-5-1": { vision: true, reasoning: true, search: true, thinkingFormat: "claude-adaptive", thinkingCanDisable: false, contextWindow: 1000000, maxOutput: 128000 },
   "claude-fable-5-2": { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "claude-adaptive", thinkingCanDisable: false, contextWindow: 1000000, maxOutput: 128000 },
+  "claude-opus-5-6": CLAUDE_5_6_CAPS,
+  "claude-sonnet-5-6": CLAUDE_5_6_CAPS,
   "claude-sonnet-5-5": { vision: true, pdf: true, reasoning: true, tools: true, search: true, thinkingFormat: "claude-adaptive", contextWindow: 1000000, maxOutput: 128000 },
   "claude-sonnet-5": { vision: true, pdf: true, reasoning: true, tools: true, search: true, thinkingFormat: "claude-adaptive", contextWindow: 1000000, maxOutput: 128000 },
   "claude-opus-5-5": { vision: true, pdf: true, reasoning: true, tools: true, search: true, thinkingFormat: "claude-adaptive", contextWindow: 1000000, maxOutput: 128000 },
@@ -121,11 +128,128 @@ const KIRO_GPT_5_6_CAPABILITIES = { vision: true, reasoning: true, search: true,
 
 const DEVIN_CLI_GPT_CAPS = { vision: true, reasoning: true, search: true, thinkingFormat: "openai", contextWindow: 200000, maxOutput: 128000 };
 
+const FULL_EFFORT = ["low", "medium", "high", "xhigh", "max"];
+const SPARSE_EFFORT = ["low", "high", "max"];
+const QWEN_EFFORT = ["none", "low", "high", "xhigh"];
+const OPTIONAL_SPARSE_EFFORT = ["none", ...SPARSE_EFFORT];
+const EFFORT_WITH_MINIMAL = ["minimal", ...FULL_EFFORT];
+const VISION_1M_CAPS = { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 1048576 };
+const VIDEO_1M_CAPS = { vision: true, videoInput: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 524288 };
+const GPT_6_API_CAPS = { vision: true, pdf: true, reasoning: true, search: true, thinkingFormat: "openai", contextWindow: 1050000, maxOutput: 128000, thinkingCanDisable: false, thinkingLevels: FULL_EFFORT };
+const GPT_6_OPTIONAL_CAPS = { ...GPT_6_API_CAPS, thinkingCanDisable: true, thinkingLevels: ["none", ...FULL_EFFORT] };
+const MUSE_EMBER_CAPS = { vision: true, audioInput: true, videoInput: true, pdf: true, reasoning: true, thinkingFormat: "openai-responses", thinkingCanDisable: false, thinkingLevels: EFFORT_WITH_MINIMAL, contextWindow: 1048576, maxOutput: 524288 };
+const MINIMAX_M4_CAPS = { vision: true, videoInput: true, reasoning: true, thinkingFormat: "claude-adaptive", thinkingCanDisable: false, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 262144 };
+const OPENCODE_FAST_CAPS = {
+  "deepseek-v4.1-flash-fast": { vision: true, reasoning: true, thinkingFormat: "openai", thinkingLevels: OPTIONAL_SPARSE_EFFORT, contextWindow: 1000000, maxOutput: 384000 },
+  "glm-5.3-fast": { reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, thinkingLevels: SPARSE_EFFORT, contextWindow: 1000000, maxOutput: 131072 },
+  "kimi-k3.1-pro-fast": { vision: true, videoInput: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, thinkingLevels: SPARSE_EFFORT, contextWindow: 1048576, maxOutput: 1048576 },
+};
+
 export const PROVIDER_CAPABILITIES = {
+  gemini: {
+    "gemini-4-carbon": { ...GEMINI_LONG_DECODE_CAPS, nonStreamingHopTokens: 32768 },
+    "gemini-4-neon": GEMINI_LONG_DECODE_CAPS,
+  },
+  antigravity: {
+    "gemini-helium": AG_HELIUM_CAPS,
+    ...Object.fromEntries(AG_HELIUM_MODELS.map(({ id }) => [id, AG_HELIUM_CAPS])),
+  },
+  openai: {
+    "gpt-6.3-astra": { ...GPT_6_API_CAPS, audioInput: true },
+    "gpt-6.2-astra": GPT_6_API_CAPS,
+    "gpt-6.2-sol": GPT_6_API_CAPS,
+    "gpt-6.1-terra": GPT_6_OPTIONAL_CAPS,
+    "gpt-6.1-sol": GPT_6_API_CAPS,
+    "gpt-6-luna": GPT_6_OPTIONAL_CAPS,
+  },
+  muse: {
+    "muse-ember-1.1": MUSE_EMBER_CAPS,
+    "muse-ember-1.0": MUSE_EMBER_CAPS,
+    "muse-wonder-1.0": { ...MUSE_EMBER_CAPS, maxOutput: 131072 },
+  },
+  "alims-intl": {
+    "qwen4-max": { vision: true, videoInput: true, pdf: true, reasoning: true, thinkingFormat: "qwen", contextWindow: 1000000, maxOutput: 262144 },
+    "glm-5.4": { vision: true, reasoning: true, thinkingFormat: "zai", thinkingEffortSupported: true, thinkingCanDisable: false, thinkingLevels: SPARSE_EFFORT, contextWindow: 1048576, maxOutput: 131072 },
+    "kimi-k3.1-pro": { vision: true, reasoning: true, thinkingFormat: "kimi", thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 1048576 },
+    "deepseek-v4.1-flash-1214": { vision: true, reasoning: true, thinkingFormat: "deepseek", contextWindow: 1000000, maxOutput: 393216 },
+  },
+  cerebras: {
+    "inkling-2-small": { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 262144, maxOutput: 40960 },
+    "qwen-3.8-27b": { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 131072, maxOutput: 40960 },
+  },
+  groq: {
+    "qwen/qwen3.8-27b": { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 131072, maxOutput: 16384 },
+  },
+  sambanova: {
+    "MiniMax-M3.1-Flash": VISION_1M_CAPS,
+    "GLM-5.3": { reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 1048576 },
+  },
+  fireworks: {
+    "accounts/fireworks/models/deepseek-v4p1-flash-1214": { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 384000 },
+    "accounts/fireworks/models/kimi-k3p1-pro": VISION_1M_CAPS,
+    "accounts/fireworks/models/minimax-m3p1-flash": VIDEO_1M_CAPS,
+  },
+  together: {
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214": { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 384000 },
+    "stepfun-ai/Step-5": { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 65536 },
+    "thinkingmachines/Inkling-2-Small": { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 262144 },
+    "moonshotai/Kimi-K3.1-Pro": VISION_1M_CAPS,
+    "MiniMaxAI/MiniMax-M3.1-Flash": VIDEO_1M_CAPS,
+  },
+  featherless: {
+    "Amazon-FMR/Ergo": { reasoning: true, thinkingFormat: "openai", contextWindow: 262144, maxOutput: 32768 },
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214": { reasoning: true, thinkingFormat: "openai", contextWindow: 262144, maxOutput: 32768 },
+    "moonshotai/Kimi-K3.1-Pro": { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 262144 },
+    "Qwen/Qwen4-35B-A3B": { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 32768 },
+  },
+  morph: {
+    "morph-ergo": { reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 131072 },
+    "morph-dsv41flash-1214": VISION_1M_CAPS,
+    "morph-kimik31": VISION_1M_CAPS,
+    "morph-qwen4-35b-a3b": { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 131072 },
+  },
+  bazaarlink: {
+    "deepseek-v4.1-flash-1214": { vision: true, reasoning: true, thinkingLevels: OPTIONAL_SPARSE_EFFORT, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 943718 },
+    "qwen4-35b-a3b": { vision: true, videoInput: true, reasoning: true, thinkingLevels: QWEN_EFFORT, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 65536 },
+    "qwen4-max": { vision: true, videoInput: true, reasoning: true, thinkingLevels: QWEN_EFFORT, thinkingFormat: "openai", contextWindow: 1000000, maxOutput: 131072 },
+    "kimi-k3.1-pro": { vision: true, videoInput: true, reasoning: true, thinkingLevels: OPTIONAL_SPARSE_EFFORT, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 943718 },
+    "gpt-6.3-astra": { vision: true, audioInput: true, pdf: true, reasoning: true, thinkingCanDisable: false, thinkingLevels: FULL_EFFORT, thinkingFormat: "openai", contextWindow: 1050000, maxOutput: 128000 },
+    "minimax-m3.1-flash": { vision: true, videoInput: true, reasoning: true, thinkingCanDisable: false, thinkingLevels: FULL_EFFORT, thinkingFormat: "openai", contextWindow: 1000000, maxOutput: 524288 },
+  },
+  llm7: {
+    "ergo": { reasoning: true, thinkingFormat: "openai", contextWindow: 1000000 },
+    "glm-5.4": { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1000000 },
+    "gpt-6.3-astra": { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1050000 },
+    "kimi-k3.1-pro": { reasoning: true, thinkingFormat: "openai", contextWindow: 1000000 },
+    "minimax-m3.1-flash": { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 975000 },
+  },
+  "kilo-gateway": {
+    "prime-intellect/intellect-4:free": { reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 131072 },
+    "recursive/flint-v1.1:free": { reasoning: true, thinkingFormat: "openai", contextWindow: 262144, maxOutput: 235929 },
+    "nvidia/nemotron-3.5-super-vl:free": { vision: true, videoInput: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1000000, maxOutput: 131072 },
+    "nvidia/nemotron-3.5-lightning:free": { reasoning: true, thinkingFormat: "openai", contextWindow: 1000000, maxOutput: 65000 },
+  },
+  github: {
+    "claude-opus-5.6": CLAUDE_5_6_CAPS,
+    "claude-sonnet-5.6": CLAUDE_5_6_CAPS,
+    "gpt-6.3-astra": GPT_6_API_CAPS,
+    "gpt-6.2-astra": GPT_6_API_CAPS,
+    "gpt-6.2-sol": GPT_6_API_CAPS,
+    "gpt-6.1-terra": GPT_6_OPTIONAL_CAPS,
+    "mai-code-2": { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1050000, maxOutput: 128000 },
+    "mai-code-2-flash": { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1050000, maxOutput: 128000 },
+    "kimi-k3.1-pro": VISION_1M_CAPS,
+    "grok-4.7": { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 500000, maxOutput: 128000 },
+  },
   minimax: {
-    "MiniMax-M4": { tools: true, vision: true, reasoning: true, thinkingFormat: "claude-adaptive", thinkingCanDisable: false, contextWindow: 1000000, maxOutput: 262144 },
+    "MiniMax-M4": MINIMAX_M4_CAPS,
+    "MiniMax-M4-Highspeed": MINIMAX_M4_CAPS,
+    "DeepSeek-Flash": { vision: true, reasoning: true, thinkingFormat: "claude-adaptive", thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 393216 },
   },
   "mistral": {
+    "mistral-5-nano": { vision: true, pdf: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 256000 },
+    "mistral-5-flash": { vision: true, pdf: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 256000 },
+    "zai-glm-5-4": { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, thinkingLevels: SPARSE_EFFORT, contextWindow: 1048576, maxOutput: 128000 },
     "mistral-large-latest": { vision: true, contextWindow: 1048576 },
     "mistral-large-4": { vision: true, contextWindow: 1048576 },
     "mistral-large-4-0": { vision: true, contextWindow: 1048576 },
@@ -147,6 +271,12 @@ export const PROVIDER_CAPABILITIES = {
     "deepseek-ai/deepseek-v4-flash": { tools: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1000000, maxOutput: 65536 },
   },
   "opencode-go": {
+    ...OPENCODE_FAST_CAPS,
+    "step-5": { vision: true, videoInput: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, thinkingLevels: FULL_EFFORT, contextWindow: 1000000, maxOutput: 65536 },
+    "glm-5.4": { vision: true, pdf: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, thinkingLevels: SPARSE_EFFORT, contextWindow: 1000000, maxOutput: 131072 },
+    "minimax-m4": { vision: true, videoInput: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, thinkingLevels: FULL_EFFORT, contextWindow: 1000000, maxOutput: 262144 },
+    "qwen4-max": { vision: true, videoInput: true, reasoning: true, thinkingFormat: "claude-adaptive", thinkingLevels: QWEN_EFFORT, contextWindow: 1000000, maxOutput: 262144 },
+    "muse-ember-1.1": { vision: true, videoInput: true, pdf: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 270000 },
     "gpt-5.6-luna": { vision: true, reasoning: true, search: true, thinkingFormat: "openai-responses", contextWindow: 272000, maxOutput: 128000 },
     "glm-5.3-flash": { vision: true, videoInput: true, pdf: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 1000000, maxOutput: 131072 },
   },
@@ -179,24 +309,36 @@ export const PROVIDER_CAPABILITIES = {
     "gpt-5.5-low": DEVIN_CLI_GPT_CAPS,
   },
   "codebuddy-cn": {
-    "glm-5.2":            { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: true, contextWindow: 1000000, maxOutput: 48000 },
+    "glm-5.2":            { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 1000000, maxOutput: 64000 },
     "glm-5.1":            { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 200000, maxOutput: 48000 },
     "glm-5.0":            { reasoning: true, thinkingFormat: "openai", contextWindow: 200000, maxOutput: 48000 },
     "glm-5v-turbo":       { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 200000, maxOutput: 64000 },
     "glm-4.7":            { reasoning: true, thinkingFormat: "openai", contextWindow: 200000, maxOutput: 48000 },
-    "minimax-m3":         { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 512000, maxOutput: 128000 },
+    "minimax-m3":         { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 512000, maxOutput: 524288 },
     "kimi-k2.7":          { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 256000, maxOutput: 32000 },
-    "kimi-k2.6":          { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 256000, maxOutput: 32000 },
+    "kimi-k2.6":          { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 1000000, maxOutput: 32000 },
     "hy3":                { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 192000, maxOutput: 64000 },
     "hy4-preview":        { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 1000000, maxOutput: 64000 },
-    "glm-5.3":            { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: true, contextWindow: 1000000, maxOutput: 48000 },
-    "glm-5.3-flash":      { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: true, contextWindow: 1000000, maxOutput: 32000 },
+    "glm-5.3":            { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 1000000, maxOutput: 64000 },
+    "glm-5.3-flash":      { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 1000000, maxOutput: 131072 },
     "kimi-k3-1":          { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 1000000, maxOutput: 32000 },
-    "deepseek-v4-pro":    { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: true, contextWindow: 1000000, maxOutput: 50000 },
+    "deepseek-v4-pro":    { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 1000000, maxOutput: 128000 },
     "deepseek-v4.1-flash": { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: true, contextWindow: 1000000, maxOutput: 128000 },
   },
   "codebuddy-intl": {
+    "glm-5.2":            { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 1000000, maxOutput: 64000 },
+    "glm-5.1":            { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 200000, maxOutput: 48000 },
+    "glm-5.0":            { reasoning: true, thinkingFormat: "openai", contextWindow: 200000, maxOutput: 48000 },
+    "glm-5.0-turbo":      { reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 200000, maxOutput: 48000 },
+    "glm-4.7":            { reasoning: true, thinkingFormat: "openai", contextWindow: 200000, maxOutput: 48000 },
+    "minimax-m3":         { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 512000, maxOutput: 524288 },
+    "minimax-m2.7":       { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 1000000, maxOutput: 128000 },
+    "kimi-k2.6":          { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 1000000, maxOutput: 32000 },
+    "kimi-k2.5":          { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 164000, maxOutput: 32000 },
+    "hy3-preview":        { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 192000, maxOutput: 64000 },
+    "deepseek-v4-pro":    { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 1000000, maxOutput: 128000 },
     "deepseek-v4.1-flash": { vision: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: true, contextWindow: 1000000, maxOutput: 128000 },
+    "deepseek-v3-2-volc": { reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 96000, maxOutput: 32000 },
   },
   "qoder": {
     "ultimate":       { vision: true, reasoning: true, thinkingFormat: "claude-adaptive", thinkingCanDisable: false, contextWindow: 1000000, maxOutput: 128000 },
@@ -236,11 +378,22 @@ export const PROVIDER_CAPABILITIES = {
     "deepseek-v4.1-flash-1017": { vision: true, reasoning: true, thinkingFormat: "deepseek", thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 128000 },
   },
   "ollama": {
+    "glm-5.4": { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 131072 },
+    "ergo": { reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 131072 },
+    "kimi-k3.1-pro": VISION_1M_CAPS,
+    "deepseek-v4.1-flash:1214": { vision: true, reasoning: true, thinkingFormat: "deepseek", contextWindow: 1048576, maxOutput: 384000 },
+    "minimax-m3.1-flash": { vision: true, videoInput: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1000000, maxOutput: 524288 },
+    "inkling-2-small": { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 262144 },
     "deepseek-v4.1-flash:cloud": { vision: true, reasoning: true, thinkingFormat: "think", contextWindow: 1000000, maxOutput: 384000 },
   },
 };
 
 PROVIDER_CAPABILITIES["qoder-cn"] = PROVIDER_CAPABILITIES["qoder"];
+PROVIDER_CAPABILITIES.gh = PROVIDER_CAPABILITIES.github;
+PROVIDER_CAPABILITIES.kgw = PROVIDER_CAPABILITIES["kilo-gateway"];
+PROVIDER_CAPABILITIES.bzl = PROVIDER_CAPABILITIES.bazaarlink;
+PROVIDER_CAPABILITIES.samba = PROVIDER_CAPABILITIES.sambanova;
+PROVIDER_CAPABILITIES.ag = PROVIDER_CAPABILITIES.antigravity;
 PROVIDER_CAPABILITIES.dv = PROVIDER_CAPABILITIES["devin-cli"];
 PROVIDER_CAPABILITIES.devin = PROVIDER_CAPABILITIES["devin-cli"];
 PROVIDER_CAPABILITIES["minimax-cn"] = PROVIDER_CAPABILITIES.minimax;
@@ -269,7 +422,9 @@ PROVIDER_CAPABILITIES.synthetic = {
   "hf:zai-org/GLM-5.3-Flash": SYNTHETIC_VISION,
   "hf:zai-org/GLM-4.7-Flash": { ...SYNTHETIC_TEXT, contextWindow: 196608 },
   "hf:moonshotai/Kimi-K3": SYNTHETIC_VISION,
-  "hf:moonshotai/Kimi-K3.1-Pro": SYNTHETIC_VISION,
+  "hf:Amazon-FMR/Ergo": { reasoning: true, thinkingCanDisable: false, thinkingLevels: FULL_EFFORT, thinkingFormat: "openai", contextWindow: 524288, maxOutput: 65536 },
+  "hf:deepseek-ai/DeepSeek-V4.1-Flash-1214": { vision: true, reasoning: true, thinkingLevels: ["none", "low", "high", "xhigh", "max"], thinkingFormat: "openai", contextWindow: 524288, maxOutput: 65536 },
+  "hf:moonshotai/Kimi-K3.1-Pro": { vision: true, reasoning: true, thinkingCanDisable: false, thinkingLevels: SPARSE_EFFORT, thinkingFormat: "openai", contextWindow: 524288, maxOutput: 65536 },
   "hf:deepseek-ai/DeepSeek-V4.1-Flash": SYNTHETIC_VISION,
   "hf:deepseek-ai/DeepSeek-V4.1-Flash-1017": SYNTHETIC_VISION,
   "hf:Qwen/Qwen3.8-27B": { ...SYNTHETIC_VISION, contextWindow: 262144 },
@@ -317,6 +472,8 @@ PROVIDER_CAPABILITIES["opendesign-go"] = {
   "grok-4.5":                     { vision: true, search: true, reasoning: true, thinkingFormat: "openai", contextWindow: 500000 },
 };
 PROVIDER_CAPABILITIES.deeprelay = {
+  "glm-5.4":                      { vision: true, reasoning: true, search: true, thinkingCanDisable: false, thinkingLevels: EFFORT_WITH_MINIMAL, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 131072 },
+  "deepseek-v4.1-flash-1214":     { vision: true, reasoning: true, search: true, thinkingLevels: ["none", ...EFFORT_WITH_MINIMAL], thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 393216 },
   "deepseek-v4.1-flash":          { vision: true, reasoning: true, thinkingFormat: "deepseek", contextWindow: 1048576, maxOutput: 393216 },
   "deepseek-v4-pro":              { reasoning: true, thinkingFormat: "deepseek", thinkingEffortSupported: true, contextWindow: 1048576, maxOutput: 393216 },
   "kimi-k3.1-pro":                { vision: true, videoInput: true, reasoning: true, thinkingFormat: "kimi", thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 131072 },
@@ -341,6 +498,8 @@ PROVIDER_CAPABILITIES["google-ai-plan"] = {
 };
 
 PROVIDER_CAPABILITIES["cloudflare-ai"] = {
+  "@cf/thinkingmachines/inkling-2-small": VISION_1M_CAPS,
+  "@cf/deepseek-ai/deepseek-v4.1-flash-1214": { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 384000 },
   "@cf/cloudflare/clef": { tools: false, contextWindow: 65536 },
   "@cf/cloudflare/clef-flash": { tools: false, contextWindow: 24576 },
   "@cf/cloudflare/clef-omni": { tools: false, vision: true, audioInput: true, videoInput: true, contextWindow: 64000 },
@@ -355,6 +514,7 @@ PROVIDER_CAPABILITIES["cloudflare-ai"] = {
 };
 
 PROVIDER_CAPABILITIES.openkodo = {
+  "deepseek-v4.1-flash-1214": { vision: true, reasoning: true, thinkingFormat: "deepseek", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 65536 },
   "deepseek-v4.1-flash-1017": { vision: true, reasoning: true, thinkingFormat: "deepseek", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 65536 },
   "deepseek-v4.1-flash-economy": { vision: true, reasoning: true, thinkingFormat: "deepseek", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 65536 },
   "deepseek-v4-pro-0813": { reasoning: true, thinkingFormat: "deepseek", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 65536 },
@@ -384,7 +544,8 @@ export const PATTERN_CAPABILITIES = [
   { pattern: "*claude*",        caps: { vision: true, reasoning: true, search: true, thinkingFormat: "claude-budget" } },
 
   { pattern: "*gemini*image*",  caps: { vision: true, imageOutput: true, contextWindow: 1048576 } },
-  { pattern: "*gemini-4-hydrogen*", caps: { vision: true, pdf: true, audioInput: true, videoInput: true, reasoning: true, search: true, thinkingFormat: "gemini-level", thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 65536, longDecode: true } },
+  { pattern: "*gemini-4-hydrogen*", caps: GEMINI_LONG_DECODE_CAPS },
+  { pattern: "*gemini-helium*", caps: GEMINI_LONG_DECODE_CAPS },
   { pattern: "*gemini-4*",      caps: { vision: true, audioInput: true, videoInput: true, reasoning: true, search: true, thinkingFormat: "gemini-level", thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 65536 } },
   { pattern: "*gemini-3.8*",    caps: { vision: true, audioInput: true, videoInput: true, reasoning: true, search: true, thinkingFormat: "gemini-level", thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 65536 } },
   { pattern: "*gemini-3.7*",    caps: { vision: true, audioInput: true, videoInput: true, reasoning: true, search: true, thinkingFormat: "gemini-level", thinkingCanDisable: false, contextWindow: 1048576, maxOutput: 65536 } },
@@ -461,6 +622,8 @@ export const PATTERN_CAPABILITIES = [
   { pattern: "*glm*",           caps: { reasoning: true, thinkingFormat: "zai", contextWindow: 200000 } },
 
   { pattern: "*deepseek-v4.*",  caps: { vision: true, reasoning: true, thinkingFormat: "deepseek", thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 128000 } },
+  { pattern: "*deepseek-v4-1*", caps: { vision: true, reasoning: true, thinkingFormat: "deepseek", thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 128000 } },
+  { pattern: "*deepseek-v41*",  caps: { vision: true, reasoning: true, thinkingFormat: "deepseek", thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 128000 } },
   { pattern: "*deepseek-v4*",   caps: { reasoning: true, thinkingFormat: "deepseek", thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 384000 } },
   { pattern: "*reasoner*",      caps: { reasoning: true, thinkingFormat: "deepseek", thinkingCanDisable: false, contextWindow: 128000 } },
   { pattern: "*deepseek-r*",    caps: { reasoning: true, thinkingFormat: "deepseek", thinkingCanDisable: false, contextWindow: 128000 } },
@@ -497,6 +660,7 @@ export const PATTERN_CAPABILITIES = [
   { pattern: "*laguna-m.1*",    caps: { reasoning: true, thinkingFormat: "openai", contextWindow: 262144, maxOutput: 32000 } },
   { pattern: "*laguna*",        caps: { reasoning: true, thinkingFormat: "openai", contextWindow: 200000, maxOutput: 32000 } },
 
+  { pattern: "*muse*ember*",    caps: { vision: true, videoInput: true, pdf: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 524288 } },
   { pattern: "*muse*spark*",    caps: { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 131072 } },
   { pattern: "*hunyuan*",       caps: { reasoning: true, thinkingFormat: "hunyuan", contextWindow: 262144, maxOutput: 262144 } },
   { pattern: "hy3*",            caps: { reasoning: true, thinkingFormat: "hunyuan", contextWindow: 262144, maxOutput: 262144 } },
@@ -701,8 +865,13 @@ function resolveFromTables(provider, model, catalogProvider = provider) {
   if (own(MODEL_CAPABILITIES, model)) return refine(MODEL_CAPABILITIES[model], catalogProvider, model);
   if (own(MODEL_CAPABILITIES, normalizedModel)) return refine(MODEL_CAPABILITIES[normalizedModel], catalogProvider, model);
 
+  const patternModel = normalizedModel.replace(/[\s_]+/g, "-");
   for (const { pattern, caps } of PATTERN_CAPABILITIES) {
-    if (matchPattern(pattern, normalizedModel) || matchPattern(pattern, model)) {
+    if (
+      matchPattern(pattern, normalizedModel) ||
+      matchPattern(pattern, model) ||
+      (patternModel !== normalizedModel && matchPattern(pattern, patternModel))
+    ) {
       return refine(caps, catalogProvider, model);
     }
   }
@@ -711,5 +880,5 @@ function resolveFromTables(provider, model, catalogProvider = provider) {
 }
 
 export function isGemini4Model(model) {
-  return /(?:^|\/)gemini-4(?:$|[-.])/i.test(String(model || ""));
+  return /(?:^|\/)gemini-(?:4|helium)(?:$|[-.(])/i.test(String(model || ""));
 }

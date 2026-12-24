@@ -23,6 +23,13 @@ export const CLAUDE_BLOCK = {
   WEB_SEARCH_TOOL_RESULT: "web_search_tool_result",
 };
 
+export const RESPONSES_NAMESPACES = Symbol("responses.namespaces");
+export const RESPONSES_TOOL = {
+  FUNCTION: OPENAI_BLOCK.FUNCTION,
+  CUSTOM: "custom",
+  NAMESPACE: "namespace",
+};
+
 export const RESPONSES_ITEM = {
   MESSAGE: "message",
   FUNCTION_CALL: "function_call",

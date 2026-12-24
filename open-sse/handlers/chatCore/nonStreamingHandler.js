@@ -14,6 +14,7 @@ import { buildRequestDetail, extractRequestConfig, extractUsageFromResponse, sav
 import { saveRequestDetail } from "@/lib/usageDb.js";
 import { restoreToolNames } from "../../utils/opencodeFingerprint.js";
 import { ROLE, RESPONSES_ITEM, OPENAI_FINISH } from "../../translator/schema/index.js";
+import { RESPONSES_NAMESPACES } from "../../translator/schema/blocks.js";
 import { toOpenAIFinish } from "../../translator/concerns/finishReason.js";
 import { chatCompletionToResponses, openAICompletionToGemini } from "../../translator/concerns/nonstreamShapes.js";
 import { rewriteResponsesCustomToolOutput } from "../../translator/concerns/responsesFunctionTools.js";
@@ -74,12 +75,12 @@ function responsesToOpenAICompletion(responseBody) {
 
 const GEMINI_FORMATS = new Set([FORMATS.GEMINI, FORMATS.ANTIGRAVITY, FORMATS.GEMINI_CLI, FORMATS.VERTEX]);
 
-export function translateNonStreamingResponse(responseBody, targetFormat, sourceFormat, customToolNames = null) {
+export function translateNonStreamingResponse(responseBody, targetFormat, sourceFormat, customToolNames = null, toolNameMap = null) {
   if (targetFormat === sourceFormat) return responseBody;
-  return pivotToClientShape(translateToPivot(responseBody, targetFormat), sourceFormat, customToolNames);
+  return pivotToClientShape(translateToPivot(responseBody, targetFormat, toolNameMap), sourceFormat, customToolNames, toolNameMap);
 }
 
-function translateToPivot(responseBody, providerFormat) {
+function translateToPivot(responseBody, providerFormat, toolNameMap = null) {
   if (providerFormat === FORMATS.OPENAI_RESPONSES) return responsesToOpenAICompletion(responseBody);
   if (providerFormat === FORMATS.OPENAI) return responseBody;
 
@@ -98,8 +99,9 @@ function translateToPivot(responseBody, providerFormat) {
         if (part.thought === true && part.text) reasoningContent += part.text;
         else if (part.text !== undefined) textContent += part.text;
         if (part.functionCall) {
+          const grouped = toolNameMap?.has(RESPONSES_NAMESPACES);
           toolCalls.push({
-            id: `call_${part.functionCall.name}_${Date.now()}_${toolCalls.length}`,
+            id: (grouped && part.functionCall.id) || `call_${part.functionCall.name}_${Date.now()}_${toolCalls.length}`,
             type: "function",
             function: { name: part.functionCall.name, arguments: JSON.stringify(part.functionCall.args || {}) }
           });
@@ -189,9 +191,9 @@ function translateToPivot(responseBody, providerFormat) {
   return responseBody;
 }
 
-function pivotToClientShape(pivot, clientFormat, customToolNames) {
+function pivotToClientShape(pivot, clientFormat, customToolNames, toolNameMap = null) {
   if (clientFormat === FORMATS.OPENAI) return pivot;
-  if (clientFormat === FORMATS.OPENAI_RESPONSES) return chatCompletionToResponses(pivot, customToolNames);
+  if (clientFormat === FORMATS.OPENAI_RESPONSES) return chatCompletionToResponses(pivot, customToolNames, toolNameMap);
   if (clientFormat === FORMATS.CLAUDE) return openAICompletionToClaudeMessage(pivot);
   if (GEMINI_FORMATS.has(clientFormat)) return openAICompletionToGemini(pivot);
   return pivot;
@@ -244,9 +246,12 @@ export async function handleNonStreamingResponse({ providerResponse, provider, m
   saveUsageStats({ provider, model, tokens: usage, connectionId, apiKey, endpoint: clientRawRequest?.endpoint, silent: true, latencyMs: Date.now() - requestStartTime, accountingAttempt });
   if (log?.line) log.line(reqTag, "📊", formatDoneLine({ usage, latency: { total: Date.now() - requestStartTime } }));
 
-  const translatedResponse = needsTranslation(targetFormat, sourceFormat)
-    ? translateNonStreamingResponse(responseBody, targetFormat, sourceFormat, customToolNames)
+  const upstreamResponse = provider === "opencode" && toolNameMap?.size
+    ? restoreToolNames(responseBody, toolNameMap)
     : responseBody;
+  const translatedResponse = needsTranslation(targetFormat, sourceFormat)
+    ? translateNonStreamingResponse(upstreamResponse, targetFormat, sourceFormat, customToolNames, toolNameMap)
+    : upstreamResponse;
 
   if (PROVIDERS[provider]?.quirks?.responsesFunctionToolsOnly && sourceFormat === FORMATS.OPENAI_RESPONSES) {
     rewriteResponsesCustomToolOutput(translatedResponse, customToolNames);
@@ -308,9 +313,12 @@ export async function handleNonStreamingResponse({ providerResponse, provider, m
     console.error("[RequestDetail] Failed to save:", err.message);
   });
 
+  const output = isResponsesResponse && targetFormat !== sourceFormat
+    ? translatedResponse
+    : restoreToolNames(translatedResponse, toolNameMap);
   return {
     success: true,
-    response: new Response(JSON.stringify(restoreToolNames(translatedResponse, toolNameMap)), {
+    response: new Response(JSON.stringify(output), {
       headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*", ...upstreamResponseHeaders(providerResponse.headers) }
     })
   };

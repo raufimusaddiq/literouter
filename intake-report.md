@@ -1,3 +1,62 @@
+# Upstream intake — 2026-12-25
+
+[PR #PRNUM](https://github.com/raufimusaddiq/literouter/pull/PRNUM)
+
+LiteRouter `b24023f9` · decolua/9router `44e0aa4f..e6214d74` · 33 reviewed, 18 ported in full or part, 15 omitted. All ports are manual adaptations. No Codex executor or identity changes.
+
+### Operational impact and validation
+
+- Antigravity sign-in uses PKCE. A sign-in started before the upgrade must be restarted. A reconnect with a different Google account is refused; existing tokens keep working. Requested scopes are unchanged.
+- MiniMax CN M4 is priced at its own regional rate instead of the global one. New prices were compared with models.dev on 2026-12-25; BazaarLink, LLM7, DeepRelay and Featherless are not listed there and use upstream’s rates.
+- Muse Ember on OpenCode and OpenCode Go moves from Chat Completions to `/responses`, matching the endpoint models.dev lists.
+- Warnings, errors and debug lines go to their matching console methods, so errors now reach stderr.
+- No schema or dependency changes. Bun and Tear property tests cover the ported behaviour; validation runs in PR CI. No live provider requests, sign-ins or dashboard visual QA.
+
+### Ported
+
+| Commit | Decision |
+|---|---|
+| `58ca4bf5` | ChatGPT Plan drops tool types its endpoint rejects and flattens namespaces. Adds `tool_choice` cleanup and a 400 for malformed tools. |
+| `491df7cd` | OpenCode tool names are restored before translation and kept consistent in choices and history; static model kinds survive live listings. Skip the fingerprint schema rewrite, whose definitions the fork lacks. |
+| `a7b31e52` | DeepSeek V4.1 vision aliases; adapter history trimming keeps tool calls with their results. |
+| `a2d0ba6b` | Gemini display name. |
+| `131e4476` | Antigravity PKCE, single-use sign-ins, bounded Google calls, redacted errors and account check on reconnect. Skip the `aicode` scope and eligibility mode, unverified for this client; keep onboarding after a 403. |
+| `4f40dfc4` | Namespaced Responses tools survive translation in streaming and buffered replies. Also handles upstreams that repeat the tool name across chunks. |
+| `6845ed99` | Manual callback URL or code entry for Google AI Ultra in `OAuthModal`. The server flow already binds state and PKCE. |
+| `0f4689cd` | OpenRouter credits, budget and free-request quota with proxy and cancellation support. |
+| `7ee6e021` | Muse Ember limits, OpenCode Go entry and Responses routing. |
+| `7c6e4c5a` | Five-second catalog stat throttle only; pattern caching exists and OpenCode live listing was removed. |
+| `bbeb1c13` | Nested combos are ranked by their members’ capabilities before auto-switching. Skip sticky and empty-reply changes. |
+| `1e690018` | Nemotron 3.5 Lightning non-empty content flag and request cloning. DeepSeek V4 Pro price already present. |
+| `7ca3bc7e` | Console log levels with existing dashboard colours. |
+| `a5d7cf85` | Claude-to-OpenAI output limit follows the model; Muse Ember effort levels. |
+| `da8c5668` | Corrected limits and effort levels for CodeBuddy models already listed. Skip added models and the live catalog under `docs/adr/providers.md`. |
+| `bf14ea92` | Ready providers sort first within the fork’s existing sections. |
+| `2156c989` | Ignore incomplete Claude thinking streams and redact signatures from stored logs. Skip encrypted persistence and Codex storage. |
+| `5d2e921c` | Claude 5.6, Gemini Helium, sparse effort levels, long-decode sizing and priced models for existing providers. Skip absent providers and models without a verified price. |
+
+### Omitted
+
+| Commit | Reason |
+|---|---|
+| `d7e1bdab` | Image generation pipeline removed. |
+| `0e31eea2` | Node.js, Next.js and Vitest dependency graph; the fork is Bun-only. |
+| `1424248d` | Codex effort mapping. |
+| `f19abe47` | Live stats already release listeners on disconnect. |
+| `98cf9df5` | Glass theme absent from the SPA. |
+| `037ca8f9` | Cloudflare relay worker deployment removed. |
+| `ea8c3e41` | Ignore-file change without runtime effect. |
+| `ba1e8cad` | Tier fallback feature absent. |
+| `5c916b69` | `/api/usage/keys` already reports per-key usage in a different shape; upstream adds no screen for the scoped statistics. |
+| `dbc1ac83` | Vitest fixture absent. |
+| `132c3b41` | Jina and the search API were removed. |
+| `128e7a34` | Replaces the replay stores for every format; the existing connection-bound store and signature fallback cover current behaviour. |
+| `3d81a6f6` | Repairs signatures that `128e7a34` stops supplying; the fork still supplies them. |
+| `36f6bdfd` | Shares one account’s catalog across a provider, which can list models another account cannot use. Keep per-connection discovery. |
+| `e6214d74` | Upstream v0.6.5 release metadata. |
+
+---
+
 # Upstream intake — 2026-12-18
 
 [PR #365](https://github.com/raufimusaddiq/literouter/pull/365)

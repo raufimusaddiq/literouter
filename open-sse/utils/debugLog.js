@@ -8,7 +8,7 @@ function ts() {
 
 export function dbg(tag, msg) {
   if (!isDev) return;
-  console.log(`[${ts()}] 🐛 [DBG:${tag}] ${redactUrlSecrets(String(msg))}`);
+  console.debug(`[${ts()}] 🐛 [DBG:${tag}] ${redactUrlSecrets(String(msg))}`);
 }
 
 export const isDebugEnabled = isDev;

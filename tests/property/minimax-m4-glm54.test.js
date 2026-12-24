@@ -24,11 +24,11 @@ describe("MiniMax M4 direct API", () => {
         maxOutput: 262144,
       });
       expect(getThinkingLevels(provider, M4), `levels:${provider}`).toEqual(EFFORTS);
-      expect(getPricingForModel(provider, M4), `pricing:${provider}`).toMatchObject({
-        input: 0.8,
-        output: 3.1,
-        cached: 0.05,
-      });
+      expect(getPricingForModel(provider, M4), `pricing:${provider}`).toMatchObject(
+        provider === "minimax-cn"
+          ? { input: 0.7491, output: 2.9963, cached: 0.0449 }
+          : { input: 0.8, output: 3.1, cached: 0.05 },
+      );
     }),
   );
 

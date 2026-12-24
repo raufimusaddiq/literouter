@@ -8,7 +8,7 @@ import {
   extractApiKey,
 } from "../services/auth.js";
 import { handleAntigravityQuotaError, clearAntigravityStrikes } from "../services/antigravityQuota.js";
-import { getSettings } from "@/lib/db/index.js";
+import { getSettings, getCombos } from "@/lib/db/index.js";
 import { getApiKeyByKey } from "@/lib/db/repos/apiKeysRepo.js";
 import { getModelInfo, getComboModels } from "../services/model.js";
 import { handleChatCore } from "open-sse/handlers/chatCore.js";
@@ -19,7 +19,11 @@ import { errorResponse, unavailableResponse, reshapeErrorResponse, resolveErrorF
 import { classifyClaudeError } from "open-sse/utils/claudeCloaking.js";
 import { upstreamResponseHeaders } from "open-sse/utils/upstreamHeaders.js";
 import { handleComboChat, handleFusionChat, detectRequiredCapabilities } from "open-sse/services/combo.js";
-import { augmentModelsWithCapacityAdapter, withCapacityAdapterStripping, getActiveAdapterStrategy } from "open-sse/services/capacityAdapter.js";
+import {
+  augmentModelsWithCapacityAdapter, withCapacityAdapterStripping, getActiveAdapterStrategy,
+  createCapabilityRanker, CAPABILITY_TIER,
+} from "open-sse/services/capacityAdapter.js";
+import { expandComboSeats } from "../services/comboSeats.js";
 import { handleBypassRequest } from "open-sse/utils/bypassHandler.js";
 import { HTTP_STATUS, MAX_COMBO_DEPTH } from "open-sse/config/runtimeConfig.js";
 import { detectFormatByEndpoint } from "open-sse/translator/formats.js";
@@ -34,6 +38,21 @@ import { isAbortError } from "open-sse/utils/requestTimeouts.js";
 import { parseTenantLabel, tenantFromHeaders, withoutTenantHeader } from "@/shared/utils/tenant.js";
 
 const CLIENT_CLOSED_REQUEST = 499;
+
+async function loadComboLookup() {
+  const combos = await getCombos();
+  const entries = [];
+  for (const combo of combos) {
+    if (typeof combo?.name !== "string" || !Array.isArray(combo.models)) continue;
+    let models = combo.models;
+    try {
+      models = await expandComboSeats(models);
+    } catch {
+    }
+    entries.push([combo.name, models]);
+  }
+  return Object.fromEntries(entries);
+}
 
 export async function handleChat(request, clientRawRequest = null) {
   const response = await handleChatInner(request, clientRawRequest);
@@ -209,7 +228,10 @@ async function dispatchCombo({
   chain,
   lease = null,
   accountingKeyId = null,
+  comboLookup = null,
+  deferUnsupported = null,
 }) {
+  if (!Array.isArray(comboModels)) return errorResponse(HTTP_STATUS.BAD_REQUEST, "Invalid combo members");
   if (chain.includes(modelStr)) {
     const path = [...chain, modelStr].join(" -> ");
     log.warn("CHAT", `Combo cycle detected: ${path}`);
@@ -221,56 +243,109 @@ async function dispatchCombo({
   }
 
   const nextChain = [...chain, modelStr];
+  const path = new Set(nextChain);
+  const members = comboModels.filter((m) => typeof m === "string" && m && !path.has(m));
+  if (!members.length) return errorResponse(HTTP_STATUS.BAD_REQUEST, "No reachable combo members");
+
   const comboStrategies = settings.comboStrategies || {};
   const comboSpecificStrategy = comboStrategies[modelStr]?.fallbackStrategy;
   const comboStrategy = comboSpecificStrategy || settings.comboStrategy || "fallback";
-  const augmentedModels = await filterAdapterModels(
-    keyAccess,
-    augmentModelsWithCapacityAdapter(comboModels, requiredCapabilities, settings),
-    comboModels
-  );
-  const adapterAdded = augmentedModels.filter((m) => !comboModels.includes(m));
+
+  let lookup = comboLookup;
+  if (!lookup && requiredCapabilities?.size && members.some((m) => !m.includes("/"))) {
+    lookup = await loadComboLookup();
+  }
+  const capabilityRank = requiredCapabilities?.size
+    ? createCapabilityRanker(requiredCapabilities, lookup, path)
+    : null;
 
   if (comboStrategy === "fusion") {
-    log.info("CHAT", `Combo "${modelStr}" with ${comboModels.length} models (strategy: fusion)`);
-    return handleFusionChat({
-      body,
-      models: comboModels,
-      handleSingleModel: (b, m, isPanel) => {
-        let cleanRawReq = clientRawRequest;
-        if (isPanel && clientRawRequest) {
-          const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
-          cleanRawReq = { ...clientRawRequest, body: cleanBody };
-        }
-        return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, nextChain, null, keyAccess, lease, accountingKeyId);
-      },
-      log,
-      comboName: modelStr,
-      signal: request?.signal,
-      judgeModel: comboStrategies[modelStr]?.judgeModel,
-      tuning: comboStrategies[modelStr]?.fusionTuning,
-    });
+    const panel = [];
+    const remaining = [];
+    for (const member of members) {
+      if (deferUnsupported && capabilityRank?.(member) === CAPABILITY_TIER.UNSUPPORTED) remaining.push(member);
+      else panel.push(member);
+    }
+    const deferred = new Map(panel.map((m) => [m, null]));
+    log.info("CHAT", `Combo "${modelStr}" with ${panel.length} models (strategy: fusion)`);
+    try {
+      return await handleFusionChat({
+        body,
+        models: panel,
+        handleSingleModel: (b, m, isPanel) => {
+          const defer = isPanel && deferUnsupported && deferred.has(m)
+            ? (attempts) => deferred.set(m, attempts)
+            : null;
+          let cleanRawReq = clientRawRequest;
+          if (isPanel && clientRawRequest) {
+            const { tools, tool_choice, ...cleanBody } = clientRawRequest.body || {};
+            cleanRawReq = { ...clientRawRequest, body: cleanBody };
+          }
+          return handleSingleModelChat(b, m, cleanRawReq, request, apiKey, nextChain, null, keyAccess, lease, accountingKeyId, lookup, defer);
+        },
+        log,
+        comboName: modelStr,
+        signal: request?.signal,
+        judgeModel: comboStrategies[modelStr]?.judgeModel,
+        tuning: comboStrategies[modelStr]?.fusionTuning,
+      });
+    } finally {
+      const later = [...deferred.values()].filter(Boolean).flat();
+      if (remaining.length) {
+        later.push({
+          model: modelStr,
+          lastResort: true,
+          run: (b) => dispatchCombo({
+            modelStr,
+            comboModels: remaining,
+            body: b,
+            settings,
+            requiredCapabilities,
+            keyAccess,
+            clientRawRequest,
+            request,
+            apiKey,
+            chain,
+            lease,
+            accountingKeyId,
+            comboLookup: lookup,
+            deferUnsupported: null,
+          }),
+        });
+      }
+      if (later.length && deferUnsupported) deferUnsupported(later);
+    }
   }
 
+  const augmented = augmentModelsWithCapacityAdapter(members, requiredCapabilities, settings, capabilityRank);
+  const augmentedModels = await filterAdapterModels(keyAccess, augmented, members);
+  const adapterAdded = augmentedModels.filter((m) => !members.includes(m));
   const comboStickyLimit = settings.comboStickyRoundRobinLimit;
   log.info("CHAT", `Combo "${modelStr}" with ${augmentedModels.length} models (strategy: ${comboStrategy}, sticky: ${comboStickyLimit})`);
   return handleComboChat({
     body,
     models: augmentedModels,
     handleSingleModel: withCapacityAdapterStripping(
-      (b, m, attemptMeta) => handleSingleModelChat(b, m, clientRawRequest, request, apiKey, nextChain, attemptMeta, keyAccess, lease, accountingKeyId),
+      (b, m, attemptMeta) => {
+        const defer = typeof attemptMeta === "function" ? attemptMeta : attemptMeta?.defer || null;
+        const meta = attemptMeta && typeof attemptMeta === "object" ? attemptMeta : null;
+        return handleSingleModelChat(b, m, clientRawRequest, request, apiKey, nextChain, meta, keyAccess, lease, accountingKeyId, lookup, defer);
+      },
       adapterAdded
     ),
     log,
     comboName: modelStr,
     comboStrategy,
     comboStickyLimit,
+    comboLookup: lookup,
+    capabilityRank,
+    deferUnsupported,
     signal: request?.signal,
     preContentFailover: true,
   });
 }
 
-async function handleSingleModelChat(body, modelStr, clientRawRequest = null, request = null, apiKey = null, chain = [], attemptMeta = null, keyAccess = null, lease = null, accountingKeyId = null) {
+async function handleSingleModelChat(body, modelStr, clientRawRequest = null, request = null, apiKey = null, chain = [], attemptMeta = null, keyAccess = null, lease = null, accountingKeyId = null, comboLookup = null, deferUnsupported = null) {
   const modelInfo = await getModelInfo(modelStr);
 
   if (!modelInfo.provider) {
@@ -290,6 +365,8 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
         chain,
         lease,
         accountingKeyId,
+        comboLookup,
+        deferUnsupported,
       });
     }
     log.warn("CHAT", "Invalid model format", { model: modelStr });

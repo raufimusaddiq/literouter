@@ -5,8 +5,9 @@ import { encodeDataUri } from "../concerns/image.js";
 import { ROLE, OPENAI_BLOCK, CLAUDE_BLOCK } from "../schema/index.js";
 import { collapseTextParts, stripAnthropicBillingHeader } from "../concerns/message.js";
 import { toOpenAIStop } from "../concerns/requestParams.js";
+import { getCapabilitiesForModel } from "../../providers/capabilities.js";
 
-export function claudeToOpenAIRequest(model, body, stream) {
+export function claudeToOpenAIRequest(model, body, stream, credentials = null, provider = null) {
   const result = {
     model: model,
     messages: [],
@@ -14,7 +15,7 @@ export function claudeToOpenAIRequest(model, body, stream) {
   };
 
   if (body.max_tokens) {
-    result.max_tokens = adjustMaxTokens(body);
+    result.max_tokens = adjustMaxTokens(body, getCapabilitiesForModel(provider, model).maxOutput || undefined);
   }
 
   if (body.temperature !== undefined) {

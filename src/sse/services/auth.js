@@ -2,6 +2,7 @@ import { getProviderConnections, getProviderConnectionById, validateApiKey, muta
 import { resolveConnectionProxyConfig, pickProxyPoolId } from "@/lib/network/connectionProxy";
 import { formatRetryAfter, checkFallbackError, shouldRotateAccount, isModelLockActive, buildModelLockUpdate, getModelLockUntil } from "open-sse/services/accountFallback.js";
 import { MAX_RATE_LIMIT_COOLDOWN_MS } from "open-sse/config/errorConfig.js";
+import { AG_HELIUM_DEFAULT } from "open-sse/config/models.js";
 import { getAzureDeploymentPool } from "open-sse/providers/azureDeployment.js";
 import { resolveProviderId, FREE_PROVIDERS } from "@/shared/constants/providers.js";
 import { isPlanLimitError } from "open-sse/services/usage/chatgpt.js";
@@ -140,6 +141,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
     }
 
     const isAntigravity = providerId === "antigravity";
+    const quotaModel = model === "gemini-helium" ? AG_HELIUM_DEFAULT.id : model;
     const antigravityQuotaCache = isAntigravity && model ? getAntigravityQuotaCache() : null;
     const isAzureDeployment = providerId === "azure" && model;
     const azurePoolOwnsModel = isAzureDeployment && connections.some((conn) =>
@@ -165,7 +167,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
         if (data?.deploymentMode !== "pool" && azurePoolOwnsModel && data?.deployment !== model) return false;
       }
       if (isAntigravity && model && antigravityQuotaCache) {
-        const quota = antigravityQuotaCache.get(c.id)?.[model];
+        const quota = antigravityQuotaCache.get(c.id)?.[quotaModel];
         if (quota && quota.remainingPercentage <= 0 && quota.resetAt && new Date(quota.resetAt).getTime() > Date.now()) {
           const account = c.id?.slice(0, 8) || "unknown";
           log.info("AG_QUOTA", `${account} | CACHE_BLOCK ${model} — skip upstream until ${quota.resetAt}`);
@@ -190,7 +192,7 @@ async function selectProviderCredentials(provider, excludeConnectionIds = null, 
       const expiries = lockedConns.map(c => getModelLockUntil(c, model)).filter(Boolean);
       if (isAntigravity && model && antigravityQuotaCache) {
         connections.forEach((c) => {
-          const resetAt = antigravityQuotaCache.get(c.id)?.[model]?.resetAt;
+          const resetAt = antigravityQuotaCache.get(c.id)?.[quotaModel]?.resetAt;
           if (resetAt && new Date(resetAt).getTime() > Date.now()) expiries.push(resetAt);
         });
       }

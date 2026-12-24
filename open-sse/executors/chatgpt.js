@@ -51,6 +51,62 @@ export function parseChatgptCatalog(data) {
 }
 
 const SESSION_HEADERS = ["session-id", "thread-id", "x-client-request-id"];
+const HOSTED_TOOL_TYPES = new Set(["web_search", "web_search_preview"]);
+const CLIENT_TOOL_TYPES = new Set(["function", "custom"]);
+
+function isRecord(value) {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function toolName(value) {
+  if (!isRecord(value)) return null;
+  if (typeof value.name === "string") return value.name;
+  if (isRecord(value.function) && typeof value.function.name === "string") return value.function.name;
+  return null;
+}
+
+function invalidTools() {
+  return Object.assign(new Error("Invalid ChatGPT tools."), { code: "INVALID_TOOLS" });
+}
+
+function sanitizeTools(tools, depth = 0, state = null) {
+  if (!Array.isArray(tools) || depth > 5) throw invalidTools();
+  const result = [];
+  for (const item of tools) {
+    if (!isRecord(item)) throw invalidTools();
+    const type = String(item.type || "");
+    if (type === "namespace") {
+      if (state) {
+        state.any = true;
+        const name = toolName(item);
+        if (name) state.names.add(name);
+      }
+      result.push(...sanitizeTools(item.tools, depth + 1, state));
+      continue;
+    }
+    if (HOSTED_TOOL_TYPES.has(type) || CLIENT_TOOL_TYPES.has(type)) {
+      result.push(item);
+      continue;
+    }
+    if (state) {
+      state.any = true;
+      state.types.add(type);
+      const name = toolName(item);
+      if (name) state.names.add(name);
+    }
+  }
+  return result;
+}
+
+function choiceNamesRemovedTool(choice, names) {
+  if (!isRecord(choice)) return false;
+  const name = toolName(choice);
+  if (name && names.has(name)) return true;
+  return Array.isArray(choice.tools) && choice.tools.some((tool) => {
+    const inner = toolName(tool);
+    return inner && names.has(inner);
+  });
+}
 
 export function sessionAffinityValue(value) {
   if (typeof value !== "string") return null;
@@ -105,15 +161,28 @@ export class ChatgptExecutor extends BaseExecutor {
         next.input = [{ role: "developer", content: [{ type: "input_text", text: instructions }] }, ...rest];
       }
     }
-    if (Array.isArray(next.tools) && Array.isArray(next.input)) {
-      const local = next.tools.filter(tool => tool.type === "function" || tool.type === "custom");
-      if (local.length) {
-        next.tools = next.tools.filter(tool => tool.type !== "function" && tool.type !== "custom");
-        if (!next.tools.length) delete next.tools;
-        if (next.tool_choice === "required" || ["function", "custom", "allowed_tools"].includes(next.tool_choice?.type)) {
-          delete next.tool_choice;
-        }
+    next.input = Array.isArray(next.input)
+      ? next.input.map((item) => {
+          if (!isRecord(item) || item.type !== "additional_tools") return item;
+          return { ...item, tools: sanitizeTools(item.tools) };
+        })
+      : next.input;
+    if (next.tools !== undefined) {
+      const state = { any: false, names: new Set(), types: new Set() };
+      const supported = sanitizeTools(next.tools, 0, state);
+      const local = supported.filter((tool) => CLIENT_TOOL_TYPES.has(tool.type));
+      const moveLocal = Array.isArray(next.input) && local.length > 0;
+      next.tools = moveLocal ? supported.filter((tool) => !CLIENT_TOOL_TYPES.has(tool.type)) : supported;
+      if (!next.tools.length) delete next.tools;
+      if (moveLocal) {
         next.input = [{ type: "additional_tools", role: "developer", tools: local }, ...next.input];
+      }
+      const choice = next.tool_choice;
+      if (
+        (moveLocal && (choice === "required" || ["function", "custom", "allowed_tools"].includes(choice?.type))) ||
+        (state.any && (choiceNamesRemovedTool(choice, state.names) || state.types.has(choice?.type) || (choice === "required" && !next.tools)))
+      ) {
+        delete next.tool_choice;
       }
     }
     return next;

@@ -517,7 +517,10 @@ export async function buildModelsList(kindFilter, options = {}) {
             liveModelKindById = new Map(
               live.models
                 .filter((m) => m?.id)
-                .map((m) => [m.id, modelKind(m)])
+                .map((m) => {
+                  const staticKind = staticModelKindById.get(m.id);
+                  return [m.id, staticKind && staticKind !== LLM_KIND ? staticKind : modelKind(m)];
+                })
             );
             liveCapabilitiesById = new Map(
               live.models

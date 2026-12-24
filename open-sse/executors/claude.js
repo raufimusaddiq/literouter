@@ -58,6 +58,7 @@ class SignedThinkingCapture {
     this.decoder = new TextDecoder();
     this.pending = "";
     this.disabled = false;
+    this.complete = false;
     this.chars = 0;
     this.model = null;
     this.blocks = [];
@@ -82,6 +83,10 @@ class SignedThinkingCapture {
         if (this.pending) this.handleLine(this.pending);
         if (this.disabled) return;
         this.pending = "";
+        if (!this.complete) {
+          this.disable();
+          return;
+        }
         this.emit({ model: this.model, content: this.blocks.filter(Boolean) });
       } else {
         const text = this.pending + this.decoder.decode();
@@ -133,6 +138,14 @@ class SignedThinkingCapture {
   }
 
   handleEvent(event) {
+    if (event?.type === "error") {
+      this.disable();
+      return;
+    }
+    if (event?.type === "message_stop") {
+      this.complete = true;
+      return;
+    }
     if (event?.type === "message_start") {
       this.model = event.message?.model || null;
       return;

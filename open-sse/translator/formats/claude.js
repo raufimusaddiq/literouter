@@ -197,7 +197,7 @@ function hasForeignServerToolUseId(block) {
     && !CLAUDE_SERVER_TOOL_USE_ID.test(String(block.id ?? ""));
 }
 
-const MID_CONVERSATION_SYSTEM_MODEL = /^claude-(opus|fable|sonnet-5-5|haiku-5-5)/;
+const MID_CONVERSATION_SYSTEM_MODEL = /^claude-(opus|fable|sonnet-5-[56]|haiku-5-5)/;
 
 export function shouldUseMidConversationSystem(body, model = "") {
   const hasSystem = typeof body?.system === "string"
@@ -438,13 +438,13 @@ export function hoistToolResultImages(body) {
 }
 
 export function prepareClaudeRequest(body, provider = null, connectionId = null) {
-  const supportsM4Effort = (provider === "minimax" || provider === "minimax-cn") && body.model === "MiniMax-M4";
-  if (PROVIDERS[provider]?.quirks?.dropOutputConfig && !supportsM4Effort) {
+  const modelCaps = getCapabilitiesForModel(provider, body.model);
+  if (PROVIDERS[provider]?.quirks?.dropOutputConfig && !modelCaps.thinkingEffortSupported) {
     delete body.output_config;
   }
 
   if (body.max_tokens) {
-    const ceiling = getCapabilitiesForModel(provider, body.model).maxOutput || DEFAULT_MAX_TOKENS;
+    const ceiling = modelCaps.maxOutput || DEFAULT_MAX_TOKENS;
     if (body.max_tokens > ceiling) body.max_tokens = ceiling;
 
     if (body.thinking?.type === "enabled" && body.thinking.budget_tokens && body.thinking.budget_tokens >= body.max_tokens) {

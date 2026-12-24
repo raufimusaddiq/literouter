@@ -5,3 +5,4 @@
 - **grok-cli rotates its refresh token on every use**, so a stale snapshot revokes the whole token family; always refresh from the latest stored tokens and stop on reuse or invalid. Where: `open-sse/services/tokenRefresh.js`
 - **Native Responses compaction left with the `codex` provider**: ChatGPT Plan has no `/compact` upstream, so `/v1/responses/compact` is removed instead of staying as a route that rejects every request. Where: `src/server/routes.js`
 - **`retry-after` in the unavailable response is lower-case on purpose** (clients read it through the case-insensitive `Headers` API), so the key literal must stay lower-case. Where: `open-sse/utils/error.js`
+- **A nested combo that points back to an ancestor skips that member** and keeps its reachable siblings; the request fails with 400 only when none remain. Where: `src/sse/handlers/chat.js`
