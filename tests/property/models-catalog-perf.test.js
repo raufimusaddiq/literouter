@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { CATALOG_FILE, getCatalogPricing, invalidateCatalog } from "../../open-sse/providers/catalogOverride.js";
 import { PROVIDER_MODELS } from "../../src/shared/constants/models.js";
 import { buildModelsList } from "../../src/app/api/v1/models/route.js";
+import { resolveMiniMaxModels } from "../../open-sse/services/minimaxModels.js";
 import { createProviderConnection, deleteProviderConnection } from "../../src/lib/db/repos/connectionsRepo.js";
 
 describe("catalog stat throttle", () => {
@@ -39,19 +40,15 @@ describe("/v1/models static kind fallback", () => {
       apiKey: `key-${suffix}`,
       providerSpecificData: {},
     });
-    const originalFetch = global.fetch;
-    global.fetch = async (url) => {
-      const href = typeof url === "string" ? url : url?.url || "";
-      return Response.json({
-        data: href.includes("minimax") ? [{ id: systemId }, { id: chatId }] : [],
-      });
-    };
     try {
+      const live = await resolveMiniMaxModels(connection, {
+        fetchImpl: async () => Response.json({ data: [{ id: systemId }, { id: chatId }] }),
+      });
+      expect(live.models.map((model) => model.id), "live-listed").toContain(chatId);
       const ids = (await buildModelsList(["llm"])).map((model) => model.id);
       expect(ids.some((id) => id.endsWith(`/${systemId}`)), "non-llm-hidden").toBe(false);
       expect(ids.some((id) => id.endsWith(`/${chatId}`)), "llm-listed").toBe(true);
     } finally {
-      global.fetch = originalFetch;
       minimaxModels.pop();
       await deleteProviderConnection(connection.id);
     }

@@ -514,7 +514,6 @@ PROVIDER_CAPABILITIES["cloudflare-ai"] = {
 };
 
 PROVIDER_CAPABILITIES.openkodo = {
-  "deepseek-v4.1-flash-1214": { vision: true, reasoning: true, thinkingFormat: "deepseek", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 65536 },
   "deepseek-v4.1-flash-1017": { vision: true, reasoning: true, thinkingFormat: "deepseek", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 65536 },
   "deepseek-v4.1-flash-economy": { vision: true, reasoning: true, thinkingFormat: "deepseek", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 65536 },
   "deepseek-v4-pro-0813": { reasoning: true, thinkingFormat: "deepseek", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 65536 },

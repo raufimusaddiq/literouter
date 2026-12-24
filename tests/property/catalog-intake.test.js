@@ -210,7 +210,7 @@ describe("Gemini Helium, Claude 5.6 and DeepSeek aliases", () => {
 
   it("matches DeepSeek V4.1 vision alias patterns", () => {
     for (const model of [
-      "deepseek-v4-1-flash",
+      "deepseek-v4-1-flash-preview",
       "deepseek-v41-flash",
       "DeepSeek V4.1 Flash 1214 - fast reasoning & coding, 1M context",
       "DeepSeek_V4.1_Flash_1214",
@@ -378,15 +378,5 @@ describe("Muse Ember, sparse levels and CodeBuddy metadata", () => {
     expect(getThinkingLevels("cbai", "minimax-m2.7")).toEqual(["low", "medium", "high", "xhigh", "max"]);
     expect(getThinkingLevels("cbai", "hy3-preview")).toEqual(["low", "high"]);
     expect(getThinkingLevels("cbai", "kimi-k2.6")).toEqual(["low", "high", "max"]);
-  });
-
-  it("keeps openkodo deepseek-v4.1-flash-1214 output at 65536", () => {
-    expect(getCapabilitiesForModel("openkodo", "deepseek-v4.1-flash-1214")).toMatchObject({
-      vision: true,
-      reasoning: true,
-      thinkingFormat: "deepseek",
-      contextWindow: 1000000,
-      maxOutput: 65536,
-    });
   });
 });

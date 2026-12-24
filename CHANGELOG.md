@@ -1,5 +1,5 @@
 # Unreleased
-- **Models**: add Claude Opus 5.6 and Sonnet 5.6, Gemini Helium, Muse Ember 1.1 and current models across existing providers, each with a price. Models that support only some effort levels receive a supported one. OpenKodo `deepseek-v4.1-flash-1214` advertises its real 65,536-token output limit, and MiniMax CN M4 uses its regional price.
+- **Models**: add Claude Opus 5.6 and Sonnet 5.6, Gemini Helium, Muse Ember 1.1 and current models across existing providers, each with a price. Models that support only some effort levels receive a supported one. MiniMax CN M4 uses its regional price.
 - **Tools**: namespaced Responses tools keep their names through provider translation. OpenCode keeps tool names consistent across choices, history and replies. ChatGPT Plan drops unsupported tools instead of failing the request and answers 400 for malformed ones.
 - **Combos**: nested combos are ranked by what their members support before auto-switching. Trimming history for a smaller model keeps each tool call with its result.
 - **Sign-in**: Antigravity uses PKCE with single-use sign-ins and refuses to reconnect a different Google account. Google AI Ultra accepts a pasted callback URL or code and lets you retry.
