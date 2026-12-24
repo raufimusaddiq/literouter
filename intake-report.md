@@ -1,6 +1,6 @@
 # Upstream intake — 2026-12-25
 
-[PR #PRNUM](https://github.com/raufimusaddiq/literouter/pull/PRNUM)
+[PR #376](https://github.com/raufimusaddiq/literouter/pull/376)
 
 LiteRouter `b24023f9` · decolua/9router `44e0aa4f..e6214d74` · 33 reviewed, 19 ported in full or part, 14 omitted. All ports are manual adaptations. No Codex executor or identity changes.
 
