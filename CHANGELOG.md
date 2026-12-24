@@ -4,6 +4,7 @@
 - **Combos**: nested combos are ranked by what their members support before auto-switching. Trimming history for a smaller model keeps each tool call with its result.
 - **Sign-in**: Antigravity uses PKCE with single-use sign-ins and refuses to reconnect a different Google account. Google AI Ultra accepts a pasted callback URL or code and lets you retry.
 - **Dashboard**: OpenRouter shows credits, budget and free daily requests. Ready providers sort first in each section, and console logs are coloured by level.
+- **Relays**: newly deployed Netlify relays no longer pass the gateway’s address headers to providers. Redeploy existing relays to apply this.
 - **Diagnostics**: thinking signatures are redacted from request logs and details, and interrupted Claude streams no longer store thinking for replay.
 - **Combos**: the editor shows each nested combo’s advertised context and output limits and capability badges, even when its name matches a model family.
 - **Dashboard**: request preview recording has one switch. `ENABLE_REQUEST_LOGS`, when set, alone decides and the Observability toggle shows its value disabled; otherwise the dashboard setting applies. The unused `OBSERVABILITY_ENABLED` variable is removed.

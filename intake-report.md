@@ -2,7 +2,7 @@
 
 [PR #PRNUM](https://github.com/raufimusaddiq/literouter/pull/PRNUM)
 
-LiteRouter `b24023f9` · decolua/9router `44e0aa4f..e6214d74` · 33 reviewed, 18 ported in full or part, 15 omitted. All ports are manual adaptations. No Codex executor or identity changes.
+LiteRouter `b24023f9` · decolua/9router `44e0aa4f..e6214d74` · 33 reviewed, 19 ported in full or part, 14 omitted. All ports are manual adaptations. No Codex executor or identity changes.
 
 ### Operational impact and validation
 
@@ -10,6 +10,7 @@ LiteRouter `b24023f9` · decolua/9router `44e0aa4f..e6214d74` · 33 reviewed, 18
 - MiniMax CN M4 is priced at its own regional rate instead of the global one. New prices were compared with models.dev on 2026-12-25; BazaarLink, LLM7, DeepRelay and Featherless are not listed there and use upstream’s rates.
 - Muse Ember on OpenCode and OpenCode Go moves from Chat Completions to `/responses`, matching the endpoint models.dev lists.
 - Warnings, errors and debug lines go to their matching console methods, so errors now reach stderr.
+- Redeploy existing Netlify relays to stop them forwarding client-address headers.
 - No schema or dependency changes. Bun and Tear property tests cover the ported behaviour; validation runs in PR CI. No live provider requests, sign-ins or dashboard visual QA.
 
 ### Ported
@@ -21,6 +22,7 @@ LiteRouter `b24023f9` · decolua/9router `44e0aa4f..e6214d74` · 33 reviewed, 18
 | `a7b31e52` | DeepSeek V4.1 vision aliases; adapter history trimming keeps tool calls with their results. |
 | `a2d0ba6b` | Gemini display name. |
 | `131e4476` | Antigravity PKCE, single-use sign-ins, bounded Google calls, redacted errors and account check on reconnect. Skip the `aicode` scope and eligibility mode, unverified for this client; keep onboarding after a 403. |
+| `037ca8f9` | Strip forwarded, client-address and hop-by-hop headers in the Netlify relay; the Cloudflare worker was removed. |
 | `4f40dfc4` | Namespaced Responses tools survive translation in streaming and buffered replies. Also handles upstreams that repeat the tool name across chunks. |
 | `6845ed99` | Manual callback URL or code entry for Google AI Ultra in `OAuthModal`. The server flow already binds state and PKCE. |
 | `0f4689cd` | OpenRouter credits, budget and free-request quota with proxy and cancellation support. |
@@ -44,7 +46,6 @@ LiteRouter `b24023f9` · decolua/9router `44e0aa4f..e6214d74` · 33 reviewed, 18
 | `1424248d` | Codex effort mapping. |
 | `f19abe47` | Live stats already release listeners on disconnect. |
 | `98cf9df5` | Glass theme absent from the SPA. |
-| `037ca8f9` | Cloudflare relay worker deployment removed. |
 | `ea8c3e41` | Ignore-file change without runtime effect. |
 | `ba1e8cad` | Tier fallback feature absent. |
 | `5c916b69` | `/api/usage/keys` already reports per-key usage in a different shape; upstream adds no screen for the scoped statistics. |
