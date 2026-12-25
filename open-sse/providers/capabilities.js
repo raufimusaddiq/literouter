@@ -514,16 +514,17 @@ PROVIDER_CAPABILITIES["cloudflare-ai"] = {
 };
 
 PROVIDER_CAPABILITIES.openkodo = {
-  "deepseek-v4.1-flash-1017": { vision: true, reasoning: true, thinkingFormat: "deepseek", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 65536 },
-  "deepseek-v4.1-flash-economy": { vision: true, reasoning: true, thinkingFormat: "deepseek", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 65536 },
-  "deepseek-v4-pro-0813": { reasoning: true, thinkingFormat: "deepseek", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 65536 },
-  "glm-5.3": { reasoning: true, thinkingFormat: "zai", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 65536 },
-  "glm-5.3-flash": { reasoning: true, thinkingFormat: "zai", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 65536 },
+  "deepseek-v4.1-flash-1017": { vision: true, reasoning: true, thinkingFormat: "deepseek", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 393216 },
+  "deepseek-v4.1-flash-1214": { vision: true, reasoning: true, thinkingFormat: "deepseek", thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 393216 },
+  "deepseek-v4.1-flash-economy": { vision: true, reasoning: true, thinkingFormat: "deepseek", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 393216 },
+  "deepseek-v4-pro-0813": { reasoning: true, thinkingFormat: "deepseek", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 131072 },
+  "glm-5.3": { reasoning: true, thinkingFormat: "zai", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 131072 },
+  "glm-5.3-flash": { reasoning: true, thinkingFormat: "zai", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 131072 },
   "glm-5.3-flashx": { reasoning: true, thinkingFormat: "zai", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 131072, maxOutput: 65536 },
-  "MiniMax-M4": { vision: true, reasoning: true, thinkingFormat: "minimax", thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 65536 },
+  "MiniMax-M4": { vision: true, reasoning: true, thinkingFormat: "minimax", thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 131072 },
   "hy4": { reasoning: true, thinkingFormat: "hunyuan", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 65536 },
-  "hy4-flash": { reasoning: true, thinkingFormat: "hunyuan", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 65536 },
-  "claude-haiku-5-5": { vision: true, reasoning: true, thinkingFormat: "claude-adaptive", contextWindow: 1000000, maxOutput: 65536 },
+  "hy4-flash": { reasoning: true, thinkingFormat: "hunyuan", thinkingCanDisable: true, thinkingEffortSupported: true, contextWindow: 1000000, maxOutput: 131072 },
+  "claude-haiku-5-5": { vision: true, reasoning: true, thinkingFormat: "claude-adaptive", contextWindow: 1000000, maxOutput: 64000 },
 };
 
 export const PATTERN_CAPABILITIES = [
@@ -718,7 +719,7 @@ function getCatalogSource() {
 
 export function getProviderLiveData(providerInput, model) {
   const provider = registeredProviderId(providerInput) || providerInput;
-  if (provider !== "kenari" || !model) return null;
+  if (!provider || !model) return null;
   const source = getCatalogSource();
   if (typeof source?.getProviderLive !== "function") return null;
   try {

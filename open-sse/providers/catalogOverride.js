@@ -88,10 +88,10 @@ export function invalidateCatalog() {
 
 export async function installCatalogSource() {
   const { setCatalogSource } = await import("./capabilities.js");
-  const { getKenariProviderLive } = await import("./kenariCatalog.js");
+  const { getProviderLive } = await import("./liveCatalog.js");
   setCatalogSource({
     getModalities: getCatalogModalities,
     getLimits: getCatalogLimits,
-    getProviderLive: getKenariProviderLive,
+    getProviderLive,
   });
 }

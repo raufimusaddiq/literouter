@@ -21,7 +21,7 @@ import { resolveClineModels, resolveClinepassModels } from "open-sse/services/cl
 import { resolveCommandCodeModels } from "open-sse/services/commandcodeModels.js";
 import { resolveMiniMaxModels } from "open-sse/services/minimaxModels.js";
 import { noteUntrackedModel } from "open-sse/providers/trackingGaps.js";
-import { listKenariModels } from "open-sse/providers/kenariCatalog.js";
+import { listLiveCatalogModels } from "open-sse/providers/liveCatalog.js";
 import { getCapabilitiesForModel } from "open-sse/providers/capabilities.js";
 import { getThinkingLevels } from "open-sse/providers/thinkingLevels.js";
 
@@ -70,6 +70,27 @@ const getStaticProviderModels = (providerId) =>
     id: model.id,
     name: model.name || model.id,
   }));
+
+const resolveLiveCatalogModels = (provider) => {
+  const cached = listLiveCatalogModels(provider)?.filter((m) => !m.kind || m.kind === "llm");
+  if (!cached?.length) return { models: getStaticProviderModels(provider) };
+  return {
+    models: cached.map((m) => {
+      const model = { id: m.id, name: m.name || m.id };
+      const c = getCapabilitiesForModel(provider, m.id);
+      model.caps = {
+        vision: c.vision,
+        search: c.search,
+        reasoning: c.reasoning,
+        contextWindow: c.contextWindow,
+        maxOutput: c.maxOutput,
+      };
+      const levels = getThinkingLevels(provider, m.id);
+      if (levels) model.thinkingLevels = levels;
+      return model;
+    }),
+  };
+};
 
 const withMiniMaxLimits = (provider, models) => models.map((model) => {
   const caps = getCapabilitiesForModel(provider, model.id);
@@ -277,28 +298,8 @@ const PROVIDER_MODELS_CONFIG = {
       };
     },
   },
-  kenari: {
-    customResolver: async () => {
-      const cached = listKenariModels()?.filter((m) => !m.kind || m.kind === "llm");
-      if (!cached?.length) return { models: getStaticProviderModels("kenari") };
-      return {
-        models: cached.map((m) => {
-          const model = { id: m.id, name: m.name || m.id };
-          const c = getCapabilitiesForModel("kenari", m.id);
-          model.caps = {
-            vision: c.vision,
-            search: c.search,
-            reasoning: c.reasoning,
-            contextWindow: c.contextWindow,
-            maxOutput: c.maxOutput,
-          };
-          const levels = getThinkingLevels("kenari", m.id);
-          if (levels) model.thinkingLevels = levels;
-          return model;
-        }),
-      };
-    },
-  },
+  kenari: { customResolver: () => resolveLiveCatalogModels("kenari") },
+  openkodo: { customResolver: () => resolveLiveCatalogModels("openkodo") },
   minimax: {
     customResolver: resolveMiniMaxProviderModels,
   },

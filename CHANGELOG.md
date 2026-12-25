@@ -1,4 +1,5 @@
 # Unreleased
+- **OpenKodo**: context and output limits now come from OpenKodo's own model list, refreshed hourly, as Kenari's do. Built-in limits are corrected and used only when the list is unavailable. Set `OPENKODO_CATALOG_SYNC=off` to disable the refresh.
 - **Models**: add Claude Opus 5.6 and Sonnet 5.6, Gemini Helium, Muse Ember 1.1 and current models across existing providers, each with a price. Models that support only some effort levels receive a supported one. MiniMax CN M4 uses its regional price.
 - **Tools**: namespaced Responses tools keep their names through provider translation. OpenCode keeps tool names consistent across choices, history and replies. ChatGPT Plan drops unsupported tools instead of failing the request and answers 400 for malformed ones.
 - **Combos**: nested combos are ranked by what their members support before auto-switching. Trimming history for a smaller model keeps each tool call with its result.
