@@ -4,12 +4,10 @@ import { classifyClaudeError } from "../utils/claudeCloaking.js";
 import { parseModel } from "./model.js";
 import { unavailableResponse, errorResponse, buildErrorBody } from "../utils/error.js";
 import { abortableSleep, isAbortError } from "../utils/requestTimeouts.js";
-import { getCapabilitiesForModel } from "../providers/capabilities.js";
+import { CAPABILITY_TIER, createCapabilityRanker } from "./capacityAdapter.js";
 import { extractTextContent } from "../translator/formats/gemini.js";
 import { createTtlLruMap } from "../utils/ttlLruMap.js";
 import { reorderByUpstreamHealth, getUpstreamHealth } from "./upstreamHealth.js";
-
-const HARD_CAPS = new Set(["vision", "pdf", "audioInput", "videoInput"]);
 
 const TOOL_CALL_PREFIX = "[Called tools: ";
 const TOOL_RESULT_PREFIX = "[Tool result: ";
@@ -54,24 +52,35 @@ function flattenToolHistory(messages) {
     });
 }
 
-export function reorderByCapabilities(models, required) {
-  if (!required || required.size === 0 || !Array.isArray(models) || models.length <= 1) return models;
-  const hard = [...required].filter((c) => HARD_CAPS.has(c));
-  const soft = [...required].filter((c) => !HARD_CAPS.has(c));
+export function reorderByCapabilities(models, required, comboLookup = null, rank = null) {
+  if (!required?.size || !Array.isArray(models) || models.length <= 1) return models;
+  const tierOf = rank || createCapabilityRanker(required, comboLookup);
+  const reordered = models
+    .map((model) => ({ model, tier: tierOf(model) }))
+    .sort((a, b) => a.tier - b.tier)
+    .map(({ model }) => model);
+  return reordered.every((m, i) => m === models[i]) ? models : reordered;
+}
 
-  const tierOf = (m) => {
-    const slash = typeof m === "string" ? m.indexOf("/") : -1;
-    const provider = slash > 0 ? m.slice(0, slash) : "";
-    const model = slash > 0 ? m.slice(slash + 1) : m;
-    const caps = getCapabilitiesForModel(provider, model);
-    if (!hard.every((c) => caps[c] === true)) return 2;
-    return soft.every((c) => caps[c] === true) ? 0 : 1;
+function planComboAttempts(models, run, comboLookup, rank, deferUnsupported) {
+  const attempts = models.map((model) => ({ model, run }));
+  if (!rank || !comboLookup) return attempts;
+  const split = models.findIndex((model) => rank(model) === CAPABILITY_TIER.UNSUPPORTED);
+  const capable = split < 0 ? models.length : split;
+  if (!deferUnsupported && capable < 2) return attempts;
+
+  let insertAt = capable;
+  const defer = (later) => {
+    attempts.splice(insertAt, 0, ...later);
+    insertAt += later.length;
   };
-
-  return models
-    .map((m, i) => ({ m, i, t: tierOf(m) }))
-    .sort((a, b) => a.t - b.t || a.i - b.i)
-    .map((x) => x.m);
+  for (let i = 0; i < capable; i++) {
+    if (Object.hasOwn(comboLookup, models[i])) attempts[i].defer = defer;
+  }
+  if (deferUnsupported) {
+    for (let i = capable; i < attempts.length; i++) attempts[i].lastResort = true;
+  }
+  return attempts;
 }
 
 const comboRotationState = createTtlLruMap("combo:rotation", { maxSize: 1000, ttlMs: 0 });
@@ -208,7 +217,7 @@ export function resetComboRotation(comboName) {
 
 const COMBO_GENERIC_ERROR = "All combo models failed";
 
-export async function handleComboChat({ body, models, handleSingleModel, log, comboName, comboStrategy, comboStickyLimit = 1, autoSwitch = true, signal = null, preContentFailover = false }) {
+export async function handleComboChat({ body, models, handleSingleModel, log, comboName, comboStrategy, comboStickyLimit = 1, autoSwitch = true, signal = null, preContentFailover = false, comboLookup = null, capabilityRank = null, deferUnsupported = null }) {
   let rotatedModels = getRotatedModels(models, comboName, comboStrategy, comboStickyLimit);
 
   const healthOrdered = reorderByUpstreamHealth(rotatedModels);
@@ -218,10 +227,12 @@ export async function handleComboChat({ body, models, handleSingleModel, log, co
   }
   rotatedModels = healthOrdered;
 
+  let rank = null;
   if (autoSwitch) {
     const required = detectRequiredCapabilities(body);
     if (required.size > 0) {
-      const reordered = reorderByCapabilities(rotatedModels, required);
+      rank = capabilityRank || createCapabilityRanker(required, comboLookup);
+      const reordered = reorderByCapabilities(rotatedModels, required, comboLookup, rank);
       if (reordered[0] !== rotatedModels[0]) {
         log.info("COMBO", `auto-switch for [${[...required].join(",")}] → ${reordered[0]}`);
       }
@@ -235,15 +246,22 @@ export async function handleComboChat({ body, models, handleSingleModel, log, co
 
   const clientGone = () => errorResponse(499, "Request aborted");
 
-  for (let i = 0; i < rotatedModels.length; i++) {
+  const attempts = planComboAttempts(rotatedModels, handleSingleModel, comboLookup, rank, deferUnsupported);
+  for (let i = 0; i < attempts.length; i++) {
     if (signal?.aborted) return clientGone();
-    const modelStr = rotatedModels[i];
-    log.info("COMBO", `Trying model ${i + 1}/${rotatedModels.length}: ${modelStr}`);
+    const { model: modelStr, run, defer, lastResort } = attempts[i];
+    if (deferUnsupported && lastResort) {
+      deferUnsupported(attempts.slice(i));
+      break;
+    }
+    log.info("COMBO", `Trying model ${i + 1}/${attempts.length}: ${modelStr}`);
 
     try {
+      const meta = preContentFailover ? { hasFallback: i < attempts.length - 1 } : null;
+      if (meta && defer) meta.defer = defer;
       const result = preContentFailover
-        ? await handleSingleModel(body, modelStr, { hasFallback: i < rotatedModels.length - 1 })
-        : await handleSingleModel(body, modelStr);
+        ? await run(body, modelStr, meta)
+        : defer ? await run(body, modelStr, defer) : await run(body, modelStr);
 
       if (result.status === 499 || result.status === 504 || signal?.aborted) return result;
 

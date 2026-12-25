@@ -7,6 +7,7 @@ import { getCodeBuddyCnUsage, getCodeBuddyIntlUsage } from "./usage/codebuddy-cn
 import { getGrokCliUsage } from "./usage/grok-cli.js";
 import { getKimiUsage } from "./usage/kimi.js";
 import { getDeepseekUsage } from "./usage/deepseek.js";
+import { getOpenRouterUsage } from "./usage/openrouter.js";
 import { getOpenCodeGoUsage } from "./usage/opencode-go.js";
 import { getGroqUsage } from "./usage/groq.js";
 import { getZedUsage } from "./usage/zed.js";
@@ -64,6 +65,7 @@ const USAGE_HANDLERS = {
   "opencode-go": (c) => getOpenCodeGoUsage(resolveOpenCodeGoCredential(c), c.proxyOptions, c.signal),
   deepseek: (c) => getDeepseekUsage(c.apiKey, c.proxyOptions, c.signal),
   groq: (c) => getGroqUsage(c.apiKey, c.proxyOptions, c.signal),
+  openrouter: (c) => getOpenRouterUsage(c.apiKey || c.accessToken, c.proxyOptions, c.signal),
   zed: (c) => getZedUsage(c.accessToken, c.providerSpecificData, c.proxyOptions, c.signal),
   chatgpt: (c) => getChatgptUsage(c),
   "xiaomi-mimo": (c) => getXiaomiMimoUsage(c.accessToken, c.providerSpecificData, c.proxyOptions, c.signal),

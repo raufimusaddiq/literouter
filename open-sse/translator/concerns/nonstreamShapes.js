@@ -1,17 +1,9 @@
 import { FORMATS } from "../formats.js";
 import { GEMINI_ROLE, ROLE, RESPONSES_ITEM, OPENAI_FINISH } from "../schema/index.js";
 import { fromOpenAIFinish } from "./finishReason.js";
+import { responsesToolCalls } from "../index.js";
 
-function extractCustomToolInput(argumentsValue) {
-  const argumentsText = typeof argumentsValue === "string" ? argumentsValue : JSON.stringify(argumentsValue || {});
-  try {
-    const parsed = JSON.parse(argumentsText);
-    if (parsed && typeof parsed === "object" && typeof parsed.input === "string") return parsed.input;
-  } catch {}
-  return argumentsText;
-}
-
-export function chatCompletionToResponses(responseBody, customToolNames = null) {
+export function chatCompletionToResponses(responseBody, customToolNames = null, toolNameMap = null) {
   const choice = responseBody?.choices?.[0];
   if (!choice) return responseBody;
 
@@ -35,19 +27,7 @@ export function chatCompletionToResponses(responseBody, customToolNames = null) 
     });
   }
 
-  for (const tc of message.tool_calls || []) {
-    const fn = tc.function || {};
-    const custom = customToolNames?.has(fn.name);
-    output.push({
-      type: custom ? RESPONSES_ITEM.CUSTOM_TOOL_CALL : RESPONSES_ITEM.FUNCTION_CALL,
-      id: `${custom ? "ctc" : "fc"}_${tc.id || ""}`,
-      call_id: tc.id || "",
-      name: fn.name || "",
-      ...(custom
-        ? { input: extractCustomToolInput(fn.arguments) }
-        : { arguments: typeof fn.arguments === "string" ? fn.arguments : JSON.stringify(fn.arguments || {}) }),
-    });
-  }
+  output.push(...responsesToolCalls(message.tool_calls, customToolNames, toolNameMap));
 
   const usage = responseBody.usage || {};
   const finishReason = String(choice.finish_reason || "").toLowerCase();

@@ -257,7 +257,19 @@ function stripAll(body) {
 function applyFormat(fmt, body, cfg, caps, supportedLevels, display, responsesMinimalClamp, budgetPassthrough = false) {
   const none = cfg.mode === "none";
   const canDisable = caps.thinkingCanDisable !== false;
-  const eff = none && !canDisable ? { mode: "level", level: "minimal" } : cfg;
+  let eff = none && !canDisable ? { mode: "level", level: "minimal" } : cfg;
+
+  if (caps.thinkingLevels && supportedLevels?.length && eff.mode !== "none" && eff.mode !== "auto") {
+    const level = toLevel(eff);
+    if (!supportedLevels.includes(level)) {
+      let fallback = supportedLevels.includes("high")
+        ? "high"
+        : supportedLevels.find((l) => l !== "none") || supportedLevels.at(-1);
+      if (level === "minimal" && supportedLevels.includes("low")) fallback = "low";
+      if (level === "xhigh" || level === "max" || level === "ultra") fallback = supportedLevels.at(-1);
+      eff = { mode: "level", level: fallback };
+    }
+  }
 
   switch (fmt) {
     case "openai": {

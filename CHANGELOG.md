@@ -1,4 +1,11 @@
 # Unreleased
+- **Models**: add Claude Opus 5.6 and Sonnet 5.6, Gemini Helium, Muse Ember 1.1 and current models across existing providers, each with a price. Models that support only some effort levels receive a supported one. MiniMax CN M4 uses its regional price.
+- **Tools**: namespaced Responses tools keep their names through provider translation. OpenCode keeps tool names consistent across choices, history and replies. ChatGPT Plan drops unsupported tools instead of failing the request and answers 400 for malformed ones.
+- **Combos**: nested combos are ranked by what their members support before auto-switching. Trimming history for a smaller model keeps each tool call with its result.
+- **Sign-in**: Antigravity uses PKCE with single-use sign-ins and refuses to reconnect a different Google account. Google AI Ultra accepts a pasted callback URL or code and lets you retry.
+- **Dashboard**: OpenRouter shows credits, budget and free daily requests. Ready providers sort first in each section, and console logs are coloured by level.
+- **Relays**: newly deployed Netlify relays no longer pass the gateway’s address headers to providers. Redeploy existing relays to apply this.
+- **Diagnostics**: thinking signatures are redacted from request logs and details, and interrupted Claude streams no longer store thinking for replay.
 - **Combos**: the editor shows each nested combo’s advertised context and output limits and capability badges, even when its name matches a model family.
 - **Dashboard**: request preview recording has one switch. `ENABLE_REQUEST_LOGS`, when set, alone decides and the Observability toggle shows its value disabled; otherwise the dashboard setting applies. The unused `OBSERVABILITY_ENABLED` variable is removed.
 - **Usage**: calls may carry an optional `x-tenant` label (lowercase letters, digits, `_` and `-`, up to 64 chars), stored on each usage row and stripped from upstream requests. `GET /v1/usage?since=...` lets an active API key read its own per-tenant, per-day usage totals and costs (local days, or UTC with `dayBoundary=utc`); invalid labels are ignored and invalid query values return 400.

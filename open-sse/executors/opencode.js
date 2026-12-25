@@ -6,7 +6,7 @@ import { getThinkingLevels } from "../providers/thinkingLevels.js";
 import { injectReasoningContent } from "../utils/reasoningContentInjector.js";
 import { resolveSessionId } from "../utils/sessionManager.js";
 import { createTtlLruMap } from "../utils/ttlLruMap.js";
-import { isMuseSparkModel } from "../providers/models/helpers.js";
+import { isMuseSparkModel, isMuseEmberModel } from "../providers/models/helpers.js";
 import { applyFingerprintTools } from "../utils/opencodeFingerprint.js";
 import { ANTHROPIC_API_VERSION } from "../providers/shared.js";
 import {
@@ -280,7 +280,7 @@ function baseModelId(model) {
 
 function isResponsesModel(model) {
   const base = baseModelId(model);
-  return RESPONSES_MODELS.has(base) || isMuseSparkModel(base);
+  return RESPONSES_MODELS.has(base) || isMuseSparkModel(base) || isMuseEmberModel(base);
 }
 
 function isMessagesModel(model) {

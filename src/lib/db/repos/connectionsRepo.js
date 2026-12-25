@@ -79,6 +79,19 @@ function pruneClearedLocks(conn, now = Date.now()) {
 }
 
 function resetHealthStateOnActivation(existing, patch) {
+  if (existing?.provider === "antigravity" && patch?.authType === "oauth") {
+    const existingEmail = typeof existing.email === "string" ? existing.email.trim().toLowerCase() : "";
+    const incomingEmail = typeof patch.email === "string" ? patch.email.trim().toLowerCase() : "";
+    if (existingEmail && existingEmail !== incomingEmail) {
+      throw new Error("Sign in with the original Google account or add a separate Antigravity connection.");
+    }
+    if (patch.providerSpecificData && typeof patch.providerSpecificData === "object") {
+      patch = {
+        ...patch,
+        providerSpecificData: { ...(existing.providerSpecificData || {}), ...patch.providerSpecificData },
+      };
+    }
+  }
   if (patch?.testStatus !== "active") return patch;
 
   const normalized = {

@@ -11,7 +11,7 @@ import { refreshSignal } from "../utils/requestTimeouts.js";
 import { injectReasoningContent } from "../utils/reasoningContentInjector.js";
 import { stripUnsupportedParams } from "../translator/concerns/paramSupport.js";
 import { finalizeClaudeRequest, applyClaudeRequestHeaders, isOfficialAnthropicBase } from "../utils/claudeCloaking.js";
-import { wantsGeminiLongDecode, withGeminiLongDecode } from "../utils/geminiLongDecode.js";
+import { getGeminiLongDecodeHops, withGeminiLongDecode } from "../utils/geminiLongDecode.js";
 
 const BEARER = { combined: true, header: "Authorization", scheme: "bearer" };
 const XAPIKEY = { combined: true, header: "x-api-key", scheme: "raw" };
@@ -98,9 +98,10 @@ export class DefaultExecutor extends BaseExecutor {
   async execute(args) {
     const result = await super.execute(args);
     if (this.config.format !== "gemini" || !result?.response?.ok) return result;
-    if (!wantsGeminiLongDecode(this.provider, args.model, result.transformedBody?.generationConfig)) return result;
+    const maxHops = getGeminiLongDecodeHops(this.provider, args.model, result.transformedBody?.generationConfig, args.stream);
+    if (!maxHops) return result;
     const nextHop = (continuationToken) => super.execute({ ...args, body: { ...args.body, continuationToken } });
-    return withGeminiLongDecode(result, { stream: args.stream, nextHop, signal: args.signal, log: args.log });
+    return withGeminiLongDecode(result, { stream: args.stream, nextHop, signal: args.signal, log: args.log, maxHops });
   }
 
   transformRequest(model, body, stream, credentials) {
@@ -117,8 +118,21 @@ export class DefaultExecutor extends BaseExecutor {
     }
 
     if (transformed && typeof transformed === "object") {
-      if (this.config.quirks?.dropClientMetadata) {
+      const quirks = this.config?.quirks;
+      if (quirks?.dropClientMetadata && transformed.client_metadata !== undefined) {
+        if (transformed === body) transformed = { ...transformed };
         delete transformed.client_metadata;
+      }
+      const forceNonEmptyModels = quirks?.forceNonEmptyContentModels;
+      const targetModel = transformed.model || model;
+      if (Array.isArray(forceNonEmptyModels) && forceNonEmptyModels.includes(targetModel)) {
+        if (transformed === body) transformed = { ...transformed };
+        const existing = transformed.chat_template_kwargs;
+        const kwargs = existing && typeof existing === "object" && !Array.isArray(existing) ? existing : {};
+        transformed.chat_template_kwargs = {
+          ...kwargs,
+          force_nonempty_content: true,
+        };
       }
       stripUnsupportedParams(this.provider, model, transformed);
     }

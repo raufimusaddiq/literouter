@@ -34,7 +34,7 @@ export function line(tag, symbol, message) {
 }
 
 export function errorLine(tag, symbol, message) {
-  console.log(`[${formatTime()}] ${tag} ${symbol} ${message}`);
+  console.error(`[${formatTime()}] ${tag} ${symbol} ${message}`);
 }
 
 export function fmtThink(intent) {
@@ -62,7 +62,7 @@ function formatData(data) {
 export function debug(tag, message, data) {
   if (LEVEL <= LOG_LEVELS.DEBUG) {
     const dataStr = data ? ` ${formatData(data)}` : "";
-    console.log(`[${formatTime()}] 🔍 [${tag}] ${message}${dataStr}`);
+    console.debug(`[${formatTime()}] 🔍 [${tag}] ${message}${dataStr}`);
   }
 }
 
@@ -73,23 +73,27 @@ export function info(tag, message, data) {
   }
 }
 
+function paint(code, stream, text) {
+  return !process.env.NO_COLOR && stream?.isTTY ? `\x1b[${code}m${text}\x1b[0m` : text;
+}
+
 export function warn(tag, message, data) {
   if (LEVEL <= LOG_LEVELS.WARN) {
     const dataStr = data ? ` ${formatData(data)}` : "";
-    console.warn(`[${formatTime()}] ⚠️  [${tag}] ${message}${dataStr}`);
+    console.warn(paint("33", process.stderr, `[${formatTime()}] ⚠️  [${tag}] ${message}${dataStr}`));
   }
 }
 
 export function error(tag, message, data) {
   if (LEVEL <= LOG_LEVELS.ERROR) {
     const dataStr = data ? ` ${formatData(data)}` : "";
-    console.log(`[${formatTime()}] ❌ [${tag}] ${message}${dataStr}`);
+    console.error(paint("31", process.stderr, `[${formatTime()}] ❌ [${tag}] ${message}${dataStr}`));
   }
 }
 
 export function request(method, path, extra) {
   const dataStr = extra ? ` ${formatData(extra)}` : "";
-  console.log(`\x1b[36m[${formatTime()}] 📥 ${method} ${path}${dataStr}\x1b[0m`);
+  console.log(paint("36", process.stdout, `[${formatTime()}] 📥 ${method} ${path}${dataStr}`));
 }
 
 export function response(status, duration, extra) {

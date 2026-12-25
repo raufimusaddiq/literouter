@@ -358,12 +358,10 @@ export async function handleForcedSSEToJson({ providerResponse, sourceFormat, ta
     }
 
     const finalBody = sourceFormat === FORMATS.OPENAI_RESPONSES
-      ? rewriteResponsesCustomToolOutput(chatCompletionToResponses(parsed, customToolNames), customToolNames)
-      : sourceFormat === FORMATS.CLAUDE
-        ? openAICompletionToClaudeMessage(parsed)
-        : parsed;
+      ? rewriteResponsesCustomToolOutput(chatCompletionToResponses(parsed, customToolNames, toolNameMap), customToolNames)
+      : restoreToolNames(sourceFormat === FORMATS.CLAUDE ? openAICompletionToClaudeMessage(parsed) : parsed, toolNameMap);
 
-    return { success: true, response: new Response(JSON.stringify(restoreToolNames(finalBody, toolNameMap)), { headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" } }) };
+    return { success: true, response: new Response(JSON.stringify(finalBody), { headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" } }) };
   } catch (err) {
     if (isAbortError(err) || isGatewayTimeout(err)) throw err;
     console.error("[ChatCore] Chat Completions SSE→JSON failed:", err);

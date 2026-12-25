@@ -8,8 +8,10 @@ export const CATALOG_FILE = path.join(DATA_DIR, "model-catalog.json");
 export const CATALOG_VERSION = 3;
 
 const EMPTY = { models: {}, providers: {}, prices: {} };
+const STAT_TTL_MS = 5000;
 let cache = EMPTY;
 let cachedMtime = -1;
+let lastCheckedAt = 0;
 
 function baseId(model) {
   if (!model) return "";
@@ -18,6 +20,9 @@ function baseId(model) {
 }
 
 function load() {
+  const now = Date.now();
+  if (lastCheckedAt > 0 && now - lastCheckedAt < STAT_TTL_MS) return cache;
+  lastCheckedAt = now;
   let mtime;
   try {
     mtime = fs.statSync(CATALOG_FILE).mtimeMs;
@@ -78,6 +83,7 @@ export function getCatalogPricing(provider, model) {
 
 export function invalidateCatalog() {
   cachedMtime = -1;
+  lastCheckedAt = 0;
 }
 
 export async function installCatalogSource() {

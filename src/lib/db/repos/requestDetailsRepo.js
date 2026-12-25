@@ -1,5 +1,6 @@
 import { getAdapter, getAdapterSync } from "../driver.js";
 import { parseJson, stringifyJson } from "../helpers/jsonCol.js";
+import { isReasoningField, redactReasoningText } from "../../../../open-sse/utils/requestLogger.js";
 
 const DEFAULT_MAX_RECORDS = 15000;
 const MAX_RECORDS_CEILING = 100000;
@@ -100,8 +101,12 @@ function imageMarker(str) {
 
 function estimateSize(value, limit, depth = 0, key) {
   if (value === null || value === undefined) return 4;
+  if (isReasoningField(key)) return 13;
   const t = typeof value;
-  if (t === "string") return isBulkBase64(value, key) ? imageMarker(value).length + 2 : value.length + 2;
+  if (t === "string") {
+    const safe = redactReasoningText(value);
+    return isBulkBase64(safe, key) ? imageMarker(safe).length + 2 : safe.length + 2;
+  }
   if (t === "number" || t === "boolean") return 8;
   if (t !== "object" || depth > MAX_WALK_DEPTH) return 8;
   let size = 2;
@@ -120,7 +125,11 @@ function estimateSize(value, limit, depth = 0, key) {
 }
 
 function copyWithoutImages(value, depth = 0, key) {
-  if (typeof value === "string") return isBulkBase64(value, key) ? imageMarker(value) : value;
+  if (isReasoningField(key) && value !== undefined) return "[redacted]";
+  if (typeof value === "string") {
+    const safe = redactReasoningText(value);
+    return isBulkBase64(safe, key) ? imageMarker(safe) : safe;
+  }
   if (value === null || typeof value !== "object" || depth > MAX_WALK_DEPTH) return value;
   if (Array.isArray(value)) return value.map((v) => copyWithoutImages(v, depth + 1));
   const out = {};
@@ -129,7 +138,11 @@ function copyWithoutImages(value, depth = 0, key) {
 }
 
 function skeleton(value, depth = 0, key) {
-  if (typeof value === "string") return isBulkBase64(value, key) ? imageMarker(value) : value.slice(0, 80);
+  if (isReasoningField(key) && value !== undefined) return "[redacted]";
+  if (typeof value === "string") {
+    const safe = redactReasoningText(value);
+    return isBulkBase64(safe, key) ? imageMarker(safe) : safe.slice(0, 80);
+  }
   if (value === null || typeof value !== "object" || depth > 4) return value;
   if (Array.isArray(value)) return value.slice(0, 3).map((v) => skeleton(v, depth + 1));
   const out = {};
@@ -140,9 +153,10 @@ function skeleton(value, depth = 0, key) {
 export function boundField(obj, maxSize) {
   if (obj === null || obj === undefined) return {};
   if (typeof obj === "string") {
-    if (isBulkBase64(obj)) return imageMarker(obj);
-    if (obj.length <= maxSize) return obj;
-    return { _truncated: true, _originalSize: obj.length, _preview: obj.substring(0, PREVIEW_CHARS) };
+    const safe = redactReasoningText(obj);
+    if (isBulkBase64(safe)) return imageMarker(safe);
+    if (safe.length <= maxSize) return safe;
+    return { _truncated: true, _originalSize: safe.length, _preview: safe.substring(0, PREVIEW_CHARS) };
   }
   if (typeof obj !== "object") return obj;
   const size = estimateSize(obj, maxSize);

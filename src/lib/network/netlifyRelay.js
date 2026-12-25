@@ -5,7 +5,14 @@ export const NETLIFY_API = "https://api.netlify.com/api/v1";
 export const NETLIFY_FUNCTION_NAME = "relay";
 export const NETLIFY_FUNCTION_PATH = "/.netlify/functions/relay";
 
-export const NETLIFY_RELAY_FUNCTION_CODE = `exports.handler = async (event) => {
+export const NETLIFY_RELAY_FUNCTION_CODE = `const DROP_HEADERS = new Set([
+  "host", "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection",
+  "te", "trailer", "transfer-encoding", "upgrade", "content-length", "accept-encoding",
+  "x-relay-target", "x-relay-path", "x-real-ip", "forwarded", "via", "client-ip",
+]);
+const DROP_PREFIXES = ["x-forwarded-", "x-nf-", "cf-"];
+
+exports.handler = async (event) => {
   const headers = {};
   for (const [k, v] of Object.entries(event.headers || {})) {
     headers[k.toLowerCase()] = v;
@@ -26,12 +33,7 @@ export const NETLIFY_RELAY_FUNCTION_CODE = `exports.handler = async (event) => {
   const forwardHeaders = { ...event.headers };
   for (const k of Object.keys(forwardHeaders)) {
     const lower = k.toLowerCase();
-    if (
-      lower === "x-relay-target" ||
-      lower === "x-relay-path" ||
-      lower === "host" ||
-      lower === "accept-encoding"
-    ) {
+    if (DROP_HEADERS.has(lower) || DROP_PREFIXES.some((prefix) => lower.startsWith(prefix))) {
       delete forwardHeaders[k];
     }
   }

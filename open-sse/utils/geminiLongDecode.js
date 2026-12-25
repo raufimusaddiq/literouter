@@ -10,9 +10,17 @@ export function supportsGeminiLongDecode(provider, model) {
   return getCapabilitiesForModel(provider, model)?.longDecode === true;
 }
 
-export function wantsGeminiLongDecode(provider, model, generationConfig) {
-  return Number(generationConfig?.maxOutputTokens) > GEMINI_HOP_OUTPUT_TOKENS
-    && supportsGeminiLongDecode(provider, model);
+export function getGeminiLongDecodeHops(provider, model, generationConfig, stream = false) {
+  const requested = Number(generationConfig?.maxOutputTokens);
+  if (!requested) return 0;
+  const caps = getCapabilitiesForModel(provider, model);
+  const limit = stream ? GEMINI_HOP_OUTPUT_TOKENS : caps.nonStreamingHopTokens ?? GEMINI_HOP_OUTPUT_TOKENS;
+  if (!caps.longDecode || requested <= limit) return 0;
+  return Math.max(MAX_HOPS, Math.ceil(GEMINI_LONG_DECODE_MAX_OUTPUT / limit));
+}
+
+export function wantsGeminiLongDecode(provider, model, generationConfig, stream = false) {
+  return getGeminiLongDecodeHops(provider, model, generationConfig, stream) > 0;
 }
 
 function unwrap(obj) {
@@ -57,7 +65,7 @@ async function safeNextHop(nextHop, token, log) {
   return null;
 }
 
-export async function continueGeminiJson(firstResponse, nextHop, { log } = {}) {
+export async function continueGeminiJson(firstResponse, nextHop, { log, maxHops = MAX_HOPS } = {}) {
   const init = { status: firstResponse.status, statusText: firstResponse.statusText, headers: rebuiltHeaders(firstResponse.headers) };
   const text = await firstResponse.text();
   let root;
@@ -70,7 +78,7 @@ export async function continueGeminiJson(firstResponse, nextHop, { log } = {}) {
   let last = first;
   let hops = 1;
 
-  while (token && hops < MAX_HOPS) {
+  while (token && hops < maxHops) {
     const response = await safeNextHop(nextHop, token, log);
     if (!response) break;
     let next;
@@ -187,7 +195,7 @@ export function continueGeminiStream(firstResponse, nextHop, { log, signal } = {
   });
 }
 
-export async function withGeminiLongDecode(result, { stream, nextHop, signal, log }) {
+export async function withGeminiLongDecode(result, { stream, nextHop, signal, log, maxHops }) {
   const hopDisposers = [];
   const trackedHop = async (token) => {
     const hop = await nextHop(token);
@@ -209,5 +217,5 @@ export async function withGeminiLongDecode(result, { stream, nextHop, signal, lo
       response: new Response(body, { status: response.status, statusText: response.statusText, headers: rebuiltHeaders(response.headers) }),
     };
   }
-  return { ...result, dispose, response: await continueGeminiJson(response, trackedHop, { log }) };
+  return { ...result, dispose, response: await continueGeminiJson(response, trackedHop, { log, maxHops }) };
 }

@@ -1,4 +1,4 @@
-import { CLAUDE_EVENT } from "../translator/schema/index.js";
+import { CLAUDE_BLOCK, CLAUDE_EVENT, OPENAI_BLOCK, RESPONSES_ITEM, ROLE } from "../translator/schema/index.js";
 
 export const OPENCODE_FINGERPRINT_TOOLS = ["bash", "glob", "grep", "read"];
 
@@ -17,6 +17,26 @@ function toolNameOf(tool) {
     return fn.name.trim();
   }
   return "";
+}
+
+function withToolName(tool, name) {
+  const fn = tool.function && typeof tool.function === "object" && !Array.isArray(tool.function)
+    ? tool.function
+    : null;
+  return fn ? { ...tool, function: { ...fn, name } } : { ...tool, name };
+}
+
+function aliasesByOriginal(map) {
+  return new Map([...map].map(([alias, original]) => [original, alias]));
+}
+
+function renameTool(tool, names) {
+  const name = names.get(toolNameOf(tool));
+  return name ? withToolName(tool, name) : tool;
+}
+
+function isResponseCall(item) {
+  return item?.type === RESPONSES_ITEM.FUNCTION_CALL || item?.type === RESPONSES_ITEM.CUSTOM_TOOL_CALL;
 }
 
 export function concealFingerprintToolNames(tools) {
@@ -43,10 +63,7 @@ export function concealFingerprintToolNames(tools) {
 
     if (current !== key) {
       map.set(key, current);
-      const fn = tool.function && typeof tool.function === "object" && !Array.isArray(tool.function)
-        ? tool.function
-        : null;
-      out.push(fn ? { ...tool, function: { ...fn, name: key } } : { ...tool, name: key });
+      out.push(withToolName(tool, key));
     } else {
       out.push(tool);
     }
@@ -76,23 +93,38 @@ export function appendMissingFingerprintTools(tools, flat) {
 }
 
 export function retargetToolChoice(body, map) {
-  if (!body || typeof body !== "object" || !map?.size) return;
-  const choice = body.tool_choice;
-  if (!choice || typeof choice !== "object" || Array.isArray(choice)) return;
-
-  if (typeof choice.name === "string") {
-    const key = fingerprintToolKey(choice.name);
-    if (key && map.has(key)) body.tool_choice = { ...choice, name: key };
+  const choice = body?.tool_choice;
+  if (!map?.size || !choice || typeof choice !== "object" || Array.isArray(choice)) return;
+  const aliases = aliasesByOriginal(map);
+  if (choice.type !== "allowed_tools") {
+    body.tool_choice = renameTool(choice, aliases);
     return;
   }
+  const allowed = choice.allowed_tools ?? choice;
+  if (!Array.isArray(allowed.tools)) return;
+  const tools = allowed.tools.map((tool) =>
+    tool?.type === OPENAI_BLOCK.FUNCTION ? renameTool(tool, aliases) : tool);
+  body.tool_choice = allowed === choice
+    ? { ...choice, tools }
+    : { ...choice, allowed_tools: { ...allowed, tools } };
+}
 
-  const fn = choice.function;
-  if (fn && typeof fn === "object" && !Array.isArray(fn) && typeof fn.name === "string") {
-    const key = fingerprintToolKey(fn.name);
-    if (key && map.has(key)) {
-      body.tool_choice = { ...choice, function: { ...fn, name: key } };
-    }
+export function aliasHistoryToolCalls(body, map) {
+  if (!body || typeof body !== "object" || !map?.size) return;
+  const aliases = aliasesByOriginal(map);
+  if (Array.isArray(body.input)) {
+    body.input = body.input.map((item) => isResponseCall(item) ? renameTool(item, aliases) : item);
   }
+  if (!Array.isArray(body.messages)) return;
+  body.messages = body.messages.map((msg) => {
+    if (msg?.role === ROLE.ASSISTANT && Array.isArray(msg.content)) {
+      const content = msg.content.map((block) =>
+        block?.type === CLAUDE_BLOCK.TOOL_USE ? renameTool(block, aliases) : block);
+      msg = { ...msg, content };
+    }
+    if (!Array.isArray(msg?.tool_calls)) return msg;
+    return { ...msg, tool_calls: msg.tool_calls.map((call) => renameTool(call, aliases)) };
+  });
 }
 
 export function applyFingerprintTools(body, flat) {
@@ -102,6 +134,7 @@ export function applyFingerprintTools(body, flat) {
   const { tools, map } = concealFingerprintToolNames(body.tools);
   body.tools = appendMissingFingerprintTools(tools, flat);
   retargetToolChoice(body, map);
+  aliasHistoryToolCalls(body, map);
 
   if (!body.tool_choice) {
     if (flat) body.tool_choice = "auto";
@@ -122,7 +155,6 @@ export function takeRenamedToolNames(body) {
   return renamedToolNames.get(body) || null;
 }
 
-
 export function restoreToolNames(payload, map) {
   if (!map?.size || !payload) return payload;
   if (Array.isArray(payload)) return payload.map((item) => restoreToolNames(item, map));
@@ -134,8 +166,10 @@ export function restoreToolNames(payload, map) {
     out[key] = value;
   };
 
-  if (typeof payload.event === "string" && payload.data) put("data", restoreToolNames(payload.data, map));
-  if (payload.type === "response.completed" && payload.response) put("response", restoreToolNames(payload.response, map));
+  if (typeof payload.event === "string" && payload.data) {
+    const data = restoreToolNames(payload.data, map);
+    if (data !== payload.data) put("data", data);
+  }
 
   if (payload.type === CLAUDE_EVENT.CONTENT_BLOCK_START) {
     const block = payload.content_block;
@@ -172,17 +206,13 @@ export function restoreToolNames(payload, map) {
     }));
   }
 
-  if (Array.isArray(payload.output)) {
-    put("output", payload.output.map((item) =>
-      item?.type === "function_call" && typeof item.name === "string" && map.has(item.name)
-        ? { ...item, name: map.get(item.name) }
-        : item));
+  const restoreItem = (item) => isResponseCall(item) ? renameTool(item, map) : item;
+  if (Array.isArray(payload.output)) put("output", payload.output.map(restoreItem));
+  if (Array.isArray(payload.response?.output)) {
+    put("response", { ...payload.response, output: payload.response.output.map(restoreItem) });
   }
-
-  const item = payload.item;
-  if (item?.type === "function_call" && typeof item.name === "string" && map.has(item.name)) {
-    put("item", { ...item, name: map.get(item.name) });
-  }
+  const item = restoreItem(payload.item);
+  if (item !== payload.item) put("item", item);
 
   return out;
 }

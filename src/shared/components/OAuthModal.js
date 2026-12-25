@@ -10,6 +10,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
   const [step, setStep] = useState("waiting");
   const [authData, setAuthData] = useState(null);
   const [callbackUrl, setCallbackUrl] = useState("");
+  const [manualSubmitting, setManualSubmitting] = useState(false);
   const [error, setError] = useState(null);
   const [isDeviceCode, setIsDeviceCode] = useState(false);
   const [deviceData, setDeviceData] = useState(null);
@@ -267,6 +268,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
       setError(null);
       setAuthData(null);
       setCallbackUrl("");
+      setManualSubmitting(false);
       setPolling(false);
       callbackProcessedRef.current = false;
 
@@ -604,6 +606,45 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
 
       const input = callbackUrl.trim();
 
+      if (provider === "google-ai-plan") {
+        if (!authData?.state || !input || manualSubmitting || callbackProcessedRef.current) return;
+        let code = input;
+        if (input.includes("://")) {
+          const callback = new URL(input);
+          if (!matchesOAuthState(authData.state, callback.searchParams.get("state"))) {
+            throw new Error("This callback does not match the current sign-in attempt.");
+          }
+          const callbackError = callback.searchParams.get("error");
+          if (callbackError) throw new Error(callback.searchParams.get("error_description") || callbackError);
+          code = callback.searchParams.get("code");
+          if (!code) throw new Error("No authorization code found in URL");
+        }
+        setManualSubmitting(true);
+        try {
+          const meta = { ...(oauthMeta || {}) };
+          const res = await fetch("/api/oauth/google-ai-plan/exchange", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              code,
+              state: authData.state,
+              redirectUri: authData.redirectUri,
+              codeVerifier: authData.codeVerifier,
+              ...(Object.keys(meta).length ? { meta } : {}),
+              ...(reconnectConnectionId ? { reconnectConnectionId } : {}),
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error);
+          callbackProcessedRef.current = true;
+          setStep("success");
+          onSuccessRef.current?.();
+        } finally {
+          setManualSubmitting(false);
+        }
+        return;
+      }
+
       if (provider === "zed" && input) {
         const res = await fetch(`/api/oauth/${provider}/exchange`, {
           method: "POST",
@@ -668,6 +709,10 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
 
       await exchangeTokens(token || code, state, provider === "chatgpt" ? { chatgptClientId: issuedClientId } : undefined);
     } catch (err) {
+      if (provider === "google-ai-plan") {
+        setError(err.message);
+        return;
+      }
       setError(err.message);
       setStep("error");
     }
@@ -684,6 +729,7 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
   if (!provider || !providerInfo) return null;
   const isXaiProvider = provider === "xai";
   const isKimchiProvider = provider === "kimchi";
+  const isGoogleAiPlan = provider === "google-ai-plan";
   const deviceLoginUrl = deviceData?.verification_uri_complete || deviceData?.verification_uri || "";
   const modalTitle = reconnectConnectionId
     ? `Reconnect ${providerInfo.name}`
@@ -692,7 +738,9 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
     ? "http://127.0.0.1:56121/callback?code=... or copied code"
     : isKimchiProvider
       ? `${placeholderUrl.replace("code=...", "token=...")} or copied token`
-      : authData?.redirectUri ? `${authData.redirectUri}?code=...` : placeholderUrl;
+      : isGoogleAiPlan
+        ? `${authData?.redirectUri ? `${authData.redirectUri}?code=...` : placeholderUrl} or copied code`
+        : authData?.redirectUri ? `${authData.redirectUri}?code=...` : placeholderUrl;
 
   return (
     <Modal isOpen={isOpen} title={modalTitle} onClose={handleClose} size="lg">
@@ -757,14 +805,16 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
 
               <div>
                 <p className="mb-1 text-sm font-medium text-ink">
-                  Step 2: Paste the {provider === "xai" ? "callback URL or copied code" : isKimchiProvider ? "callback URL or copied token" : "callback URL"} here
+                  Step 2: Paste the {provider === "xai" ? "callback URL or copied code" : isKimchiProvider ? "callback URL or copied token" : isGoogleAiPlan ? "callback URL or authorization code" : "callback URL"} here
                 </p>
                 <p className="mb-2 text-xs text-muted">
                   {provider === "xai"
                     ? "If xAI shows a code instead of redirecting, paste that code here."
                     : isKimchiProvider
                       ? "After authorization, copy the full callback URL or token from your browser."
-                    : "After authorization, copy the full URL from your browser."}
+                      : isGoogleAiPlan
+                        ? "After authorization, copy the full callback URL or authorization code from your browser."
+                        : "After authorization, copy the full URL from your browser."}
                 </p>
                 <Input
                   value={callbackUrl}
@@ -772,12 +822,13 @@ export default function OAuthModal({ isOpen, provider, providerInfo, onSuccess, 
                   placeholder={manualPlaceholder}
                   inputClassName="font-mono text-xs"
                 />
+                {error && <p role="alert" className="mt-2 text-sm text-danger">{error}</p>}
               </div>
             </div>
 
             <div className="flex gap-2">
-              <Button onClick={handleManualSubmit} fullWidth disabled={!callbackUrl}>
-                Connect
+              <Button onClick={handleManualSubmit} fullWidth disabled={!callbackUrl || (isGoogleAiPlan && manualSubmitting)}>
+                {isGoogleAiPlan && manualSubmitting ? "Connecting..." : "Connect"}
               </Button>
               <Button onClick={handleClose} variant="ghost" fullWidth>
                 Cancel
