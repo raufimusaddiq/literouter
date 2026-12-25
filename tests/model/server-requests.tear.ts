@@ -6,6 +6,7 @@ import { assert, choice, host, test } from "@anomaly/tear/mbt";
 const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "lr-tear-server-"));
 process.env.DATA_DIR = DATA_DIR;
 process.env.KENARI_CATALOG_SYNC = "off";
+process.env.OPENKODO_CATALOG_SYNC = "off";
 process.env.NODE_ENV = "test";
 process.env.NINEROUTER_PROXY_CLIENT_MAX_BODY_SIZE = "2kb";
 

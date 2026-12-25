@@ -26,8 +26,8 @@ it("shows the advertised limits of nested combos even for model-like names", asy
     const { combos } = await response.json();
     const caps = new Map(combos.map(c => [c.name, c.caps]));
     expect(caps.get("qwen4")).toMatchObject({ contextWindow: 1048576, maxOutput: 131072, vision: true, reasoning: true });
-    for (const name of ["deepseek-v4.1-flash", "server-watcher"]) {
-      expect(caps.get(name)).toMatchObject({ contextWindow: 1000000, maxOutput: 128000 });
+    for (const [name, maxOutput] of [["deepseek-v4.1-flash", 384000], ["server-watcher", 131072]]) {
+      expect(caps.get(name)).toMatchObject({ contextWindow: 1000000, maxOutput });
     }
     const plain = await (await GET(new Request("http://localhost/api/combos"))).json();
     expect(plain.combos.find(c => c.name === "qwen4")).not.toHaveProperty("caps");

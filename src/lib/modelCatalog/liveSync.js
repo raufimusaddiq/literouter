@@ -1,13 +1,8 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import {
-  KENARI_CATALOG_FILE,
-  KENARI_CATALOG_VERSION,
-  invalidateKenariCatalog,
-} from "open-sse/providers/kenariCatalog.js";
+import { LIVE_CATALOG_VERSION, invalidateLiveCatalog, liveCatalogFile } from "open-sse/providers/liveCatalog.js";
 
-const KENARI_MODELS_URL = "https://kenari.id/v1/models";
 const FETCH_TIMEOUT_MS = 30000;
 const SYNC_INTERVAL_MS = 60 * 60 * 1000;
 const STARTUP_DELAY_MS = 60 * 1000;
@@ -62,53 +57,89 @@ export function normalizeKenariModels(body) {
   return Object.fromEntries(pairs);
 }
 
+export function normalizeOpenKodoModels(body) {
+  const list = Array.isArray(body) ? body : body?.data;
+  if (!Array.isArray(list)) return {};
+  const pairs = [];
+  for (const m of list) {
+    if (!m || typeof m.id !== "string" || !m.id) continue;
+    const maxOutput = positive(m.max_output_tokens) ?? positive(m.max_completion_tokens);
+    if (!maxOutput) continue;
+    const entry = { kind: "llm", maxOutput };
+    if (typeof m.name === "string" && m.name) entry.name = m.name;
+    const contextWindow = positive(m.context_length);
+    if (contextWindow) entry.contextWindow = contextWindow;
+    const input = Array.isArray(m.architecture?.input_modalities) ? m.architecture.input_modalities : [];
+    if (input.includes("image")) entry.vision = true;
+    pairs.push([m.id, entry]);
+  }
+  return Object.fromEntries(pairs);
+}
+
 function writeAtomic(file, contents) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(`${file}.tmp`, contents, "utf8");
   fs.renameSync(`${file}.tmp`, file);
 }
 
-let running = false;
-let timer = null;
+const SOURCES = {
+  kenari: {
+    url: "https://kenari.id/v1/models",
+    normalize: normalizeKenariModels,
+    disabled: () => isOff(process.env.KENARI_CATALOG_SYNC),
+  },
+  openkodo: {
+    url: "https://api.openkodo.dev/v1/models",
+    normalize: normalizeOpenKodoModels,
+    disabled: () => isOff(process.env.OPENKODO_CATALOG_SYNC),
+  },
+};
 
-export async function syncKenariCatalog() {
-  if (running) return null;
-  running = true;
+const isOff = (value) => String(value || "").toLowerCase() === "off";
+
+const running = new Set();
+const timers = new Map();
+
+export async function syncLiveCatalog(provider) {
+  if (running.has(provider)) return null;
+  running.add(provider);
   try {
-    const response = await fetch(KENARI_MODELS_URL, {
+    const { url, normalize } = SOURCES[provider];
+    const response = await fetch(url, {
       headers: { accept: "application/json" },
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const models = normalizeKenariModels(await response.json());
+    const models = normalize(await response.json());
     const count = Object.keys(models).length;
     if (!count) throw new Error("no models in response");
 
-    const serialized = JSON.stringify({ v: KENARI_CATALOG_VERSION, syncedAt: Date.now(), models });
-    writeAtomic(KENARI_CATALOG_FILE, serialized);
-    invalidateKenariCatalog();
+    const serialized = JSON.stringify({ v: LIVE_CATALOG_VERSION, syncedAt: Date.now(), models });
+    writeAtomic(liveCatalogFile(provider), serialized);
+    invalidateLiveCatalog(provider);
 
     const result = { status: "updated", models: count, bytes: Buffer.byteLength(serialized) };
-    console.log(`[kenariCatalog] ${count} models, ${(result.bytes / 1024).toFixed(1)}KB`);
+    console.log(`[${provider}Catalog] ${count} models, ${(result.bytes / 1024).toFixed(1)}KB`);
     return result;
   } catch (error) {
-    console.log(`[kenariCatalog] sync failed: ${error?.message || error}`);
+    console.log(`[${provider}Catalog] sync failed: ${error?.message || error}`);
     return null;
   } finally {
-    running = false;
+    running.delete(provider);
   }
 }
 
-export function startKenariCatalogSync() {
-  if (timer) return;
-  if (String(process.env.KENARI_CATALOG_SYNC || "").toLowerCase() === "off") return;
-
-  const schedule = (delay) => {
-    timer = setTimeout(async () => {
-      const result = await syncKenariCatalog();
-      schedule(result ? SYNC_INTERVAL_MS : RETRY_DELAY_MS);
-    }, delay);
-    timer.unref?.();
-  };
-  schedule(STARTUP_DELAY_MS);
+export function startLiveCatalogSync() {
+  for (const [provider, source] of Object.entries(SOURCES)) {
+    if (timers.has(provider) || source.disabled()) continue;
+    const schedule = (delay) => {
+      const timer = setTimeout(async () => {
+        const result = await syncLiveCatalog(provider);
+        schedule(result ? SYNC_INTERVAL_MS : RETRY_DELAY_MS);
+      }, delay);
+      timer.unref?.();
+      timers.set(provider, timer);
+    };
+    schedule(STARTUP_DELAY_MS);
+  }
 }
