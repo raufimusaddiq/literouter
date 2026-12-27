@@ -1,4 +1,4 @@
-import { getSettings, getProviderNodeById, getProviderNodes } from "@/lib/db/index.js";
+import { getSettings, getProviderNodeById, getProviderNodes, getCustomModels } from "@/lib/db/index.js";
 import { SSE_NO_COMPRESS_HEADERS } from "open-sse/utils/sseConstants.js";
 import {
   getProviderCredentials,
@@ -76,6 +76,18 @@ function queryModelFrom(source) {
   return "";
 }
 
+export function isSystemOneModelAllowed(provider, model, { entry = null, customModels = [], isCustomNode = false } = {}) {
+  if (isCustomNode) return true;
+  const isCustom = customModels.some((m) => m?.id === model
+    && (m.providerAlias === provider || resolveProviderId(m.providerAlias) === provider)
+    && (m.kind || m.type) === "systemone");
+  if (isCustom) return true;
+  const entryKind = entry?.kind || entry?.type || null;
+  if (entryKind) return entryKind === "systemone";
+  return ((provider === "typesafe" || provider === "opencode" || provider === "opencode-go") && /^jev-/.test(model))
+    || (provider === "subq" && /^subq-snap-/.test(model));
+}
+
 export async function normalizeSystemOneRequest(body, querySource = null) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return { error: "Request body must be a JSON object" };
@@ -107,12 +119,8 @@ export async function normalizeSystemOneRequest(body, querySource = null) {
   }
   const models = isCustomNode ? [] : getModelsByProviderId(provider);
   const entry = isCustomNode ? null : models.find((candidate) => candidate.id === model);
-  const entryKind = entry?.kind || entry?.type || null;
-  const modelAllowed = isCustomNode
-    || entryKind === "systemone"
-    || ((provider === "typesafe" || provider === "opencode" || provider === "opencode-go") && /^jev-/.test(model))
-    || (provider === "subq" && /^subq-snap-/.test(model));
-  if (!modelAllowed) {
+  const customModels = isCustomNode || entry ? [] : await getCustomModels();
+  if (!isSystemOneModelAllowed(provider, model, { entry, customModels, isCustomNode })) {
     return { error: `Unsupported model for ${provider}: ${model}` };
   }
   if (!Object.prototype.hasOwnProperty.call(body, "state")) {

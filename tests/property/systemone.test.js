@@ -11,7 +11,7 @@ import {
   pickForwardedHeaders,
   unwrapSystemOneEnvelope,
 } from "../../src/sse/handlers/systemOne.js";
-import { createApiKey, deleteApiKey } from "../../src/lib/db/index.js";
+import { addCustomModel, createApiKey, deleteApiKey, deleteCustomModel } from "../../src/lib/db/index.js";
 import { createProviderConnection, deleteProviderConnection } from "../../src/lib/db/repos/connectionsRepo.js";
 import { getPricingForModel as getRepoPricing } from "../../src/lib/db/repos/pricingRepo.js";
 
@@ -401,7 +401,7 @@ describe("handleSystemOne validation", () => {
 });
 
 describe("chat guard for System One models", () => {
-  for (const model of ["typesafe/jev-latest", "cloudflare-ai/@cf/cloudflare/clef"]) {
+  for (const model of ["typesafe/jev-latest", "cloudflare-ai/@cf/cloudflare/clef", "opencode-go/jev-9.9.9"]) {
     it(`rejects ${model} with a pointer to /v1/systemone`, async () => {
       await withSystemOneEnv(async (key) => {
         const res = await chatPOST(new Request("http://localhost/v1/chat/completions", {
@@ -438,5 +438,29 @@ describe("chat guard for System One models", () => {
         expect(await errorMessage(res), model).not.toContain("System One");
       }
     });
+  });
+
+  it("blocks custom systemone models and accepts them on /v1/systemone", async () => {
+    const id = `custom-snap-${crypto.randomUUID()}`;
+    await addCustomModel({ providerAlias: "cloudflare-ai", id, type: "systemone" });
+    try {
+      const normalized = await normalizeSystemOneRequest(baseBody({ model: `cloudflare-ai/${id}` }));
+      expect(normalized.error).toBeUndefined();
+      expect(normalized.provider).toBe("cloudflare-ai");
+      await withSystemOneEnv(async (key) => {
+        const res = await chatPOST(new Request("http://localhost/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${key.key}`,
+          },
+          body: JSON.stringify({ model: `cloudflare-ai/${id}`, messages: [{ role: "user", content: "hi" }] }),
+        }));
+        expect(res.status).toBe(400);
+        expect(await errorMessage(res)).toContain("use POST /v1/systemone");
+      });
+    } finally {
+      await deleteCustomModel({ providerAlias: "cloudflare-ai", id, type: "systemone" });
+    }
   });
 });

@@ -8,7 +8,7 @@ import {
   extractApiKey,
 } from "../services/auth.js";
 import { handleAntigravityQuotaError, clearAntigravityStrikes } from "../services/antigravityQuota.js";
-import { getSettings, getCombos } from "@/lib/db/index.js";
+import { getSettings, getCombos, getCustomModels } from "@/lib/db/index.js";
 import { getApiKeyByKey } from "@/lib/db/repos/apiKeysRepo.js";
 import { getModelInfo, getComboModels } from "../services/model.js";
 import { handleChatCore } from "open-sse/handlers/chatCore.js";
@@ -36,6 +36,7 @@ import { acquireChatAdmission, createAccountingAttempt, wrapAdmittedResponse } f
 import { PROVIDERS } from "open-sse/config/providers.js";
 import REGISTRY from "open-sse/providers/registry/index.js";
 import { getModelsByProviderId } from "open-sse/config/providerModels.js";
+import { isSystemOneModelAllowed } from "./systemOne.js";
 import { isAbortError } from "open-sse/utils/requestTimeouts.js";
 import { parseTenantLabel, tenantFromHeaders, withoutTenantHeader } from "@/shared/utils/tenant.js";
 
@@ -386,8 +387,16 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     || (Array.isArray(serviceKinds) && serviceKinds.length > 0 && serviceKinds.every((kind) => kind === "systemone"))
     || ((providerConfig?.systemOneTransport || providerConfig?.systemoneConfig) && llmModelCount === 0);
   const staticModel = providerModels.find((m) => m.id === model);
-  const staticModelKind = staticModel?.kind || staticModel?.type || null;
-  if (systemOneOnlyProvider || staticModelKind === "systemone") {
+  const systemOneCapable = providerConfig?.systemOneTransport
+    || providerConfig?.format === "systemone"
+    || providerConfig?.systemoneConfig
+    || provider.startsWith("systemone-");
+  const customModels = systemOneCapable && !systemOneOnlyProvider ? await getCustomModels() : [];
+  if (systemOneOnlyProvider || (systemOneCapable && isSystemOneModelAllowed(provider, model, {
+    entry: staticModel,
+    customModels,
+    isCustomNode: provider.startsWith("systemone-"),
+  }))) {
     const message = systemOneOnlyProvider
       ? `${provider} only supports System One; use POST /v1/systemone`
       : `${provider}/${model} uses System One; use POST /v1/systemone`;
