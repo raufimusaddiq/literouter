@@ -284,6 +284,7 @@ describe("System One pricing", () => {
     expect(getPricingForModel("typesafe", "jev-1.14.0")).toEqual({ input: 0.042, output: 0 });
     expect(getPricingForModel("typesafe", "jev-1.13.0")).toEqual({ input: 0.042, output: 0 });
     expect(getPricingForModel("typesafe", "jev-1.16.0")).toEqual({ input: expected, output: 0 });
+    expect(getPricingForModel("typesafe", "jev-9.9.9")).toEqual({ input: 0.042, output: 0 });
   });
 
   it("prices opencode-go jev models", () => {

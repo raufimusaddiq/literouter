@@ -25,7 +25,6 @@ for (const entry of REGISTRY) {
     if (entry.transports) PROVIDERS[entry.id].transports = entry.transports;
     if (entry.systemOneTransport) PROVIDERS[entry.id].systemOneTransport = entry.systemOneTransport;
     if (entry.systemoneConfig) PROVIDERS[entry.id].systemoneConfig = entry.systemoneConfig;
-    if (entry.passthroughModels) PROVIDERS[entry.id].passthroughModels = true;
   }
   if (entry.models !== undefined) PROVIDER_MODELS[entry.alias || entry.id] = entry.models.map(normalizeModel);
   if (entry.oauth) PROVIDER_OAUTH[entry.id] = entry.oauth;
