@@ -198,6 +198,10 @@ describe("normalizeSystemOneRequest", () => {
     expect(result.provider).toBe("cloudflare-ai");
     expect(result.model).toBe("@cf/cloudflare/clef-2");
     expect(result.body.model).toBe("clef-2");
+    const suffixed = await normalizeSystemOneRequest(baseBody({ model: "cloudflare-ai/@cf/cloudflare/clef-2(high)" }));
+    expect(suffixed.error).toBeUndefined();
+    expect(suffixed.model).toBe("@cf/cloudflare/clef-2");
+    expect(suffixed.body.model).toBe("clef-2");
   });
 });
 
@@ -401,7 +405,7 @@ describe("handleSystemOne validation", () => {
 });
 
 describe("chat guard for System One models", () => {
-  for (const model of ["typesafe/jev-latest", "cloudflare-ai/@cf/cloudflare/clef", "opencode-go/jev-9.9.9"]) {
+  for (const model of ["typesafe/jev-latest", "cloudflare-ai/@cf/cloudflare/clef", "cloudflare-ai/@cf/cloudflare/clef(high)", "opencode-go/jev-9.9.9"]) {
     it(`rejects ${model} with a pointer to /v1/systemone`, async () => {
       await withSystemOneEnv(async (key) => {
         const res = await chatPOST(new Request("http://localhost/v1/chat/completions", {
@@ -448,16 +452,18 @@ describe("chat guard for System One models", () => {
       expect(normalized.error).toBeUndefined();
       expect(normalized.provider).toBe("cloudflare-ai");
       await withSystemOneEnv(async (key) => {
-        const res = await chatPOST(new Request("http://localhost/v1/chat/completions", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${key.key}`,
-          },
-          body: JSON.stringify({ model: `cloudflare-ai/${id}`, messages: [{ role: "user", content: "hi" }] }),
-        }));
-        expect(res.status).toBe(400);
-        expect(await errorMessage(res)).toContain("use POST /v1/systemone");
+        for (const requestModel of [`cloudflare-ai/${id}`, `cloudflare-ai/${id}(high)`]) {
+          const res = await chatPOST(new Request("http://localhost/v1/chat/completions", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${key.key}`,
+            },
+            body: JSON.stringify({ model: requestModel, messages: [{ role: "user", content: "hi" }] }),
+          }));
+          expect(res.status).toBe(400);
+          expect(await errorMessage(res)).toContain("use POST /v1/systemone");
+        }
       });
     } finally {
       await deleteCustomModel({ providerAlias: "cloudflare-ai", id, type: "systemone" });

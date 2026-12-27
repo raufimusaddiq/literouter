@@ -31,6 +31,7 @@ import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { getProjectIdForConnection } from "open-sse/services/projectId.js";
 import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
+import { stripReasoningSuffix } from "open-sse/providers/modelCatalogKeys.js";
 import { getKeyAccessContext, getVerifiedApiKeyRecord, enforceKeyAccess, enforceKeyBudget, filterAdapterModels } from "../services/keyAccess.js";
 import { acquireChatAdmission, createAccountingAttempt, wrapAdmittedResponse } from "../services/chatAdmission.js";
 import { PROVIDERS } from "open-sse/config/providers.js";
@@ -386,13 +387,14 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
     || providerConfig?.format === "systemone"
     || (Array.isArray(serviceKinds) && serviceKinds.length > 0 && serviceKinds.every((kind) => kind === "systemone"))
     || ((providerConfig?.systemOneTransport || providerConfig?.systemoneConfig) && llmModelCount === 0);
-  const staticModel = providerModels.find((m) => m.id === model);
+  const baseModel = stripReasoningSuffix(model);
+  const staticModel = providerModels.find((m) => m.id === baseModel);
   const systemOneCapable = providerConfig?.systemOneTransport
     || providerConfig?.format === "systemone"
     || providerConfig?.systemoneConfig
     || provider.startsWith("systemone-");
   const customModels = systemOneCapable && !systemOneOnlyProvider ? await getCustomModels() : [];
-  if (systemOneOnlyProvider || (systemOneCapable && isSystemOneModelAllowed(provider, model, {
+  if (systemOneOnlyProvider || (systemOneCapable && isSystemOneModelAllowed(provider, baseModel, {
     entry: staticModel,
     customModels,
     isCustomNode: provider.startsWith("systemone-"),

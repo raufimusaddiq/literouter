@@ -14,6 +14,7 @@ import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
 import { extractUsageFromResponse, saveUsageStats } from "open-sse/handlers/chatCore/requestDetail.js";
 import { trackPendingRequest } from "@/lib/usageDb.js";
 import { parseTenantLabel } from "@/shared/utils/tenant.js";
+import { stripReasoningSuffix } from "open-sse/providers/modelCatalogKeys.js";
 
 const FALLBACK_STATUSES = new Set([401, 403, 408, 429, 500, 502, 503, 504, 529]);
 
@@ -78,14 +79,15 @@ function queryModelFrom(source) {
 
 export function isSystemOneModelAllowed(provider, model, { entry = null, customModels = [], isCustomNode = false } = {}) {
   if (isCustomNode) return true;
-  const isCustom = customModels.some((m) => m?.id === model
+  const modelId = stripReasoningSuffix(model);
+  const isCustom = customModels.some((m) => m?.id === modelId
     && (m.providerAlias === provider || resolveProviderId(m.providerAlias) === provider)
     && (m.kind || m.type) === "systemone");
   if (isCustom) return true;
   const entryKind = entry?.kind || entry?.type || null;
   if (entryKind) return entryKind === "systemone";
-  return ((provider === "typesafe" || provider === "opencode" || provider === "opencode-go") && /^jev-/.test(model))
-    || (provider === "subq" && /^subq-snap-/.test(model));
+  return ((provider === "typesafe" || provider === "opencode" || provider === "opencode-go") && /^jev-/.test(modelId))
+    || (provider === "subq" && /^subq-snap-/.test(modelId));
 }
 
 export async function normalizeSystemOneRequest(body, querySource = null) {
@@ -117,10 +119,11 @@ export async function normalizeSystemOneRequest(body, querySource = null) {
   if (!model || (!config?.systemOneTransport && config?.format !== "systemone" && !config?.systemoneConfig && !isCustomNode)) {
     return { error: `Unsupported System One provider or model: ${rawModel}` };
   }
+  const modelId = stripReasoningSuffix(model);
   const models = isCustomNode ? [] : getModelsByProviderId(provider);
-  const entry = isCustomNode ? null : models.find((candidate) => candidate.id === model);
+  const entry = isCustomNode ? null : models.find((candidate) => candidate.id === modelId);
   const customModels = isCustomNode || entry ? [] : await getCustomModels();
-  if (!isSystemOneModelAllowed(provider, model, { entry, customModels, isCustomNode })) {
+  if (!isSystemOneModelAllowed(provider, modelId, { entry, customModels, isCustomNode })) {
     return { error: `Unsupported model for ${provider}: ${model}` };
   }
   if (!Object.prototype.hasOwnProperty.call(body, "state")) {
@@ -133,8 +136,8 @@ export async function normalizeSystemOneRequest(body, querySource = null) {
     return { error: "questions or fields must be a non-empty object" };
   }
 
-  const upstreamModel = (config?.systemOneTransport || config?.systemoneConfig) && entry?.upstreamModelId ? entry.upstreamModelId : model;
-  return { provider, model, body: { ...body, model: upstreamModel } };
+  const upstreamModel = (config?.systemOneTransport || config?.systemoneConfig) && entry?.upstreamModelId ? entry.upstreamModelId : modelId;
+  return { provider, model: modelId, body: { ...body, model: upstreamModel } };
 }
 
 function isNonEmptyMap(value) {
