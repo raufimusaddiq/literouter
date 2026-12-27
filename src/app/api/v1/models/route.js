@@ -607,10 +607,11 @@ export async function buildModelsList(kindFilter, options = {}) {
           object: "model",
           owned_by: outputAlias,
         };
+        const exposesLimits = kind === LLM_KIND || kind === "systemone";
         const caps = liveCapabilitiesById.get(modelId)
-          || (kind === LLM_KIND ? getCapabilitiesForModel(providerId, modelId, catalogProvider) : null);
+          || (exposesLimits ? getCapabilitiesForModel(providerId, modelId, catalogProvider) : null);
         if (caps) model.capabilities = caps;
-        if (kind === LLM_KIND) {
+        if (exposesLimits) {
           let contextWindow = liveContextById.get(modelId) ?? caps?.contextWindow;
           let maxOutput = caps?.maxOutput;
           if (!Number.isFinite(contextWindow) || !Number.isFinite(maxOutput)) {

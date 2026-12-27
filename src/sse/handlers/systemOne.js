@@ -81,6 +81,9 @@ export async function normalizeSystemOneRequest(body, querySource = null) {
     return { error: "Request body must be a JSON object" };
   }
 
+  if (Object.prototype.hasOwnProperty.call(body, "model") && typeof body.model !== "string") {
+    return { error: "Invalid model" };
+  }
   const bodyModel = typeof body.model === "string" ? body.model.trim() : "";
   const queryModel = queryModelFrom(querySource);
   if (bodyModel && queryModel && bodyModel !== queryModel) {

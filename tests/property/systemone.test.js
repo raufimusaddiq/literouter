@@ -78,6 +78,13 @@ describe("normalizeSystemOneRequest", () => {
     expect(viaParams.model).toBe("jev-1.16");
   });
 
+  it("rejects a non-string model", async () => {
+    for (const model of [123, ["jev-latest"], { id: "jev-latest" }]) {
+      const result = await normalizeSystemOneRequest(baseBody({ model }));
+      expect(result.error).toBe("Invalid model");
+    }
+  });
+
   it("rejects mismatched body and query models", async () => {
     const result = await normalizeSystemOneRequest(baseBody({ model: "typesafe/jev-latest" }), "?model=typesafe/jev-preview");
     expect(result.error).toBe("Model in body and query must match");
@@ -307,6 +314,11 @@ describe("buildModelsList System One filtering", () => {
     expect(ids).toContain("cloudflare-ai/@cf/cloudflare/clef-2");
     expect(ids).toContain("subq/subq-snap-1.3");
     expect(ids).not.toContain("openai/gpt-6.3-astra");
+    const models = await buildModelsList(["systemone"]);
+    const jev = models.find((model) => model.id === "typesafe/jev-latest");
+    expect(jev.context_length).toBe(64000);
+    expect(jev.max_completion_tokens).toBe(32000);
+    expect(jev.limit.output).toBe(32000);
   });
 
   it("hides systemone models from the default llm list", async () => {
