@@ -86,6 +86,13 @@ describe("normalizeSystemOneRequest", () => {
     }
   });
 
+  it("rejects an explicit empty model", async () => {
+    for (const model of ["", "   "]) {
+      const result = await normalizeSystemOneRequest(baseBody({ model }));
+      expect(result.error).toBe("Missing model");
+    }
+  });
+
   it("rejects mismatched body and query models", async () => {
     const result = await normalizeSystemOneRequest(baseBody({ model: "typesafe/jev-latest" }), "?model=typesafe/jev-preview");
     expect(result.error).toBe("Model in body and query must match");

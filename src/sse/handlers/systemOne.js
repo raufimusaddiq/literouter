@@ -9,7 +9,7 @@ import {
 } from "../services/auth.js";
 import { PROVIDERS, resolveProviderId } from "open-sse/providers/index.js";
 import { getModelsByProviderId } from "open-sse/config/providerModels.js";
-import { getKeyAccessContext, enforceKeyAccessResolved, enforceKeyBudget } from "../services/keyAccess.js";
+import { getKeyAccessContext, enforceKeyAccess, enforceKeyAccessResolved, enforceKeyBudget } from "../services/keyAccess.js";
 import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
 import { extractUsageFromResponse, saveUsageStats } from "open-sse/handlers/chatCore/requestDetail.js";
 import { trackPendingRequest } from "@/lib/usageDb.js";
@@ -81,10 +81,14 @@ export async function normalizeSystemOneRequest(body, querySource = null) {
     return { error: "Request body must be a JSON object" };
   }
 
-  if (Object.prototype.hasOwnProperty.call(body, "model") && typeof body.model !== "string") {
+  const hasBodyModel = Object.prototype.hasOwnProperty.call(body, "model");
+  if (hasBodyModel && typeof body.model !== "string") {
     return { error: "Invalid model" };
   }
-  const bodyModel = typeof body.model === "string" ? body.model.trim() : "";
+  const bodyModel = hasBodyModel ? body.model.trim() : "";
+  if (hasBodyModel && !bodyModel) {
+    return { error: "Missing model" };
+  }
   const queryModel = queryModelFrom(querySource);
   if (bodyModel && queryModel && bodyModel !== queryModel) {
     return { error: "Model in body and query must match" };
@@ -249,18 +253,21 @@ export async function handleSystemOne(request) {
 
   let queryModel = "";
   try {
-    queryModel = new URL(request.url).searchParams.get("model") || "";
+    queryModel = new URL(request.url).searchParams.get("model")?.trim() || "";
   } catch {}
+  const bodyModelForAccess = typeof parsedBody?.model === "string" ? parsedBody.model.trim() : "";
+  const keyAccess = await getKeyAccessContext(request);
+  const preAccessDenied = await enforceKeyAccess(keyAccess, bodyModelForAccess || queryModel || "jev-latest");
+  if (preAccessDenied) return preAccessDenied;
+  const keyBudgetDenied = await enforceKeyBudget(keyAccess);
+  if (keyBudgetDenied) return keyBudgetDenied;
+
   const input = await normalizeSystemOneRequest(parsedBody, queryModel);
   if (input.error) return systemOneError(400, input.error);
 
   const { provider, model, body } = input;
-  const resolvedModelString = `${provider}/${model}`;
-  const keyAccess = await getKeyAccessContext(request);
-  const resolvedAccessDenied = await enforceKeyAccessResolved(keyAccess, resolvedModelString, provider, model);
+  const resolvedAccessDenied = await enforceKeyAccessResolved(keyAccess, `${provider}/${model}`, provider, model);
   if (resolvedAccessDenied) return resolvedAccessDenied;
-  const keyBudgetDenied = await enforceKeyBudget(keyAccess);
-  if (keyBudgetDenied) return keyBudgetDenied;
 
   const customNode = isCustomSystemOneProvider(provider) ? await getProviderNodeById(provider) : null;
   if (isCustomSystemOneProvider(provider) && !customNode) {

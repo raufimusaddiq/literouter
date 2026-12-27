@@ -10,5 +10,5 @@
 - **A quota row never forwards an absolute `remaining`**: expose `remainingPercentage` (0-100) so a reseller's plan size does not leak. Where: `src/web/pages/dashboard/usage/components/ProviderLimits/utils.js`
 - **`/v1/usage` cannot tell a known-free model from an unpriced one in stored rows**: it treats a zero-cost call with tokens as `unpricedCalls` except when the model id ends in `:free`. Where: `src/app/api/v1/usage/route.js`
 - **System One routing accepts versioned `jev-*` ids that are not in the static list**, and a missing model defaults to `jev-latest` for TypeSafe. Where: `src/sse/handlers/systemOne.js`
-- **System One validation rebuilds multipart requests and rejects non-identity `Content-Encoding` with 415**; key access is checked after model resolution. Where: `src/sse/handlers/systemOne.js`
+- **System One validation rebuilds multipart requests and rejects non-identity `Content-Encoding` with 415**; key access is checked before validation and again after model resolution. Where: `src/sse/handlers/systemOne.js`
 - **`/v1/usage` groups by the app's local day unless the caller asks for `dayBoundary=utc`**: rows are read in quarter-hour slots and mapped with `getLocalDateKey`, because SQLite's `localtime` depends on zone files the image may lack and every current offset is a multiple of 15 minutes. Where: `src/app/api/v1/usage/route.js`
