@@ -7,9 +7,9 @@ import {
   extractApiKey,
   isValidApiKey,
 } from "../services/auth.js";
-import { PROVIDERS } from "open-sse/config/providers.js";
+import { PROVIDERS, resolveProviderId } from "open-sse/providers/index.js";
 import { getModelsByProviderId } from "open-sse/config/providerModels.js";
-import { getKeyAccessContext, enforceKeyAccessResolved, enforceKeyAccess, enforceKeyBudget } from "../services/keyAccess.js";
+import { getKeyAccessContext, enforceKeyAccessResolved, enforceKeyBudget } from "../services/keyAccess.js";
 import { proxyAwareFetch } from "open-sse/utils/proxyFetch.js";
 import { extractUsageFromResponse, saveUsageStats } from "open-sse/handlers/chatCore/requestDetail.js";
 import { trackPendingRequest } from "@/lib/usageDb.js";
@@ -18,6 +18,7 @@ import { parseTenantLabel } from "@/shared/utils/tenant.js";
 const FALLBACK_STATUSES = new Set([401, 403, 408, 429, 500, 502, 503, 504, 529]);
 
 export const FORWARDED_REQUEST_HEADERS = [
+  "Idempotency-Key",
   "TypeSafe-Danger-Zone-Images",
   "TypeSafe-Danger-Zone-Long-Context",
 ];
@@ -38,26 +39,73 @@ export function systemOneError(status, message, headers = {}) {
   });
 }
 
-export async function normalizeSystemOneRequest(body) {
+function queryModelFrom(source) {
+  if (!source) return "";
+  if (typeof source === "string") {
+    const trimmed = source.trim();
+    if (!trimmed) return "";
+    const queryIndex = trimmed.indexOf("?");
+    if (queryIndex !== -1) {
+      const value = new URLSearchParams(trimmed.slice(queryIndex + 1)).get("model");
+      return value ? value.trim() : "";
+    }
+    if (trimmed.includes("=")) {
+      const value = new URLSearchParams(trimmed).get("model");
+      if (value !== null) return value.trim();
+    }
+    return trimmed;
+  }
+  if (typeof source.searchParams?.get === "function") {
+    const value = source.searchParams.get("model");
+    return typeof value === "string" ? value.trim() : "";
+  }
+  if (typeof source.url === "string") {
+    try {
+      const value = new URL(source.url).searchParams.get("model");
+      return typeof value === "string" ? value.trim() : "";
+    } catch {
+      return "";
+    }
+  }
+  if (typeof source.get === "function" && typeof source.headers === "undefined") {
+    const value = source.get("model");
+    return typeof value === "string" ? value.trim() : "";
+  }
+  if (typeof source.queryModel === "string") return source.queryModel.trim();
+  if (typeof source.model === "string") return source.model.trim();
+  return "";
+}
+
+export async function normalizeSystemOneRequest(body, querySource = null) {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
     return { error: "Request body must be a JSON object" };
   }
 
-  const rawModel = typeof body.model === "string" ? body.model.trim() : "";
-  if (!rawModel) return { error: "Missing model" };
+  const bodyModel = typeof body.model === "string" ? body.model.trim() : "";
+  const queryModel = queryModelFrom(querySource);
+  if (bodyModel && queryModel && bodyModel !== queryModel) {
+    return { error: "Model in body and query must match" };
+  }
+  const rawModel = bodyModel || queryModel || "jev-latest";
 
   const [prefix, ...rest] = rawModel.split("/");
   const provider = rest.length
-    ? (isCustomSystemOneProvider(prefix) ? prefix : await resolveSystemOneNodeByPrefix(prefix) || prefix)
+    ? (isCustomSystemOneProvider(prefix) ? prefix : await resolveSystemOneNodeByPrefix(prefix) || resolveProviderId(prefix))
     : "typesafe";
   const model = rest.length ? rest.join("/") : rawModel;
   const config = PROVIDERS[provider];
   const isCustomNode = isCustomSystemOneProvider(provider);
-  if (!model || (!config?.systemOneTransport && config?.format !== "systemone" && config?.format !== "openai" && !isCustomNode)) {
+  if (!model || (!config?.systemOneTransport && config?.format !== "systemone" && !config?.systemoneConfig && !isCustomNode)) {
     return { error: `Unsupported System One provider or model: ${rawModel}` };
   }
-  const entry = isCustomNode ? null : getModelsByProviderId(provider).find((candidate) => candidate.id === model);
-  if (!isCustomNode && !entry) {
+  const models = isCustomNode ? [] : getModelsByProviderId(provider);
+  const entry = isCustomNode ? null : models.find((candidate) => candidate.id === model);
+  const entryKind = entry?.kind || entry?.type || null;
+  const modelAllowed = isCustomNode
+    || entryKind === "systemone"
+    || ((provider === "typesafe" || provider === "opencode" || provider === "opencode-go") && /^jev-/.test(model))
+    || (provider === "subq" && /^subq-snap-/.test(model));
+  if (!modelAllowed) {
     return { error: `Unsupported model for ${provider}: ${model}` };
   }
   if (!Object.prototype.hasOwnProperty.call(body, "state")) {
@@ -70,7 +118,7 @@ export async function normalizeSystemOneRequest(body) {
     return { error: "questions or fields must be a non-empty object" };
   }
 
-  const upstreamModel = config?.systemOneTransport && entry?.upstreamModelId ? entry.upstreamModelId : model;
+  const upstreamModel = (config?.systemOneTransport || config?.systemoneConfig) && entry?.upstreamModelId ? entry.upstreamModelId : model;
   return { provider, model, body: { ...body, model: upstreamModel } };
 }
 
@@ -94,9 +142,24 @@ export async function resolveSystemOneNodeByPrefix(displayPrefix) {
   return node?.id || null;
 }
 
+function buildUpstreamForm(form, body) {
+  const out = new FormData();
+  out.append("request", new Blob([JSON.stringify(body)], { type: "application/json" }));
+  for (const [name, value] of form.entries()) {
+    if (name === "request") continue;
+    if (typeof value === "string") out.append(name, value);
+    else if (value && typeof value.name === "string" && value.name) out.append(name, value, value.name);
+    else out.append(name, value);
+  }
+  return out;
+}
+
 function copyHeaders(response) {
-  const headers = { "Access-Control-Allow-Origin": "*" };
-  const excluded = new Set(["connection", "keep-alive", "transfer-encoding", "upgrade", "content-length", "content-encoding"]);
+  const headers = { "access-control-allow-origin": "*" };
+  const excluded = new Set([
+    "connection", "keep-alive", "transfer-encoding", "upgrade", "content-length", "content-encoding",
+    "access-control-allow-origin", "set-cookie", "www-authenticate",
+  ]);
   response.headers.forEach((value, name) => {
     if (!excluded.has(name.toLowerCase())) headers[name.toLowerCase()] = value;
   });
@@ -133,11 +196,46 @@ function recordSystemOneUsage(payload, provider, model, connectionId, apiKey, te
 }
 
 export async function handleSystemOne(request) {
+  const contentEncoding = request.headers.get("content-encoding");
+  if (contentEncoding && contentEncoding.trim().toLowerCase() !== "identity") {
+    return systemOneError(415, "Unsupported Content-Encoding");
+  }
+  const contentType = (request.headers.get("content-type") || "").toLowerCase();
+  const isMultipart = contentType.startsWith("multipart/form-data");
   let parsedBody;
-  try {
-    parsedBody = await request.json();
-  } catch {
-    return systemOneError(400, "Invalid JSON body");
+  let formParts = null;
+  if (isMultipart) {
+    let form;
+    try {
+      form = await request.formData();
+    } catch {
+      return systemOneError(400, "Invalid multipart body");
+    }
+    const rawRequest = form.get("request");
+    if (rawRequest == null) return systemOneError(400, "Missing request part");
+    let requestText;
+    if (typeof rawRequest === "string") requestText = rawRequest;
+    else if (typeof rawRequest.text === "function") {
+      try {
+        requestText = await rawRequest.text();
+      } catch {
+        return systemOneError(400, "Invalid JSON body");
+      }
+    } else {
+      return systemOneError(400, "Invalid JSON body");
+    }
+    try {
+      parsedBody = JSON.parse(requestText);
+    } catch {
+      return systemOneError(400, "Invalid JSON body");
+    }
+    formParts = form;
+  } else {
+    try {
+      parsedBody = await request.json();
+    } catch {
+      return systemOneError(400, "Invalid JSON body");
+    }
   }
   const clientApiKey = extractApiKey(request);
   const tenant = parseTenantLabel(request.headers.get("x-tenant"));
@@ -146,19 +244,21 @@ export async function handleSystemOne(request) {
     return systemOneError(401, clientApiKey ? "Invalid API key" : "Missing API key");
   }
 
-  const keyAccess = await getKeyAccessContext(request);
-  const rawModel = typeof parsedBody?.model === "string" ? parsedBody.model.trim() : "";
-  const keyAccessDenied = await enforceKeyAccess(keyAccess, rawModel);
-  if (keyAccessDenied) return keyAccessDenied;
-  const keyBudgetDenied = await enforceKeyBudget(keyAccess);
-  if (keyBudgetDenied) return keyBudgetDenied;
-
-  const input = await normalizeSystemOneRequest(parsedBody);
+  let queryModel = "";
+  try {
+    queryModel = new URL(request.url).searchParams.get("model") || "";
+  } catch {}
+  const input = await normalizeSystemOneRequest(parsedBody, queryModel);
   if (input.error) return systemOneError(400, input.error);
 
   const { provider, model, body } = input;
-  const resolvedAccessDenied = await enforceKeyAccessResolved(keyAccess, rawModel, provider, model);
+  const resolvedModelString = `${provider}/${model}`;
+  const keyAccess = await getKeyAccessContext(request);
+  const resolvedAccessDenied = await enforceKeyAccessResolved(keyAccess, resolvedModelString, provider, model);
   if (resolvedAccessDenied) return resolvedAccessDenied;
+  const keyBudgetDenied = await enforceKeyBudget(keyAccess);
+  if (keyBudgetDenied) return keyBudgetDenied;
+
   const customNode = isCustomSystemOneProvider(provider) ? await getProviderNodeById(provider) : null;
   if (isCustomSystemOneProvider(provider) && !customNode) {
     return systemOneError(400, `Unknown System One provider: ${provider}`);
@@ -185,28 +285,34 @@ export async function handleSystemOne(request) {
     const config = customNode
       ? { baseUrl: customNode.baseUrl, format: customNode.apiType === "responses" ? "openai-responses" : "openai" }
       : PROVIDERS[provider];
-    const systemOneUrl = config.systemOneTransport
-      ? config.systemOneTransport.baseUrl
-          .replace("{accountId}", encodeURIComponent(credentials.providerSpecificData?.accountId || ""))
-          .replace("{model}", model)
-      : config.baseUrl;
+    const systemOneBaseUrl = config.systemOneTransport?.baseUrl || config.systemoneConfig?.baseUrl || config.baseUrl || "";
+    const systemOneUrl = systemOneBaseUrl
+      .replace("{accountId}", encodeURIComponent(credentials.providerSpecificData?.accountId || ""))
+      .replace("{model}", model);
     const proxyOptions = credentials.providerSpecificData || null;
     const releasePending = trackPendingRequest(model, provider, credentials.connectionId, request.signal);
     try {
+      const headers = {
+        ...pickForwardedHeaders(request),
+        Authorization: `Bearer ${credentials.apiKey || credentials.accessToken}`,
+      };
+      let upstreamBody;
+      if (isMultipart) {
+        upstreamBody = buildUpstreamForm(formParts, body);
+      } else {
+        headers["Content-Type"] = "application/json";
+        upstreamBody = JSON.stringify(body);
+      }
       const response = await proxyAwareFetch(systemOneUrl, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...pickForwardedHeaders(request),
-          Authorization: `Bearer ${credentials.apiKey || credentials.accessToken}`,
-        },
-        body: JSON.stringify(body),
+        headers,
+        body: upstreamBody,
         signal: request.signal,
       }, proxyOptions);
 
       if (response.ok) {
         await clearAccountError(credentials.connectionId, credentials, model);
-        const wrapper = config.systemOneTransport?.responseWrapper;
+        const wrapper = config.systemOneTransport?.responseWrapper || config.systemoneConfig?.responseWrapper;
         if (!wrapper) {
           response.clone().json()
             .then((payload) => recordSystemOneUsage(payload, provider, model, credentials.connectionId, clientApiKey, tenant))
@@ -223,7 +329,13 @@ export async function handleSystemOne(request) {
           payload = JSON.parse(text);
         } catch {}
         const unwrapped = unwrapSystemOneEnvelope(payload, wrapper);
-        if (payload) recordSystemOneUsage(unwrapped === payload ? payload[wrapper] ?? payload : unwrapped, provider, model, credentials.connectionId, clientApiKey, tenant);
+        const inner = payload && typeof payload === "object" ? payload[wrapper] : null;
+        const usagePayload = payload?.usage
+          ? payload
+          : inner?.usage
+            ? inner
+            : unwrapped;
+        if (usagePayload) recordSystemOneUsage(usagePayload, provider, model, credentials.connectionId, clientApiKey, tenant);
         return new Response(unwrapped === payload ? text : JSON.stringify(unwrapped), {
           status: response.status,
           statusText: response.statusText,
@@ -243,6 +355,9 @@ export async function handleSystemOne(request) {
       }
       excluded.add(credentials.connectionId);
     } catch (error) {
+      if (request.signal?.aborted || error?.name === "AbortError") {
+        return systemOneError(499, "Client closed request");
+      }
       lastFailure = {
         text: JSON.stringify({ error: { message: error.message || "Upstream request failed" } }),
         status: 502,

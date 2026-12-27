@@ -73,7 +73,13 @@ export default {
     { id: "muse-ember-1.1", name: "Muse Ember 1.1", targetFormat: "openai-responses", supportedFormats: ["openai-responses"] },
     { id: "muse-spark-1.2-contributor", name: "Muse Spark 1.2 Contributor", targetFormat: "openai-responses", supportedFormats: ["openai-responses"] },
     { id: "muse-spark-1.3-contributor", name: "Muse Spark 1.3 Contributor", targetFormat: "openai-responses", supportedFormats: ["openai-responses"] },
+    { id: "jev-1.16", name: "Jev 1.16", kind: "systemone" },
+    { id: "jev-1.14", name: "Jev 1.14", kind: "systemone" },
   ],
+  serviceKinds: ["llm", "systemone"],
+  systemoneConfig: {
+    baseUrl: "https://opencode.ai/inference/go/systemone/v1/systemone",
+  },
   features: {
     usage: true,
     usageApikey: true,

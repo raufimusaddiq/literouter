@@ -22,6 +22,10 @@ export default {
   },
   models: [
     { id: "jev-latest", name: "Jev (latest)", kind: "systemone" },
+    { id: "jev-preview", name: "Jev (preview)", kind: "systemone" },
+    { id: "jev-1.16.0", name: "Jev 1.16", kind: "systemone" },
+    { id: "jev-1.14.0", name: "Jev 1.14", kind: "systemone" },
+    { id: "jev-1.13.0", name: "Jev 1.13", kind: "systemone" },
   ],
   serviceKinds: ["systemone"],
 };

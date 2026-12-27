@@ -118,7 +118,7 @@ export const MODEL_CAPABILITIES = {
   "beam-free":               { reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 131072 },
   "flint-40b-free":          { reasoning: true, thinkingFormat: "openai", contextWindow: 262144, maxOutput: 65536 },
   "nemotron-3.5-super-vl-free": { reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 131072 },
-  "jev-1.13-free":           { reasoning: false, thinkingFormat: "openai", contextWindow: 64000, maxOutput: 32000 },
+  "jev-1.13-free":           { vision: true, reasoning: false, thinkingFormat: "openai", contextWindow: 64000, maxOutput: 32000 },
   "nemotron-3.5-lightning-free": { reasoning: true, thinkingFormat: "openai", contextWindow: 262144, maxOutput: 262144 },
   "hy4-flash-free":          { reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 65536 },
   "tidepool-alpha-free":     { reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 131072 },
@@ -279,6 +279,8 @@ export const PROVIDER_CAPABILITIES = {
     "muse-ember-1.1": { vision: true, videoInput: true, pdf: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 270000 },
     "gpt-5.6-luna": { vision: true, reasoning: true, search: true, thinkingFormat: "openai-responses", contextWindow: 272000, maxOutput: 128000 },
     "glm-5.3-flash": { vision: true, videoInput: true, pdf: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: false, contextWindow: 1000000, maxOutput: 131072 },
+    "jev-1.16": { vision: true, reasoning: false, thinkingFormat: "openai", contextWindow: 64000, maxOutput: 32000 },
+    "jev-1.14": { vision: true, reasoning: false, thinkingFormat: "openai", contextWindow: 64000, maxOutput: 32000 },
   },
   "opencode": {
     "mimo-v2.6-flash-free": { vision: true, audioInput: true, videoInput: true, reasoning: true, thinkingFormat: "openai", thinkingCanDisable: true, contextWindow: 1048576, maxOutput: 131072 },
@@ -500,10 +502,12 @@ PROVIDER_CAPABILITIES["google-ai-plan"] = {
 PROVIDER_CAPABILITIES["cloudflare-ai"] = {
   "@cf/thinkingmachines/inkling-2-small": VISION_1M_CAPS,
   "@cf/deepseek-ai/deepseek-v4.1-flash-1214": { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 1048576, maxOutput: 384000 },
-  "@cf/cloudflare/clef": { tools: false, contextWindow: 65536 },
-  "@cf/cloudflare/clef-flash": { tools: false, contextWindow: 24576 },
+  "@cf/cloudflare/clef": { tools: false, vision: true, contextWindow: 65536 },
+  "@cf/cloudflare/clef-flash": { tools: false, vision: true, contextWindow: 24576 },
   "@cf/cloudflare/clef-omni": { tools: false, vision: true, audioInput: true, videoInput: true, contextWindow: 64000 },
-  "@cf/cloudflare/clairic": { tools: false, contextWindow: 65536 },
+  "@cf/cloudflare/clairic": { tools: false, vision: true, contextWindow: 65536 },
+  "@cf/cloudflare/clef-2": { tools: false, vision: true, contextWindow: 65536 },
+  "@cf/cloudflare/clairic-flash": { tools: false, vision: true, contextWindow: 65536 },
   "@cf/meta/llama-4-scout-17b-16e-instruct": { vision: true, contextWindow: 131000 },
   "@cf/deepseek-ai/deepseek-v4.1-flash-1017": { vision: true, reasoning: true, thinkingFormat: "deepseek", thinkingEffortSupported: true, contextWindow: 1048576, maxOutput: 128000 },
   "@cf/google/gemma-4-26b-a4b-it": { vision: true, contextWindow: 256000 },
@@ -511,6 +515,19 @@ PROVIDER_CAPABILITIES["cloudflare-ai"] = {
   "@cf/openai/gpt-oss-120b": { reasoning: true, thinkingFormat: "openai", contextWindow: 128000 },
   "@cf/openai/gpt-oss-20b": { reasoning: true, thinkingFormat: "openai", contextWindow: 128000 },
   "@cf/qwen/qwen3.8-27b": { reasoning: true, thinkingFormat: "qwen", contextWindow: 262144 },
+};
+
+PROVIDER_CAPABILITIES.typesafe = {
+  "jev-latest": { vision: true, reasoning: false, thinkingFormat: "openai", contextWindow: 64000, maxOutput: 32000 },
+  "jev-preview": { vision: true, reasoning: false, thinkingFormat: "openai", contextWindow: 64000, maxOutput: 32000 },
+  "jev-1.16.0": { vision: true, reasoning: false, thinkingFormat: "openai", contextWindow: 64000, maxOutput: 32000 },
+  "jev-1.14.0": { vision: true, reasoning: false, thinkingFormat: "openai", contextWindow: 64000, maxOutput: 32000 },
+  "jev-1.13.0": { vision: true, reasoning: false, thinkingFormat: "openai", contextWindow: 64000, maxOutput: 32000 },
+};
+
+PROVIDER_CAPABILITIES.subq = {
+  "subq-snap-1.3": { vision: true, contextWindow: 393216 },
+  "subq-snap-latest": { vision: true, contextWindow: 393216 },
 };
 
 PROVIDER_CAPABILITIES.openkodo = {

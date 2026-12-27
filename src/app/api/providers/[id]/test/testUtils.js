@@ -466,13 +466,27 @@ async function testApiKeyConnection(connection, effectiveProxy = null) {
     const baseUrl = connection.providerSpecificData?.baseUrl;
     if (!baseUrl) return { valid: false, error: "Missing base URL" };
     try {
+      const model = connection.providerSpecificData?.model
+        || (Array.isArray(connection.providerSpecificData?.models) ? connection.providerSpecificData.models[0] : null)
+        || "jev-latest";
       const res = await fetchWithConnectionProxy(baseUrl.replace(/\/$/, ""), {
         method: "POST",
         headers: { Authorization: `Bearer ${connection.apiKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ model: "ping", state: "ping", questions: {} }),
+        body: JSON.stringify({
+          model,
+          state: "ping",
+          questions: { q: { type: "noul", instructions: "ping" } },
+        }),
       }, effectiveProxy);
-      const valid = res.status !== 401 && res.status !== 403;
-      return { valid, error: valid ? null : "Invalid API key" };
+      const valid = res.ok || res.status === 429 || res.status === 529;
+      return {
+        valid,
+        error: valid
+          ? null
+          : res.status === 401 || res.status === 403
+            ? "Invalid API key"
+            : `System One validation failed (${res.status})`,
+      };
     } catch (err) {
       return { valid: false, error: err.message };
     }
@@ -558,10 +572,21 @@ async function testApiKeyConnection(connection, effectiveProxy = null) {
         const res = await fetchWithConnectionProxy(PROVIDERS.typesafe.baseUrl, {
           method: "POST",
           headers: { Authorization: `Bearer ${connection.apiKey}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ model: "jev-latest", state: "ping", questions: {} }),
+          body: JSON.stringify({
+            model: "jev-latest",
+            state: "ping",
+            questions: { q: { type: "noul", instructions: "ping" } },
+          }),
         }, effectiveProxy);
-        const valid = res.status !== 401 && res.status !== 403;
-        return { valid, error: valid ? null : "Invalid API key" };
+        const valid = res.ok || res.status === 429 || res.status === 529;
+        return {
+          valid,
+          error: valid
+            ? null
+            : res.status === 401 || res.status === 403
+              ? "Invalid API key"
+              : `System One validation failed (${res.status})`,
+        };
       }
       case "vercel-ai-gateway": {
         const res = await fetchWithConnectionProxy("https://ai-gateway.vercel.sh/v1/models", { headers: { Authorization: `Bearer ${connection.apiKey}` } }, effectiveProxy);

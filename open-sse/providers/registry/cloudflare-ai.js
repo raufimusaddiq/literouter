@@ -50,6 +50,8 @@ export default {
     { id: "@cf/cloudflare/clef-flash", name: "Clef Flash", kind: "systemone", upstreamModelId: "clef-flash" },
     { id: "@cf/cloudflare/clef-omni", name: "Clef Omni", kind: "systemone", upstreamModelId: "clef-omni" },
     { id: "@cf/cloudflare/clairic", name: "Clairic", kind: "systemone", upstreamModelId: "clairic", payloadShape: "fields" },
+    { id: "@cf/cloudflare/clef-2", name: "Clef 2", kind: "systemone", upstreamModelId: "clef-2" },
+    { id: "@cf/cloudflare/clairic-flash", name: "Clairic Flash", kind: "systemone", upstreamModelId: "clairic-flash", payloadShape: "fields" },
   ],
   serviceKinds: ["llm", "systemone"],
 };

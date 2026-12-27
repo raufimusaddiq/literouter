@@ -34,6 +34,8 @@ import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
 import { getKeyAccessContext, getVerifiedApiKeyRecord, enforceKeyAccess, enforceKeyBudget, filterAdapterModels } from "../services/keyAccess.js";
 import { acquireChatAdmission, createAccountingAttempt, wrapAdmittedResponse } from "../services/chatAdmission.js";
 import { PROVIDERS } from "open-sse/config/providers.js";
+import REGISTRY from "open-sse/providers/registry/index.js";
+import { getModelsByProviderId } from "open-sse/config/providerModels.js";
 import { isAbortError } from "open-sse/utils/requestTimeouts.js";
 import { parseTenantLabel, tenantFromHeaders, withoutTenantHeader } from "@/shared/utils/tenant.js";
 
@@ -374,8 +376,22 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   }
 
   const { provider, model } = modelInfo;
-  if (PROVIDERS[provider]?.format === "systemone" || provider.startsWith("systemone-")) {
-    return errorResponse(HTTP_STATUS.BAD_REQUEST, `${provider} only supports System One; use POST /v1/systemone`);
+  const providerConfig = PROVIDERS[provider];
+  const providerEntry = REGISTRY.find((entry) => entry.id === provider);
+  const serviceKinds = providerEntry?.serviceKinds;
+  const providerModels = getModelsByProviderId(provider);
+  const llmModelCount = providerModels.filter((m) => !m.kind || m.kind === "llm").length;
+  const systemOneOnlyProvider = provider.startsWith("systemone-")
+    || providerConfig?.format === "systemone"
+    || (Array.isArray(serviceKinds) && serviceKinds.length > 0 && serviceKinds.every((kind) => kind === "systemone"))
+    || ((providerConfig?.systemOneTransport || providerConfig?.systemoneConfig) && llmModelCount === 0);
+  const staticModel = providerModels.find((m) => m.id === model);
+  const staticModelKind = staticModel?.kind || staticModel?.type || null;
+  if (systemOneOnlyProvider || staticModelKind === "systemone") {
+    const message = systemOneOnlyProvider
+      ? `${provider} only supports System One; use POST /v1/systemone`
+      : `${provider}/${model} uses System One; use POST /v1/systemone`;
+    return errorResponse(HTTP_STATUS.BAD_REQUEST, message);
   }
 
 
