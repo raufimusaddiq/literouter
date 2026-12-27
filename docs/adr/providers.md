@@ -13,6 +13,8 @@ Upstream quirks that look wrong but are required. Most were found from live fail
 - **Devin CLI must never see `WINDSURF_API_KEY`** in its inherited environment: it answers -32000 "invalid api key". Where: `open-sse/executors/devin-cli.js`
 - **A bare Antigravity 429 without `details` is a refusal of the request body, not quota.** Upstream's `quotaResetTimeStamp`/`retryDelay` parsing is deliberately not taken: it would replace the backoff lock with the upstream delay on every such 429. Where: `open-sse/executors/antigravity.js`
 
+- **Only providers with `format: "systemone"`, `systemOneTransport`, `systemoneConfig` or custom `systemone-*` nodes accept `/v1/systemone`**; chat blocks static `systemone` models on dual-kind providers while allowing their `llm` models. Where: `src/sse/handlers/systemOne.js`, `src/sse/handlers/chat.js`
+
 ## Claude Agent SDK
 
 - **Sign-in runs `claude` in a pseudo-terminal and renders the screen**: `setup-token` prints nothing on pipes, draws words with cursor moves, and takes an Enter sent together with the code as part of a paste. Where: `src/lib/claudeAgent/login.js`

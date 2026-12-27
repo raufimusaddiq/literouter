@@ -214,6 +214,8 @@ const minimaxCnApiPricing = {
   "MiniMax-M4": { input: 0.7491, output: 2.9963, cached: 0.0449, reasoning: 2.9963 },
 };
 
+const JEV_PROMO_UNTIL = Date.parse("2027-01-01T00:00:00Z");
+
 export const PROVIDER_PRICING = {
   gemini: {
     "gemini-4-carbon": { input: 4.00, output: 20.00, cached: 0.20, reasoning: 20.00, cache_creation: 4.00 },
@@ -237,6 +239,8 @@ export const PROVIDER_PRICING = {
   "opencode-go": {
     "qwen4-max": { input: 1.5, output: 4.5, cached: 0.075, reasoning: 4.5, cache_creation: 1.875 },
     "deepseek-v4.1-flash-fast": { input: 0.3, output: 1.2, cached: 0.006, reasoning: 1.2 },
+    "jev-1.14": { input: 0.042, output: 0 },
+    "jev-1.16": { get input() { return Date.now() < JEV_PROMO_UNTIL ? 0.021 : 0.042; }, output: 0 },
   },
   "alims-intl": {
     "qwen4-max": { input: 1.413, output: 4.24, cached: 0.071, reasoning: 4.24, cache_creation: 1.767 },
@@ -294,6 +298,10 @@ export const PROVIDER_PRICING = {
   },
   typesafe: {
     "jev-latest": { input: 0.042, output: 0 },
+    "jev-preview": { get input() { return Date.now() < JEV_PROMO_UNTIL ? 0.021 : 0.042; }, output: 0 },
+    "jev-1.16.0": { get input() { return Date.now() < JEV_PROMO_UNTIL ? 0.021 : 0.042; }, output: 0 },
+    "jev-1.14.0": { input: 0.042, output: 0 },
+    "jev-1.13.0": { input: 0.042, output: 0 },
   },
   cerebras: {
     "gpt-oss-120b": { input: 0.35, output: 0.75, cached: 0, reasoning: 0.75 },
@@ -411,6 +419,8 @@ export const PROVIDER_PRICING = {
     "@cf/cloudflare/clef-flash": { input: 0.038, output: 0 },
     "@cf/cloudflare/clef-omni": { input: 0.15, output: 0 },
     "@cf/cloudflare/clairic": { input: 0.24, output: 0 },
+    "@cf/cloudflare/clef-2": { input: 0.24, output: 0 },
+    "@cf/cloudflare/clairic-flash": { input: 0.10, output: 0 },
     "@cf/meta/llama-4-scout-17b-16e-instruct": { input: 0.27, output: 0.85, reasoning: 0.85 },
     "@cf/deepseek-ai/deepseek-v4.1-flash-1017": { input: 0.30, output: 1.20, cached: 0.006, reasoning: 1.20 },
     "@cf/google/gemma-4-26b-a4b-it": { input: 0.10, output: 0.30, reasoning: 0.30 },
@@ -883,6 +893,8 @@ export const PATTERN_PRICING = [
   { pattern: "deepseek-r*",     pricing: { input: 0.14,  output: 0.28,  cached: 0.0028, reasoning: 0.28,   cache_creation: 0.14  } },
   { pattern: "deepseek-v*",     pricing: { input: 0.14,  output: 0.28,  cached: 0.0028, reasoning: 0.28,   cache_creation: 0.14  } },
   { pattern: "deepseek-*",      pricing: { input: 0.14,  output: 0.28,  cached: 0.0028, reasoning: 0.28,   cache_creation: 0.14  } },
+
+  { pattern: "jev-*",           pricing: { input: 0.042, output: 0 } },
 
   { pattern: "glm-5*",          pricing: { input: 1.00,  output: 4.00,  cached: 0.50,  reasoning: 6.00,   cache_creation: 1.00  } },
   { pattern: "glm-4*",          pricing: { input: 0.75,  output: 3.00,  cached: 0.375, reasoning: 4.50,   cache_creation: 0.75  } },

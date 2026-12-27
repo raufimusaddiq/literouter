@@ -133,13 +133,25 @@ export async function POST(request) {
           try { await assertPublicUrlResolved(node.baseUrl?.trim() || ""); }
           catch { return json({ error: "URL not allowed" }, { status: 400 }); }
         }
+        const model = node.defaultModels?.[0] || "jev-latest";
         const res = await validateFetch(node.baseUrl.replace(/\/$/, ""), {
           method: "POST",
           headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ model: "ping", state: "ping", questions: {} }),
+          body: JSON.stringify({
+            model,
+            state: "ping",
+            questions: { q: { type: "noul", instructions: "ping" } },
+          }),
         });
-        const isValid = res.status !== 401 && res.status !== 403;
-        return json({ valid: isValid, error: isValid ? null : "Invalid API key" });
+        const isValid = res.ok || res.status === 429 || res.status === 529;
+        return json({
+          valid: isValid,
+          error: isValid
+            ? null
+            : res.status === 401 || res.status === 403
+              ? "Invalid API key"
+              : `System One validation failed (${res.status})`,
+        });
       }
 
       if (provider === "azure") {
@@ -175,9 +187,18 @@ export async function POST(request) {
           const typesafeRes = await validateFetch(PROVIDERS.typesafe.baseUrl, {
             method: "POST",
             headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-            body: JSON.stringify({ model: "jev-latest", state: "ping", questions: {} }),
+            body: JSON.stringify({
+              model: "jev-latest",
+              state: "ping",
+              questions: { q: { type: "noul", instructions: "ping" } },
+            }),
           });
-          isValid = typesafeRes.status !== 401 && typesafeRes.status !== 403;
+          isValid = typesafeRes.ok || typesafeRes.status === 429 || typesafeRes.status === 529;
+          if (!isValid) {
+            error = typesafeRes.status === 401 || typesafeRes.status === 403
+              ? "Invalid API key"
+              : `System One validation failed (${typesafeRes.status})`;
+          }
           break;
         }
 

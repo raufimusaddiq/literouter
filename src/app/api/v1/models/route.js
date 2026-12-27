@@ -239,7 +239,7 @@ export const MODEL_TYPE_TO_KIND = {
 };
 
 function modelKind(model) {
-  const k = model?.kind || model?.type;
+  const k = getModelKind(model);
   return k === "systemone" ? "systemone" : LLM_KIND;
 }
 
@@ -305,7 +305,6 @@ function providerMatchesKinds(providerId, kindFilter, candidateModels) {
   const kinds = Array.isArray(provider?.serviceKinds) && provider.serviceKinds.length > 0
     ? provider.serviceKinds
     : [LLM_KIND];
-  if (kinds.length === 1 && kinds[0] === "systemone") return kindFilter.includes("systemone");
   if (kindFilter.some((k) => kinds.includes(k))) return true;
   const models = candidateModels
     || (PROVIDER_MODELS[PROVIDER_ID_TO_ALIAS[providerId] || providerId] || []);
@@ -445,8 +444,11 @@ export async function buildModelsList(kindFilter, options = {}) {
     }
 
     for (const customModel of customModels) {
-      if (!customModel?.id || (customModel.type && customModel.type !== "llm")) continue;
-      if (!kindFilter.includes(LLM_KIND)) continue;
+      if (!customModel?.id) continue;
+      const rawKind = getModelKind(customModel);
+      if (rawKind && rawKind !== LLM_KIND && rawKind !== "systemone") continue;
+      const kind = modelKind(customModel);
+      if (!kindFilter.includes(kind)) continue;
       const providerAlias = customModel.providerAlias;
       if (!providerAlias) continue;
 
@@ -479,11 +481,17 @@ export async function buildModelsList(kindFilter, options = {}) {
       const isCompatibleProvider =
         isOpenAICompatibleProvider(providerId) || isAnthropicCompatibleProvider(providerId);
       const catalogProvider = isCompatibleProvider ? outputAlias : providerId;
-      if (!providerMatchesKinds(
-        providerId,
-        kindFilter,
-        hasExplicitEnabledModels ? enabledModels : undefined,
-      )) continue;
+      const providerCustomModels = customModels.filter((m) => {
+        if (!m?.id) return false;
+        const rawKind = getModelKind(m);
+        if (rawKind && rawKind !== LLM_KIND && rawKind !== "systemone") return false;
+        const alias = m.providerAlias;
+        return alias === staticAlias || alias === outputAlias || alias === providerId;
+      });
+      const kindCandidates = providerCustomModels.length > 0
+        ? [...(hasExplicitEnabledModels ? enabledModels : []), ...providerCustomModels]
+        : (hasExplicitEnabledModels ? enabledModels : undefined);
+      if (!providerMatchesKinds(providerId, kindFilter, kindCandidates)) continue;
 
       const staticModelKindById = new Map(
         providerModels.map((m) => [m.id, modelKind(m)])
@@ -556,14 +564,12 @@ export async function buildModelsList(kindFilter, options = {}) {
         })
         .filter((modelId) => typeof modelId === "string" && modelId.trim() !== "");
 
-      const customModelIds = customModels
-        .filter((m) => {
-          if (!m?.id || (getModelKind(m) || LLM_KIND) !== LLM_KIND) return false;
-          const alias = m.providerAlias;
-          return alias === staticAlias || alias === outputAlias || alias === providerId;
-        })
-        .map((m) => String(m.id).trim())
-        .filter((modelId) => modelId !== "");
+      const customModelKindById = new Map();
+      for (const m of providerCustomModels) {
+        const modelId = String(m.id).trim();
+        if (modelId) customModelKindById.set(modelId, modelKind(m));
+      }
+      const customModelIds = [...customModelKindById.keys()];
 
       const aliasModelIds = Object.values(modelAliases || {})
         .filter((fullModel) => {
@@ -592,7 +598,7 @@ export async function buildModelsList(kindFilter, options = {}) {
 
       for (const modelId of mergedModelIds) {
         const liveKind = liveModelKindById.get(modelId);
-        const kind = liveKind || staticModelKindById.get(modelId) || LLM_KIND;
+        const kind = liveKind || customModelKindById.get(modelId) || staticModelKindById.get(modelId) || LLM_KIND;
         if (!kindFilter.includes(kind)) continue;
         if (isDisabled(outputAlias, modelId) || isDisabled(staticAlias, modelId) || isDisabled(providerId, modelId)) continue;
 
@@ -601,10 +607,11 @@ export async function buildModelsList(kindFilter, options = {}) {
           object: "model",
           owned_by: outputAlias,
         };
+        const exposesLimits = kind === LLM_KIND || kind === "systemone";
         const caps = liveCapabilitiesById.get(modelId)
-          || (kind === LLM_KIND ? getCapabilitiesForModel(providerId, modelId, catalogProvider) : null);
+          || (exposesLimits ? getCapabilitiesForModel(providerId, modelId, catalogProvider) : null);
         if (caps) model.capabilities = caps;
-        if (kind === LLM_KIND) {
+        if (exposesLimits) {
           let contextWindow = liveContextById.get(modelId) ?? caps?.contextWindow;
           let maxOutput = caps?.maxOutput;
           if (!Number.isFinite(contextWindow) || !Number.isFinite(maxOutput)) {

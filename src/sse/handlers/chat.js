@@ -8,7 +8,7 @@ import {
   extractApiKey,
 } from "../services/auth.js";
 import { handleAntigravityQuotaError, clearAntigravityStrikes } from "../services/antigravityQuota.js";
-import { getSettings, getCombos } from "@/lib/db/index.js";
+import { getSettings, getCombos, getCustomModels } from "@/lib/db/index.js";
 import { getApiKeyByKey } from "@/lib/db/repos/apiKeysRepo.js";
 import { getModelInfo, getComboModels } from "../services/model.js";
 import { handleChatCore } from "open-sse/handlers/chatCore.js";
@@ -31,9 +31,13 @@ import * as log from "../utils/logger.js";
 import { updateProviderCredentials, checkAndRefreshToken } from "../services/tokenRefresh.js";
 import { getProjectIdForConnection } from "open-sse/services/projectId.js";
 import { stripModelContextMarker } from "open-sse/utils/modelMarkers.js";
+import { stripReasoningSuffix } from "open-sse/providers/modelCatalogKeys.js";
 import { getKeyAccessContext, getVerifiedApiKeyRecord, enforceKeyAccess, enforceKeyBudget, filterAdapterModels } from "../services/keyAccess.js";
 import { acquireChatAdmission, createAccountingAttempt, wrapAdmittedResponse } from "../services/chatAdmission.js";
 import { PROVIDERS } from "open-sse/config/providers.js";
+import REGISTRY from "open-sse/providers/registry/index.js";
+import { getModelsByProviderId } from "open-sse/config/providerModels.js";
+import { isSystemOneModelAllowed } from "./systemOne.js";
 import { isAbortError } from "open-sse/utils/requestTimeouts.js";
 import { parseTenantLabel, tenantFromHeaders, withoutTenantHeader } from "@/shared/utils/tenant.js";
 
@@ -374,8 +378,31 @@ async function handleSingleModelChat(body, modelStr, clientRawRequest = null, re
   }
 
   const { provider, model } = modelInfo;
-  if (PROVIDERS[provider]?.format === "systemone" || provider.startsWith("systemone-")) {
-    return errorResponse(HTTP_STATUS.BAD_REQUEST, `${provider} only supports System One; use POST /v1/systemone`);
+  const providerConfig = PROVIDERS[provider];
+  const providerEntry = REGISTRY.find((entry) => entry.id === provider);
+  const serviceKinds = providerEntry?.serviceKinds;
+  const providerModels = getModelsByProviderId(provider);
+  const llmModelCount = providerModels.filter((m) => !m.kind || m.kind === "llm").length;
+  const systemOneOnlyProvider = provider.startsWith("systemone-")
+    || providerConfig?.format === "systemone"
+    || (Array.isArray(serviceKinds) && serviceKinds.length > 0 && serviceKinds.every((kind) => kind === "systemone"))
+    || ((providerConfig?.systemOneTransport || providerConfig?.systemoneConfig) && llmModelCount === 0);
+  const baseModel = stripReasoningSuffix(model);
+  const staticModel = providerModels.find((m) => m.id === baseModel);
+  const systemOneCapable = providerConfig?.systemOneTransport
+    || providerConfig?.format === "systemone"
+    || providerConfig?.systemoneConfig
+    || provider.startsWith("systemone-");
+  const customModels = systemOneCapable && !systemOneOnlyProvider ? await getCustomModels() : [];
+  if (systemOneOnlyProvider || (systemOneCapable && isSystemOneModelAllowed(provider, baseModel, {
+    entry: staticModel,
+    customModels,
+    isCustomNode: provider.startsWith("systemone-"),
+  }))) {
+    const message = systemOneOnlyProvider
+      ? `${provider} only supports System One; use POST /v1/systemone`
+      : `${provider}/${model} uses System One; use POST /v1/systemone`;
+    return errorResponse(HTTP_STATUS.BAD_REQUEST, message);
   }
 
 

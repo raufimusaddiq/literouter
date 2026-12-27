@@ -43,6 +43,14 @@ const getChatErrorMessage = (status) => {
   return `Chat request failed (${status})`;
 };
 
+const getSystemOneErrorMessage = (status) => {
+  if (status === 401 || status === 403) return "API key unauthorized";
+  if (status === 400 || status === 422) return `Invalid System One request (${status})`;
+  if (status === 404) return `System One endpoint not found (${status})`;
+  if (status >= 500) return `Server error - try again later (${status})`;
+  return `System One request failed (${status})`;
+};
+
 export async function POST(request) {
   try {
     const body = await request.json();
@@ -123,10 +131,14 @@ export async function POST(request) {
         method: "POST",
         localOperator,
         headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ model: "ping", state: "ping", questions: {} }),
+        body: JSON.stringify({
+          model: modelId || "jev-latest",
+          state: "ping",
+          questions: { q: { type: "noul", instructions: "ping" } },
+        }),
       });
-      const valid = res.status !== 401 && res.status !== 403;
-      return json({ valid, error: valid ? null : "API key unauthorized" });
+      const valid = res.ok || res.status === 429 || res.status === 529;
+      return json({ valid, error: valid ? null : getSystemOneErrorMessage(res.status) });
     }
 
     const modelsUrl = `${baseUrl.replace(/\/$/, "")}/models`;
