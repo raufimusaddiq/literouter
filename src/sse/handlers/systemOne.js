@@ -256,8 +256,10 @@ export async function handleSystemOne(request) {
     queryModel = new URL(request.url).searchParams.get("model")?.trim() || "";
   } catch {}
   const bodyModelForAccess = typeof parsedBody?.model === "string" ? parsedBody.model.trim() : "";
+  const accessModel = bodyModelForAccess || queryModel || "jev-latest";
+  const qualifiedAccessModel = accessModel.includes("/") ? accessModel : `typesafe/${accessModel}`;
   const keyAccess = await getKeyAccessContext(request);
-  const preAccessDenied = await enforceKeyAccess(keyAccess, bodyModelForAccess || queryModel || "jev-latest");
+  const preAccessDenied = await enforceKeyAccess(keyAccess, qualifiedAccessModel);
   if (preAccessDenied) return preAccessDenied;
   const keyBudgetDenied = await enforceKeyBudget(keyAccess);
   if (keyBudgetDenied) return keyBudgetDenied;
