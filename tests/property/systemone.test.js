@@ -12,6 +12,7 @@ import {
   unwrapSystemOneEnvelope,
 } from "../../src/sse/handlers/systemOne.js";
 import { createApiKey, deleteApiKey } from "../../src/lib/db/index.js";
+import { createProviderConnection, deleteProviderConnection } from "../../src/lib/db/repos/connectionsRepo.js";
 import { getPricingForModel as getRepoPricing } from "../../src/lib/db/repos/pricingRepo.js";
 
 const baseBody = (overrides = {}) => ({
@@ -314,11 +315,26 @@ describe("buildModelsList System One filtering", () => {
     expect(ids).toContain("cloudflare-ai/@cf/cloudflare/clef-2");
     expect(ids).toContain("subq/subq-snap-1.3");
     expect(ids).not.toContain("openai/gpt-6.3-astra");
-    const models = await buildModelsList(["systemone"]);
-    const jev = models.find((model) => model.id === "typesafe/jev-latest");
-    expect(jev.context_length).toBe(64000);
-    expect(jev.max_completion_tokens).toBe(32000);
-    expect(jev.limit.output).toBe(32000);
+  });
+
+  it("advertises systemone limits on an active connection", async () => {
+    const connection = await createProviderConnection({
+      provider: "typesafe",
+      authType: "apikey",
+      name: `systemone-${crypto.randomUUID()}`,
+      apiKey: "test-key",
+      providerSpecificData: {},
+    });
+    try {
+      const models = await buildModelsList(["systemone"]);
+      const jev = models.find((model) => model.id === "typesafe/jev-latest");
+      expect(jev.context_length).toBe(64000);
+      expect(jev.max_completion_tokens).toBe(32000);
+      expect(jev.limit.output).toBe(32000);
+      expect(jev.capabilities.vision).toBe(true);
+    } finally {
+      await deleteProviderConnection(connection.id);
+    }
   });
 
   it("hides systemone models from the default llm list", async () => {
