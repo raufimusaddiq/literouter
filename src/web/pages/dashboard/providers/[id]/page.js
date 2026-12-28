@@ -157,6 +157,12 @@ export default function ProviderDetailPage() {
   const isOAuth = !!OAUTH_PROVIDERS[providerId] || !!FREE_PROVIDERS[providerId] || authModes.includes("oauth");
   const supportsApiKeyAuth = !!APIKEY_PROVIDERS[providerId] || authModes.includes("apikey");
   const isSystemOne = providerInfo?.serviceKinds?.includes("systemone");
+  const isSystemOneOnly = isSystemOne && (providerInfo?.serviceKinds || []).every((kind) => kind === "systemone");
+  const supportedModelKinds = isSystemOne ? new Set(["llm", "systemone"]) : new Set(["llm"]);
+  const supportsModelKind = (model) => {
+    const kind = getModelKind(model);
+    return !kind || supportedModelKinds.has(kind);
+  };
   const supportsReconnect = isOAuth && !RECONNECT_UNSUPPORTED_PROVIDERS.has(providerId);
   const isFreeNoAuth = !!FREE_PROVIDERS[providerId]?.noAuth;
   const staticModels = getModelsByProviderId(providerId);
@@ -1218,17 +1224,18 @@ export default function ProviderDetailPage() {
     const allModels = [
       ...models,
       ...kiloFreeModels.filter((fm) => !models.some((m) => m.id === fm.id)),
-    ].filter((m) => { const k = getModelKind(m); return !k || k === "llm"; });
+    ].filter(supportsModelKind);
     const disabledSet = new Set(disabledModelIds);
     const displayModels = allModels.filter((m) => !disabledSet.has(m.id));
     const disabledDisplayModels = allModels.filter((m) => disabledSet.has(m.id));
-    const customModelRows = getProviderCustomModelRows({
+    const customModelRows = [...supportedModelKinds].flatMap((type) => getProviderCustomModelRows({
       customModels,
       modelAliases,
       providerAlias: providerStorageAlias,
       builtInModels: models,
-      type: "llm",
-    });
+      type,
+      includeLegacyAliases: type === "llm",
+    }));
 
     return (
       <div className="flex flex-col gap-4">
@@ -1236,7 +1243,7 @@ export default function ProviderDetailPage() {
           <div className="grid grid-cols-1 border-t border-line lg:grid-cols-2 lg:gap-x-6">
             {customModelRows.map((model) => (
               <ModelRow
-                key={`${model.source}-${model.fullModel}`}
+                key={`${model.source}-${model.type || "llm"}-${model.fullModel}`}
                 model={{ id: model.id, name: model.name }}
                 fullModel={`${providerDisplayAlias}/${model.id}`}
                 alias={model.alias}
@@ -1245,13 +1252,13 @@ export default function ProviderDetailPage() {
                 onSetAlias={() => {}}
                 onDeleteAlias={() => {
                   if (model.source === "custom") {
-                    handleDeleteCustomModel(model.id, "llm", providerStorageAlias);
+                    handleDeleteCustomModel(model.id, model.type || "llm", providerStorageAlias);
                   } else {
                     handleDeleteAlias(model.alias);
                   }
                 }}
                 testResult={modelTestResults[model.id]}
-                onTest={(connections.length > 0 || isFreeNoAuth) ? () => handleTestModel(model.id) : undefined}
+                onTest={(connections.length > 0 || isFreeNoAuth) && model.type !== "systemone" ? () => handleTestModel(model.id) : undefined}
                 isTesting={testingModelIds.has(model.id)}
                 isCustom
                 isFree={false}
@@ -1277,7 +1284,7 @@ export default function ProviderDetailPage() {
                   onSetAlias={(alias) => handleSetAlias(model.id, alias, providerStorageAlias)}
                   onDeleteAlias={() => handleDeleteAlias(existingAlias)}
                   testResult={modelTestResults[model.id]}
-                  onTest={(connections.length > 0 || isFreeNoAuth) ? () => handleTestModel(model.id) : undefined}
+                  onTest={(connections.length > 0 || isFreeNoAuth) && getModelKind(model) !== "systemone" ? () => handleTestModel(model.id) : undefined}
                   isTesting={testingModelIds.has(model.id)}
                   isFree={model.isFree}
                   onDisable={() => handleDisableModel(model.id)}
@@ -1856,7 +1863,7 @@ export default function ProviderDetailPage() {
             const allIds = [
               ...models,
               ...kiloFreeModels.filter((fm) => !models.some((m) => m.id === fm.id)),
-            ].filter((m) => { const k = getModelKind(m); return !k || k === "llm"; }).map((m) => m.id);
+            ].filter(supportsModelKind).map((m) => m.id);
             const activeIds = allIds.filter((id) => !disabledModelIds.includes(id));
             return (
               <div className="flex flex-wrap gap-2">
@@ -1989,10 +1996,11 @@ export default function ProviderDetailPage() {
           providerAlias={providerStorageAlias}
           providerDisplayAlias={providerDisplayAlias}
           onSave={async (modelId, caps) => {
-            await handleAddCustomModel(modelId, "llm", providerStorageAlias, caps);
+            await handleAddCustomModel(modelId, isSystemOneOnly ? "systemone" : "llm", providerStorageAlias, caps);
             setShowAddCustomModel(false);
           }}
           onClose={() => setShowAddCustomModel(false)}
+          canTest={!isSystemOneOnly}
         />
       )}
 

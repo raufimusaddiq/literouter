@@ -7,7 +7,7 @@ import { CAPACITY_META } from "@/shared/constants/models";
 
 const defaultCaps = () => Object.fromEntries(Object.keys(CAPACITY_META).map((key) => [key, false]));
 
-export default function AddCustomModelModal({ isOpen, providerAlias, providerDisplayAlias, onSave, onClose }) {
+export default function AddCustomModelModal({ isOpen, providerAlias, providerDisplayAlias, onSave, onClose, canTest = true }) {
   const [modelId, setModelId] = useState("");
   const [caps, setCaps] = useState(defaultCaps);
   const [testStatus, setTestStatus] = useState(null);
@@ -55,7 +55,7 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
   };
 
   const handleKeyDown = (e) => {
-    if (e.key === "Enter") handleTest();
+    if (e.key === "Enter" && canTest) handleTest();
   };
 
   return (
@@ -74,17 +74,19 @@ export default function AddCustomModelModal({ isOpen, providerAlias, providerDis
               inputClassName="font-mono"
               autoFocus
             />
-            <Button
-              variant="secondary"
-              size="lg"
-              icon="science"
-              loading={testStatus === "testing"}
-              onClick={handleTest}
-              disabled={!modelId.trim() || testStatus === "testing"}
-              className="whitespace-nowrap"
-            >
-              {testStatus === "testing" ? "Testing..." : "Test"}
-            </Button>
+            {canTest && (
+              <Button
+                variant="secondary"
+                size="lg"
+                icon="science"
+                loading={testStatus === "testing"}
+                onClick={handleTest}
+                disabled={!modelId.trim() || testStatus === "testing"}
+                className="whitespace-nowrap"
+              >
+                {testStatus === "testing" ? "Testing..." : "Test"}
+              </Button>
+            )}
           </div>
           <p className="mt-1.5 text-xs text-muted">
             Sent to provider as: <code className="rounded border border-line bg-bg px-1.5 py-0.5 font-mono text-ink">{stripAlias(modelId.trim()) || "model-id"}</code>
@@ -142,4 +144,5 @@ AddCustomModelModal.propTypes = {
   providerDisplayAlias: PropTypes.string.isRequired,
   onSave: PropTypes.func.isRequired,
   onClose: PropTypes.func.isRequired,
+  canTest: PropTypes.bool,
 };
