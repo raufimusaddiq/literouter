@@ -1227,13 +1227,19 @@ export default function ProviderDetailPage() {
     const disabledSet = new Set(disabledModelIds);
     const displayModels = allModels.filter((m) => !disabledSet.has(m.id));
     const disabledDisplayModels = allModels.filter((m) => disabledSet.has(m.id));
+    const seenCustomRows = new Set();
     const customModelRows = [...supportedModelKinds].flatMap((type) => getProviderCustomModelRows({
       customModels,
       modelAliases,
       providerAlias: providerStorageAlias,
       builtInModels: models,
       type,
-    }));
+      includeLegacyAliases: type === "llm",
+    })).filter((row) => {
+      if (seenCustomRows.has(row.fullModel)) return false;
+      seenCustomRows.add(row.fullModel);
+      return true;
+    });
 
     return (
       <div className="flex flex-col gap-4">
