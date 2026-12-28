@@ -1256,7 +1256,7 @@ export default function ProviderDetailPage() {
                   }
                 }}
                 testResult={modelTestResults[model.id]}
-                onTest={(connections.length > 0 || isFreeNoAuth) && model.type !== "systemone" ? () => handleTestModel(model.id) : undefined
+                onTest={(connections.length > 0 || isFreeNoAuth) && model.type !== "systemone" ? () => handleTestModel(model.id) : undefined}
                 isTesting={testingModelIds.has(model.id)}
                 isCustom
                 isFree={false}
