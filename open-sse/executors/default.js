@@ -134,6 +134,9 @@ export class DefaultExecutor extends BaseExecutor {
           force_nonempty_content: true,
         };
       }
+      if (this.provider === "vercel-token-pass") {
+        transformed = { ...transformed, providerOptions: { gateway: { only: ["token-pass"] } } };
+      }
       stripUnsupportedParams(this.provider, model, transformed);
     }
 

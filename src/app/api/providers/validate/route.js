@@ -314,6 +314,7 @@ export async function POST(request) {
         case "ollama":
         case "ollama-local":
         case "chutes":
+        case "vercel-token-pass":
         case "synthetic":
         case "xiaomi-mimo":
         case "xiaomi-tokenplan":

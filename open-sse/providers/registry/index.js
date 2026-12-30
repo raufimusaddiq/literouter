@@ -55,6 +55,7 @@ import p83 from "./siliconflow.js";
 import p86 from "./together.js";
 import p89 from "./venice.js";
 import p90 from "./vercel-ai-gateway.js";
+import p135 from "./vercel-token-pass.js";
 import p91 from "./vertex-partner.js";
 import p92 from "./vertex.js";
 import p93 from "./volcengine-ark.js";
@@ -144,6 +145,7 @@ export default [
   p86,
   p89,
   p90,
+  p135,
   p91,
   p92,
   p93,

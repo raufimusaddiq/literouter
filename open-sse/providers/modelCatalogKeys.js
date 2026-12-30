@@ -13,6 +13,7 @@ export const PROVIDER_ALIASES = {
   "doubao": "volcengine",
   "cloudflare-ai": "cloudflare-workers-ai",
   "muse": "meta",
+  "vercel-token-pass": "vercel",
   "vercel-ai-gateway": "vercel",
   "fireworks": "fireworks-ai",
   "kilocode": "kilo",
