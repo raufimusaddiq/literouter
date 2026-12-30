@@ -413,10 +413,14 @@ export function parseQuotaData(provider, data) {
         }
         break;
 
+      case "vercel-token-pass":
       case "vercel-ai-gateway":
         if (data.quotas) {
           Object.entries(data.quotas).forEach(([name, quota]) => {
             normalizedQuotas.push({
+              unit: quota.unit,
+              isCreditBalance: quota.isCreditBalance,
+              currency: quota.currency,
               name,
               used: quota.used || 0,
               total: quota.total || 0,

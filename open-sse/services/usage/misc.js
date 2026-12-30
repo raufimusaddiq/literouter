@@ -123,7 +123,37 @@ export async function getOllamaUsage(apiKey, providerSpecificData, proxyOptions 
 
 
 
-export async function getVercelAiGatewayUsage(apiKey, proxyOptions = null, signal = null) {
+function creditAmount(value) {
+  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) return null;
+  const amount = Number(value);
+  return Number.isFinite(amount) && amount >= 0 ? amount : null;
+}
+
+export function getTokenPassUsage(pass) {
+  const plan = "Vercel Token Pass";
+  if (!pass) return { plan, message: "No active Token Pass found for this team.", quotas: {} };
+
+  const quotas = {};
+  const remaining = creditAmount(pass.remaining);
+  const limit = creditAmount(pass.window?.limit);
+  const used = creditAmount(pass.window?.used);
+  if (remaining !== null) {
+    const resetAt = pass.resets_at || null;
+    const total = limit * 5;
+    quotas["Token Pass monthly"] = total > 0
+      ? { used: Math.max(0, total - remaining), total, remaining, resetAt, unit: "USD" }
+      : { used: 0, total: remaining, remaining, resetAt, isCreditBalance: true, currency: "USD" };
+  }
+  if (limit > 0 && used !== null) {
+    quotas["Token Pass (5h)"] = {
+      used, total: limit, remaining: Math.max(0, limit - used),
+      resetAt: pass.window.resets_at || null, unit: "USD",
+    };
+  }
+  return Object.keys(quotas).length ? { plan, quotas } : { plan, quotas, message: "Token Pass balance unavailable." };
+}
+
+export async function getVercelAiGatewayUsage(apiKey, proxyOptions = null, signal = null, passOnly = false) {
   if (!apiKey) {
     return { message: "Vercel AI Gateway API key not available." };
   }
@@ -149,6 +179,9 @@ export async function getVercelAiGatewayUsage(apiKey, proxyOptions = null, signa
 
     const data = await response.json();
 
+    const pass = getTokenPassUsage(data?.token_pass);
+    if (passOnly) return pass;
+
     const balance = Number(data?.balance) || 0;
     const totalUsed = Number(data?.total_used) || 0;
 
@@ -156,6 +189,7 @@ export async function getVercelAiGatewayUsage(apiKey, proxyOptions = null, signa
     const remainingPercentage = (balance / MONTHLY_CREDIT) * 100;
 
     if (balance <= 0 && totalUsed <= 0) {
+      if (data?.token_pass) return pass;
       return {
         plan: "Pay-as-you-go",
         message: "Vercel AI Gateway connected. No credit allocation found (BYOK or unfunded account).",
@@ -166,6 +200,7 @@ export async function getVercelAiGatewayUsage(apiKey, proxyOptions = null, signa
     return {
       plan: "Pay-as-you-go",
       quotas: {
+        ...pass.quotas,
         "Used (USD)": {
           used: totalUsed,
           total: 0,

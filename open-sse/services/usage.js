@@ -57,6 +57,7 @@ const USAGE_HANDLERS = {
   "glm-cn": (c) => getGlmUsage(c.apiKey, c.provider, c.proxyOptions, c.signal),
   minimax: (c) => getMiniMaxUsage(c.apiKey, c.provider, c.proxyOptions, c.signal),
   "minimax-cn": (c) => getMiniMaxUsage(c.apiKey, c.provider, c.proxyOptions, c.signal),
+  "vercel-token-pass": (c) => getVercelAiGatewayUsage(c.apiKey, c.proxyOptions, c.signal, true),
   "vercel-ai-gateway": (c) => getVercelAiGatewayUsage(c.apiKey, c.proxyOptions, c.signal),
   "codebuddy-cn": (c) => getCodeBuddyCnUsage(c.accessToken, c.apiKey, c.providerSpecificData, c.proxyOptions, c.signal),
   "codebuddy-intl": (c) => getCodeBuddyIntlUsage(c.accessToken, c.apiKey, c.providerSpecificData, c.proxyOptions, c.signal),

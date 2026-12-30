@@ -51,3 +51,5 @@ Upstream quirks that look wrong but are required. Most were found from live fail
 - **Zed login is RSA-OAEP SHA-256 only and fails closed**, because PKCS#1 v1.5 has no integrity check. Where: `open-sse/shared/zedAuth.js`
 - **Grok CLI's device flow has no PKCE and its token lasts ~40-45 minutes**, so the absolute expiry is surfaced for proactive refresh; Kimi answers 200 with an `error` field while pending; CodeBuddy polls with GET and code 11217 means pending. Where: `src/lib/oauth/providers/grok-cli.js`
 - **Antigravity keeps onboarding after a 403 from `loadCodeAssist` and does not request the `aicode` scope**: failing closed there would block first-time accounts, and the scope is unverified for this OAuth client. Where: `src/lib/oauth/providers/antigravity.js`
+
+- Vercel Token Pass pins Gateway routing to `token-pass`. Derive monthly credit only when Vercel reports a five-hour cap (20% of the grant); otherwise show the reported balance without estimating a total.
