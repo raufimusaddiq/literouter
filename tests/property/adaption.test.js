@@ -1,0 +1,64 @@
+import { describe, expect, it } from "bun:test";
+import adaption from "../../open-sse/providers/registry/adaption.js";
+import { PROVIDERS, PROVIDER_MODELS } from "../../open-sse/providers/index.js";
+import { getCapabilitiesForModel } from "../../open-sse/providers/capabilities.js";
+import { getPricingForModel } from "../../open-sse/providers/pricing.js";
+import { getProviderIconSrc } from "../../src/shared/utils/providerIcon.js";
+import { resolveTransport } from "../../open-sse/services/provider.js";
+import { parseModel, resolveProviderAlias } from "../../open-sse/services/model.js";
+
+describe("adaption registry entry", () => {
+  it("maps the three Adaption wires onto the transport lanes", () => {
+    expect(PROVIDERS.adaption.transports.map((t) => t.format))
+      .toEqual(["openai", "claude", "openai-responses"]);
+    expect(resolveTransport("adaption", "openai").baseUrl)
+      .toBe("https://api.prod.adaptionlabs.ai/api/v1/chat/completions");
+    expect(resolveTransport("adaption", "claude").baseUrl)
+      .toBe("https://api.prod.adaptionlabs.ai/api/v1/messages");
+    expect(resolveTransport("adaption", "openai-responses").baseUrl)
+      .toBe("https://api.prod.adaptionlabs.ai/api/v1/responses");
+    expect(resolveTransport("adaption", "claude").auth).toMatchObject({
+      header: "Authorization",
+      scheme: "bearer",
+    });
+  });
+
+  it("validates keys against the hosted model list and passes stacks through", () => {
+    expect(adaption.transport.validateUrl).toBe("https://api.prod.adaptionlabs.ai/api/v1/models");
+    expect(adaption.passthroughModels).toBe(true);
+    expect(parseModel("adaption/stack/support-assistant")).toMatchObject({
+      provider: "adaption",
+      model: "stack/support-assistant",
+    });
+    expect(parseModel("adp/glm-5.2")).toMatchObject({
+      provider: "adaption",
+      model: "glm-5.2",
+      providerAlias: "adp",
+    });
+  });
+
+  it("resolves the alias and serves the logo", () => {
+    expect(resolveProviderAlias("adp")).toBe("adaption");
+    expect(getProviderIconSrc("adaption")).toBe("/providers/adaption.png");
+  });
+
+  it("seeds the hosted catalogue with published limits and rates", () => {
+    const ids = adaption.models.map((m) => m.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(PROVIDER_MODELS.adaption.length).toBe(ids.length);
+    for (const id of ids) {
+      expect(getCapabilitiesForModel("adaption", id).contextWindow, id).toBeGreaterThan(0);
+      expect(getPricingForModel("adaption", id), id).toBeTruthy();
+    }
+    expect(getPricingForModel("adaption", "qwen4-35b-a3b")).toMatchObject({
+      input: 0.06,
+      output: 0.36,
+      cached: 0.003,
+    });
+    expect(getCapabilitiesForModel("adaption", "glm-5.2")).toMatchObject({
+      contextWindow: 786432,
+      maxOutput: 32768,
+      vision: false,
+    });
+  });
+});

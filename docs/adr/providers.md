@@ -53,3 +53,5 @@ Upstream quirks that look wrong but are required. Most were found from live fail
 - **Antigravity keeps onboarding after a 403 from `loadCodeAssist` and does not request the `aicode` scope**: failing closed there would block first-time accounts, and the scope is unverified for this OAuth client. Where: `src/lib/oauth/providers/antigravity.js`
 
 - Vercel Token Pass pins Gateway routing to `token-pass`. Derive monthly credit only when Vercel reports a five-hour cap (20% of the grant); otherwise show the reported balance without estimating a total.
+
+- **Adaption sends the Anthropic wire as Bearer, not `x-api-key`**, and its Chat Completions/Messages wires serve hosted models only: inference stacks (`stack/<slug>`) exist only on the Responses transport, which is why all three transports are declared. Where: `open-sse/providers/registry/adaption.js`

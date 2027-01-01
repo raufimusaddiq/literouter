@@ -360,6 +360,7 @@ const PROVIDER_MODELS_CONFIG = {
   ollama: createOpenAIModelsConfig("https://ollama.com/api/tags"),
   chutes: createOpenAIModelsConfig("https://llm.chutes.ai/v1/models"),
   nvidia: createOpenAIModelsConfig("https://integrate.api.nvidia.com/v1/models"),
+  adaption: createOpenAIModelsConfig("https://api.prod.adaptionlabs.ai/api/v1/models"),
   synthetic: createOpenAIModelsConfig("https://api.synthetic.new/openai/v1/models"),
   "vercel-ai-gateway": createOpenAIModelsConfig("https://ai-gateway.vercel.sh/v1/models"),
   kimchi: {

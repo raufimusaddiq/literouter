@@ -546,6 +546,17 @@ export const PROVIDER_PRICING = {
     "z-ai/glm-5.2": { input: 1.4, output: 4.4, cached: 0.26, reasoning: 4.4 },
     "z-ai/glm-5.3-free": { input: 0, output: 0, cached: 0, reasoning: 0 },
   },
+  adaption: {
+    "gemma-4-31b-it": { input: 0.09, output: 0.34, cached: 0.05, reasoning: 0.34 },
+    "glm-5.2": { input: 1.40, output: 4.40, cached: 0.26, reasoning: 4.40 },
+    "qwen3.5-397b": { input: 0.55, output: 3.50, cached: 0.23, reasoning: 3.50 },
+    "gemma-4-26b-a4b-it": { input: 0.077, output: 0.26, cached: 0.043, reasoning: 0.26 },
+    "qwen4-35b-a3b": { input: 0.06, output: 0.36, cached: 0.003, reasoning: 0.36 },
+    "deepseek-v4.1-flash-1017": { input: 0.30, output: 1.20, cached: 0.006, reasoning: 1.20 },
+    "glm-5.3-flash": { input: 0.15, output: 0.50, cached: 0.03, reasoning: 0.50 },
+    "nemotron-SEA-LION-v4.8-120b-a12b": { input: 0.08, output: 0.45, cached: 0.016, reasoning: 0.45 },
+    "qwen-SEA-LION-v5-397b-a17b-plus": { input: 0.55, output: 3.50, cached: 0.23, reasoning: 3.50 },
+  },
   openkodo: {
     "deepseek-v4.1-flash": { input: 0.15,  output: 0.60,  cached: 0.003, reasoning: 0.60 },
     "deepseek-v4.1-flash-1017": { input: 0.15,  output: 0.60,  cached: 0.003, reasoning: 0.60 },
