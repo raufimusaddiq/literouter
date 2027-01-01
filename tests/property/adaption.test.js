@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import adaption from "../../open-sse/providers/registry/adaption.js";
 import { PROVIDERS, PROVIDER_MODELS } from "../../open-sse/providers/index.js";
 import { getCapabilitiesForModel } from "../../open-sse/providers/capabilities.js";
+import { applyThinking } from "../../open-sse/translator/concerns/thinkingUnified.js";
 import { getPricingForModel } from "../../open-sse/providers/pricing.js";
 import { getProviderIconSrc } from "../../src/shared/utils/providerIcon.js";
 import { resolveTransport } from "../../open-sse/services/provider.js";
@@ -61,5 +62,18 @@ describe("adaption registry entry", () => {
       vision: false,
     });
     expect(getCapabilitiesForModel("adaption", "deepseek-v4.1-flash-1017").maxOutput).toBe(1048576);
+  });
+
+  it("sends reasoning_effort on the Chat Completions wire instead of an unsupported thinking field", () => {
+    const chat = applyThinking("openai", "deepseek-v4.1-flash-1017", { reasoning_effort: "high" }, "adaption");
+    expect(chat.reasoning_effort).toBe("high");
+    expect(chat.thinking).toBeUndefined();
+    expect(chat.enable_thinking).toBeUndefined();
+    const responses = applyThinking("openai-responses", "deepseek-v4.1-flash-1017", { reasoning_effort: "max" }, "adaption");
+    expect(responses.reasoning).toMatchObject({ effort: "max" });
+    expect(responses.thinking).toBeUndefined();
+    const claude = applyThinking("claude", "glm-5.3-flash", { reasoning_effort: "high" }, "adaption");
+    expect(claude.reasoning_effort).toBe("high");
+    expect(claude.thinking).toBeUndefined();
   });
 });
