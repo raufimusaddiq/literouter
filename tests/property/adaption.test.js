@@ -57,8 +57,9 @@ describe("adaption registry entry", () => {
     });
     expect(getCapabilitiesForModel("adaption", "glm-5.2")).toMatchObject({
       contextWindow: 786432,
-      maxOutput: 32768,
+      maxOutput: 786432,
       vision: false,
     });
+    expect(getCapabilitiesForModel("adaption", "deepseek-v4.1-flash-1017").maxOutput).toBe(1048576);
   });
 });
