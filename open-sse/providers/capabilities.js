@@ -531,15 +531,15 @@ PROVIDER_CAPABILITIES.subq = {
 };
 
 PROVIDER_CAPABILITIES.adaption = {
-  "gemma-4-31b-it": { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 256000, maxOutput: 32768 },
-  "glm-5.2": { reasoning: true, thinkingFormat: "zai", thinkingEffortSupported: true, contextWindow: 786432, maxOutput: 32768 },
-  "qwen3.5-397b": { vision: true, reasoning: true, thinkingFormat: "qwen", contextWindow: 131072, maxOutput: 32768 },
-  "gemma-4-26b-a4b-it": { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 256000, maxOutput: 32768 },
-  "qwen4-35b-a3b": { vision: true, reasoning: true, thinkingLevels: ["none", "low", "high", "xhigh"], thinkingFormat: "qwen", contextWindow: 1048576, maxOutput: 32768 },
-  "deepseek-v4.1-flash-1017": { vision: true, reasoning: true, thinkingLevels: ["none", "low", "high", "max"], thinkingFormat: "deepseek", contextWindow: 1048576, maxOutput: 32768 },
-  "glm-5.3-flash": { vision: true, reasoning: true, thinkingFormat: "zai", contextWindow: 1048576, maxOutput: 32768 },
-  "nemotron-SEA-LION-v4.8-120b-a12b": { reasoning: true, thinkingFormat: "openai", contextWindow: 262144, maxOutput: 32768 },
-  "qwen-SEA-LION-v5-397b-a17b-plus": { vision: true, reasoning: true, thinkingFormat: "qwen", contextWindow: 262144, maxOutput: 32768 },
+  "gemma-4-31b-it": { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 256000, maxOutput: 256000 },
+  "glm-5.2": { reasoning: true, thinkingFormat: "zai", thinkingEffortSupported: true, contextWindow: 786432, maxOutput: 786432 },
+  "qwen3.5-397b": { vision: true, reasoning: true, thinkingFormat: "qwen", contextWindow: 131072, maxOutput: 131072 },
+  "gemma-4-26b-a4b-it": { vision: true, reasoning: true, thinkingFormat: "openai", contextWindow: 256000, maxOutput: 256000 },
+  "qwen4-35b-a3b": { vision: true, reasoning: true, thinkingLevels: ["none", "low", "high", "xhigh"], thinkingFormat: "qwen", contextWindow: 1048576, maxOutput: 1048576 },
+  "deepseek-v4.1-flash-1017": { vision: true, reasoning: true, thinkingLevels: ["none", "low", "high", "max"], thinkingFormat: "deepseek", contextWindow: 1048576, maxOutput: 1048576 },
+  "glm-5.3-flash": { vision: true, reasoning: true, thinkingFormat: "zai", contextWindow: 1048576, maxOutput: 1048576 },
+  "nemotron-SEA-LION-v4.8-120b-a12b": { reasoning: true, thinkingFormat: "openai", contextWindow: 262144, maxOutput: 262144 },
+  "qwen-SEA-LION-v5-397b-a17b-plus": { vision: true, reasoning: true, thinkingFormat: "qwen", contextWindow: 262144, maxOutput: 262144 },
 };
 
 PROVIDER_CAPABILITIES.openkodo = {
