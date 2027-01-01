@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 import adaption from "../../open-sse/providers/registry/adaption.js";
 import { PROVIDERS, PROVIDER_MODELS } from "../../open-sse/providers/index.js";
 import { getCapabilitiesForModel } from "../../open-sse/providers/capabilities.js";
+import { applyThinking } from "../../open-sse/translator/concerns/thinkingUnified.js";
 import { getPricingForModel } from "../../open-sse/providers/pricing.js";
 import { getProviderIconSrc } from "../../src/shared/utils/providerIcon.js";
 import { resolveTransport } from "../../open-sse/services/provider.js";
@@ -61,5 +62,32 @@ describe("adaption registry entry", () => {
       vision: false,
     });
     expect(getCapabilitiesForModel("adaption", "deepseek-v4.1-flash-1017").maxOutput).toBe(1048576);
+  });
+
+  it("sends reasoning_effort on the Chat Completions wire instead of an unsupported thinking field", () => {
+    const chat = applyThinking("openai", "deepseek-v4.1-flash-1017", { reasoning_effort: "high" }, "adaption");
+    expect(chat.reasoning_effort).toBe("high");
+    expect(chat.thinking).toBeUndefined();
+    expect(chat.enable_thinking).toBeUndefined();
+    const responses = applyThinking("openai-responses", "deepseek-v4.1-flash-1017", { reasoning_effort: "max" }, "adaption");
+    expect(responses.reasoning).toMatchObject({ effort: "max" });
+    expect(responses.thinking).toBeUndefined();
+    const claude = applyThinking("claude", "glm-5.3-flash", { reasoning_effort: "high" }, "adaption");
+    expect(claude.reasoning_effort).toBe("high");
+    expect(claude.thinking).toBeUndefined();
+  });
+
+  it("emits reasoning_effort none for disabled reasoning and passes generic levels through", () => {
+    const chatOff = applyThinking("openai", "glm-5.3-flash", { reasoning_effort: "none" }, "adaption");
+    expect(chatOff.reasoning_effort).toBe("none");
+    expect(chatOff.thinking).toBeUndefined();
+    const claudeOff = applyThinking("claude", "glm-5.2", { reasoning_effort: "none" }, "adaption");
+    expect(claudeOff.reasoning_effort).toBe("none");
+    expect(claudeOff.thinking).toBeUndefined();
+    const responsesOff = applyThinking("openai-responses", "deepseek-v4.1-flash-1017", { reasoning_effort: "none" }, "adaption");
+    expect(responsesOff.reasoning).toMatchObject({ effort: "none" });
+    expect(responsesOff.thinking).toBeUndefined();
+    const generic = applyThinking("openai", "gemma-4-31b-it", { reasoning_effort: "medium" }, "adaption");
+    expect(generic.reasoning_effort).toBe("medium");
   });
 });
