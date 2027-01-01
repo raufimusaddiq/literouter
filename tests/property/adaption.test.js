@@ -76,4 +76,18 @@ describe("adaption registry entry", () => {
     expect(claude.reasoning_effort).toBe("high");
     expect(claude.thinking).toBeUndefined();
   });
+
+  it("emits reasoning_effort none for disabled reasoning and passes generic levels through", () => {
+    const chatOff = applyThinking("openai", "glm-5.3-flash", { reasoning_effort: "none" }, "adaption");
+    expect(chatOff.reasoning_effort).toBe("none");
+    expect(chatOff.thinking).toBeUndefined();
+    const claudeOff = applyThinking("claude", "glm-5.2", { reasoning_effort: "none" }, "adaption");
+    expect(claudeOff.reasoning_effort).toBe("none");
+    expect(claudeOff.thinking).toBeUndefined();
+    const responsesOff = applyThinking("openai-responses", "deepseek-v4.1-flash-1017", { reasoning_effort: "none" }, "adaption");
+    expect(responsesOff.reasoning).toMatchObject({ effort: "none" });
+    expect(responsesOff.thinking).toBeUndefined();
+    const generic = applyThinking("openai", "gemma-4-31b-it", { reasoning_effort: "medium" }, "adaption");
+    expect(generic.reasoning_effort).toBe("medium");
+  });
 });
